@@ -1,7 +1,7 @@
 #include "image.hpp"
 
+#include <chrono>
 #include <cmath>
-#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -32,9 +32,9 @@ static std::string read(const fs::path& path) {
 }
 
 int main() {
-    std::string tmp = (fs::temp_directory_path() / "dd-codec-XXXXXX").string();
-    check(mkdtemp(tmp.data()) != nullptr, "mkdtemp");
-    const fs::path dir = tmp;
+    const auto id = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto dir = fs::temp_directory_path() / ("dd-codec-" + std::to_string(id));
+    check(fs::create_directory(dir), "create codec test directory");
     const auto jpeg = dir / "測試.jpg", tiff = dir / "測試.tif";
     dd::Image input{32, 16, {}};
     for (int y = 0; y < input.height; ++y)

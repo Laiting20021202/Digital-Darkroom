@@ -44,6 +44,15 @@ static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_
     set(TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
     set(TIFFTAG_ORIENTATION, ORIENTATION_RIGHTTOP);
     if (!linear) {
+        // libtiff 4.5.1 defines TIFF/EP tag IDs but may not register the fields.
+        static char repeat_name[] = "CFARepeatPatternDim", pattern_name[] = "CFAPattern";
+        const TIFFFieldInfo fields[]{
+            {TIFFTAG_CFAREPEATPATTERNDIM, 2, 2, TIFF_SHORT, FIELD_CUSTOM, 1, 0, repeat_name},
+            {TIFFTAG_CFAPATTERN, TIFF_VARIABLE, TIFF_VARIABLE, TIFF_BYTE, FIELD_CUSTOM, 1, 1,
+             pattern_name}};
+        for (const auto& field : fields)
+            if (!TIFFFindField(file.get(), field.field_tag, TIFF_ANY))
+                require(TIFFMergeFieldInfo(file.get(), &field, 1) == 0, "could not add CFA tag");
         set(TIFFTAG_CFAREPEATPATTERNDIM, dim);
         set(TIFFTAG_CFAPATTERN, 4, cfa);
         set(TIFFTAG_BLACKLEVELREPEATDIM, dim);
