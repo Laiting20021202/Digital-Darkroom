@@ -1,0 +1,42 @@
+name: Build and test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ubuntu desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ninja-build pkg-config libgtk-4-dev libraw-dev libjpeg-dev libtiff-dev liblcms2-dev
+      - name: macOS core dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install ninja pkgconf libraw jpeg-turbo libtiff little-cms2
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix jpeg-turbo):$(brew --prefix)" >> "$GITHUB_ENV"
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Compile
+        run: cmake --build build --parallel 3
+      - name: Run offline fixtures
+        run: ctest --test-dir build --output-on-failure
+      - name: Validate Ubuntu package
+        if: runner.os == 'Linux'
+        working-directory: build
+        run: |
+          cpack -G DEB
+          dpkg-deb --info ./*.deb
