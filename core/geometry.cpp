@@ -1,4 +1,5 @@
 #include "local.hpp"
+#include "effects.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +11,7 @@
 namespace dd {
 namespace {
 void validate(const Geometry& g) {
-    if (g.turns < 0 || g.turns > 3 || !(std::abs(g.angle) <= 45) ||
+    if (g.turns < 0 || g.turns > 3 || !(std::abs(g.angle) <= 45) || !(std::abs(g.distortion)<=100) ||
         !(0 <= g.left && g.left < g.right && g.right <= 1 &&
           0 <= g.top && g.top < g.bottom && g.bottom <= 1))
         throw std::invalid_argument("裁切或旋轉範圍無效");
@@ -19,7 +20,7 @@ void validate(const Geometry& g) {
 struct Layout {
     Size frame, crop;
     int left, top;
-    double cosine, sine;
+    double cosine, sine, radial, zoom;
 };
 
 // Round in the original axis direction so half-pixel boundaries and very
@@ -57,11 +58,23 @@ Layout layout(const Image& image, const Geometry& g) {
         std::swap(c, s);
         c = -c;
     }
-    return {{w,h}, {right-left,bottom-top}, left, top, c, s};
+    // Positive correction draws compressed barrel edges inward in the input.
+    // For the opposite sign, fit the most expanded sample (a corner) into
+    // the inscribed frame. The radial derivative stays positive at both limits.
+    double d=.0024*g.distortion;
+    double frame2=.25*(double(w-1)*(w-1)+double(h-1)*(h-1));
+    double radius2=.25*(double(image.width-1)*(image.width-1)+double(image.height-1)*(image.height-1));
+    double radial=d/std::max(1.,radius2);
+    return {{w,h}, {right-left,bottom-top}, left, top, c, s,
+            radial,1/(1+std::max(0.,-radial*frame2))};
 }
 
 std::array<double,2> inverse(const Image& image,const Layout& l,double x,double y) {
     double dx=x+l.left-(l.frame.width-1)*.5, dy=y+l.top-(l.frame.height-1)*.5;
+    if(l.radial) {
+        double scale=l.zoom*(1-l.radial*(dx*dx+dy*dy));
+        dx*=scale; dy*=scale;
+    }
     return {l.cosine*dx + l.sine*dy + (image.width-1)*.5,
             l.cosine*dy - l.sine*dx + (image.height-1)*.5};
 }
@@ -73,23 +86,40 @@ void render(const Image& image, const Edits& edits, const Layout& l,
         x < 0 || y < 0 || y >= l.crop.height || count < 1 || x > l.crop.width - count)
         throw std::invalid_argument("無效的影像資料或輸出範圍");
     detail::Filter filter(edits);
-    if (edits.locals.empty() && !image.raw && !filter.active() && edits.geometry.angle == 0 && !edits.geometry.turns) {
+    effects::Filter effects(edits,w,h);
+    const bool resample=edits.geometry.angle || l.radial;
+    if (!resample && !edits.geometry.turns && !image.raw && !filter.active() && edits.locals.empty() &&
+        !effects.active() && !edits.vignette && !edits.grain) {
         develop_span(image.rgb.data()+((y+l.top)*w+x+l.left)*3,count,edits,out);
         return;
     }
     thread_local detail::RawTiles tiles;
     if(image.raw) tiles.bind(image,edits.v3,filter);
-    auto pixel=[&](int u,int v) -> detail::RGB {
+    effects::PixelCache<512> neighborhood;
+    effects::PixelCache<16> resampled;
+    auto detail=[&](int u,int v) { return filter.apply(image.rgb.data(),w,h,u,v); };
+    auto base=[&](int u,int v) -> detail::RGB {
         if(image.raw) return tiles.pixel(image,u,v);
-        if(filter.active()) return filter.apply(image.rgb.data(),w,h,u,v);
+        if(filter.active()) return effects.active() ? neighborhood.get(u,v,w,detail) : detail(u,v);
         const auto* p=image.rgb.data()+(v*w+u)*3;
         return {p[0],p[1],p[2]};
+    };
+    auto adjust=[&](int u,int v) {
+        auto p=base(u,v);
+        return effects.active() ? effects.apply(u,v,p,base) : p;
+    };
+    auto pixel=[&](int u,int v) {
+        return resample && effects.active() ? resampled.get(u,v,w,adjust) : adjust(u,v);
+    };
+    auto source=[&](int i) {
+        auto [u,v]=inverse(image,l,x+i,y);
+        return std::array{std::clamp(u,0.,double(w-1)),std::clamp(v,0.,double(h-1))};
     };
     // Only gather the visible scanline. Interpolate in scene-linear RGB before tone mapping.
     thread_local std::vector<float> line;
     line.resize(3*count);
-    auto [u0,v0]=inverse(image,l,x,y);
-    if (edits.geometry.angle == 0) {
+    if (!resample) {
+        auto [u0,v0]=source(0);
         int u = int(u0), v = int(v0);
         for (int i = 0; i < count; ++i) {
             auto p=pixel(u,v);
@@ -99,25 +129,15 @@ void render(const Image& image, const Edits& edits, const Layout& l,
         }
     } else {
         for (int i = 0; i < count; ++i) {
-            const double u = std::clamp(u0+i*l.cosine, 0., double(w-1));
-            const double v = std::clamp(v0-i*l.sine, 0., double(h-1));
-            const int x0 = int(u), y0 = int(v), x1 = std::min(x0+1,w-1), y1 = std::min(y0+1,h-1);
-            const float fx = float(u-x0), fy = float(v-y0);
-            const auto a=pixel(x0,y0),b=pixel(x1,y0),c=pixel(x0,y1),d=pixel(x1,y1);
-            for (int k = 0; k < 3; ++k) {
-                float top = a[k] + fx*(b[k]-a[k]), bottom = c[k] + fx*(d[k]-c[k]);
-                line[3*i+k] = top + fy*(bottom-top);
-            }
+            auto [u,v]=source(i);
+            auto p=local::bilinear(u,v,w,h,pixel);
+            std::copy_n(p.data(),3,line.data()+3*i);
         }
     }
-    if(!edits.locals.empty()) {
-        auto source=[&](int i) {
-            auto [u,v]=inverse(image,l,x+i,y);
-            return std::array{std::clamp(u,0.,double(w-1)),std::clamp(v,0.,double(h-1))};
-        };
-        local::apply(image,edits.locals,line.data(),count,source,pixel);
-    }
+    if(!edits.locals.empty()) local::apply(image,edits.locals,line.data(),count,source,pixel);
+    if(edits.vignette) effects::vignette(line.data(),count,x,y,l.crop,edits.vignette);
     develop_span(line.data(), count, edits, out);
+    if(edits.grain) effects::grain(out,count,x,y,edits.grain);
 }
 } // namespace
 
@@ -135,10 +155,36 @@ std::array<double,2> source_xy(const Image& image,const Geometry& geometry,doubl
     return {std::clamp(u,0.,double(image.width-1)),std::clamp(v,0.,double(image.height-1))};
 }
 
+std::array<double,2> output_xy(const Image& image,const Geometry& geometry,double sx,double sy) {
+    if(!std::isfinite(sx) || !std::isfinite(sy)) throw std::invalid_argument("座標無效");
+    const auto l=layout(image,geometry);
+    double u=sx-.5*(image.width-1),v=sy-.5*(image.height-1);
+    if(l.radial && (u || v)) {
+        // Invert the monotone cubic along the source ray. Outside the visible
+        // frame use its tangent, so off-crop handles never fold back into view.
+        double source=std::hypot(u,v),target=source/l.zoom;
+        double limit=.5*std::hypot(l.frame.width-1,l.frame.height-1);
+        double k=l.radial, edge=limit*(1-k*limit*limit);
+        double r=std::min(limit,target);
+        if(target>edge) r=limit+(target-edge)/(1-3*k*limit*limit);
+        else for(int i=0;i<7;++i)
+            r-=(r*(1-k*r*r)-target)/(1-3*k*r*r);
+        u*=r/source; v*=r/source;
+    }
+    return {l.cosine*u-l.sine*v+.5*(l.frame.width-1)-l.left,
+            l.sine*u+l.cosine*v+.5*(l.frame.height-1)-l.top};
+}
+
 Geometry rotate(Geometry g, int quarter_turns) {
     validate(g);
-    for (int i = (quarter_turns % 4 + 4) % 4; i > 0; --i)
-        g = {(g.turns + 1) % 4, g.angle, 1-g.bottom, g.left, 1-g.top, g.right};
+    for (int i = (quarter_turns % 4 + 4) % 4; i > 0; --i) {
+        auto previous=g;
+        g.turns=(g.turns+1)%4;
+        g.left=1-previous.bottom;
+        g.top=previous.left;
+        g.right=1-previous.top;
+        g.bottom=previous.right;
+    }
     return g;
 }
 

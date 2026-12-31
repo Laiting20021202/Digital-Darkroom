@@ -12,7 +12,12 @@ struct Crop {
     double ratio=0, x0=0, y0=0, canvas_w=0, canvas_h=0;
     int horizontal=0, vertical=0;
 
-    dd::Geometry frame() const { return {bounds.turns,bounds.angle}; }
+    dd::Geometry frame() const {
+        auto g=bounds;
+        g.left=g.top=0;
+        g.right=g.bottom=1;
+        return g;
+    }
 
     static constexpr dd::Size presets[]={{0,0},{0,0},{1,1},{3,2},{2,3},{4,5},{5,4},{16,9},{9,16}};
 
@@ -27,7 +32,10 @@ struct Crop {
         if(!k) return bounds;
         const int x=std::clamp(int(std::lround(((bounds.left+bounds.right)*w-k*p)/2)),0,w-k*p);
         const int y=std::clamp(int(std::lround(((bounds.top+bounds.bottom)*h-k*q)/2)),0,h-k*q);
-        return {bounds.turns,bounds.angle,double(x)/w,double(y)/h,double(x+k*p)/w,double(y+k*q)/h};
+        auto g=bounds;
+        g.left=double(x)/w; g.top=double(y)/h;
+        g.right=double(x+k*p)/w; g.bottom=double(y+k*q)/h;
+        return g;
     }
 
     void constrain(const dd::Image& image,unsigned preset) {

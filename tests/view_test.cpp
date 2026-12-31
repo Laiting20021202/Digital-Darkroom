@@ -11,9 +11,11 @@ int main() {
     if(crop.bounds!=dd::Geometry{0,0,.2,.5,.5,.9}) return 3;
     for(unsigned i=2;i<std::size(Crop::presets);++i) {
         crop=Crop{};
+        crop.bounds.distortion=-35;
         crop.constrain(large,i);
         for(float angle:{-45.f,-3.f,0.f,1.f,3.f,45.f}) {
             crop.bounds.angle=angle;
+            if(crop.frame().distortion!=-35 || crop.result(large,i).distortion!=-35) return 6;
             auto size=dd::output_size(large,crop.result(large,i));
             if(size.width*Crop::presets[i].height!=size.height*Crop::presets[i].width) return 4;
         }

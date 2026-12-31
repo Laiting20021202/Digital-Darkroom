@@ -251,13 +251,10 @@ struct LocalPanel {
         double ow=v.zoom?v.after.width:size.width,oh=v.zoom?v.after.height:size.height;
         if (ow<1 || oh<1) return;
 
-        // source_xy is affine within the crop. Anchor its inverse rotation at
-        // the centre so grid samples and handles follow zoom and quarter turns.
-        auto [cx,cy]=dd::source_xy(src,g,v.origin_x+(ow-1)/2,v.origin_y+(oh-1)/2);
-        const double angle=g.angle*G_PI/180+g.turns*G_PI_2, c=std::cos(angle),sn=std::sin(angle);
+        // Use the renderer's transforms even with lens correction active.
         auto screen=[&](dd::Point p) {
-            double x=p.x*src.width-.5-cx, y=p.y*src.height-.5-cy;
-            return std::array<double,2>{v.width*(.5+(c*x-sn*y)/ow),v.height*(.5+(sn*x+c*y)/oh)};
+            auto [x,y]=dd::output_xy(src,g,p.x*src.width-.5,p.y*src.height-.5);
+            return std::array<double,2>{v.width*(x+.5-v.origin_x)/ow,v.height*(y+.5-v.origin_y)/oh};
         };
         dd::local::Mask mask(item,src.width,src.height);
         mask.index_stroke();
@@ -268,10 +265,11 @@ struct LocalPanel {
         auto* data=cairo_image_surface_get_data(alpha);
         for (int j=0;j<ny;++j) {
             auto* row=data+j*cairo_image_surface_get_stride(alpha);
-            double y=((j+.5)/ny-.5)*oh;
+            double y=v.origin_y+(j+.5)/ny*oh-.5;
             for (int i=0;i<nx;++i) {
-                double x=((i+.5)/nx-.5)*ow;
-                dd::Point uv{float((cx+.5+c*x+sn*y)/src.width),float((cy+.5-sn*x+c*y)/src.height)};
+                double x=v.origin_x+(i+.5)/nx*ow-.5;
+                auto [sx,sy]=dd::source_xy(src,g,x,y);
+                dd::Point uv{float((sx+.5)/src.width),float((sy+.5)/src.height)};
                 auto weight=mask.weight(uv);
                 if (patch(item.kind)) {
                     dd::Point sample{uv.x+item.source.x-item.a.x,uv.y+item.source.y-item.a.y};

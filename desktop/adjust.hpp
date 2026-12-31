@@ -55,7 +55,7 @@ inline bool auto_white(const dd::Image& im,dd::Edits& e) {
 
 struct Transfer {
     static constexpr const char* names[]{"曝光","對比","高光","陰影","色溫","色調","自然飽和度","飽和度",
-        "白色","黑色","明度降噪","色彩降噪","銳化","半徑","邊緣遮蔽","色調曲線","混色與黑白","色彩分級"};
+        "白色","黑色","明度降噪","色彩降噪","銳化","半徑","邊緣遮蔽","色調曲線","混色與黑白","色彩分級","效果","鏡頭校正"};
     std::array<GtkWidget*,std::size(names)> checks{};
     GtkWidget* paste{};
 
@@ -68,6 +68,11 @@ struct Transfer {
         if(selected(15)) { dst.curves=src.curves; dst.points=src.points; }
         if(selected(16)) { dst.hsl=src.hsl; dst.monochrome=src.monochrome; }
         if(selected(17)) { dst.grades=src.grades; dst.blend=src.blend; dst.balance=src.balance; }
+        for(int i=0;i<int(std::size(effect_controls));++i) if(selected(i<5?18:19)) {
+            auto f=effect_controls[i].field;
+            dst.*f=src.*f;
+        }
+        if(selected(19)) dst.geometry.distortion=src.geometry.distortion;
         return dst;
     }
 
@@ -83,7 +88,7 @@ struct Transfer {
         gtk_grid_set_column_spacing(GTK_GRID(grid),8);
         for(int i=0;i<int(checks.size());++i) {
             checks[i]=gtk_check_button_new_with_label(names[i]);
-            gtk_check_button_set_active(GTK_CHECK_BUTTON(checks[i]),TRUE);
+            gtk_check_button_set_active(GTK_CHECK_BUTTON(checks[i]),i!=19);
             gtk_grid_attach(GTK_GRID(grid),checks[i],i%2,i/2,1,1);
         }
         auto* row=box(body,6);

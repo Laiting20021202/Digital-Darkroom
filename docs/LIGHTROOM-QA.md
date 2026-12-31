@@ -2,6 +2,11 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。本輪依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.5.0 · 2026-12-31
+
+- 實際拖曳八個效果，進出裁切再旋轉，畸變仍為 +38。另以 Canon CR2 同開八種調整、裁切、放射曝光 +1.74 與仿製，重開配方位元一致，100% 的 940×580 區域像素完全相同，顆粒不會在重開時亂跳。
+- GUI 匯出 5034×3273 TIFF，尺寸與狀態列相符，與上述區域對照轉 8-bit 平均差 0.219 階、最大差 1 階。鏡頭補償尚未以實體鏡頭和格線校準板定標。
+
 ## 0.4.0 · 2026-12-31
 
 - GTK 實際拖曳五種工具，測試 850×520 及 1360×860。Esc 取消不產生新層，刪除、復原及重做會恢復圖層。修正第一次自動顯示的紅色遮罩在選用仿製時仍遮住成品，獨立測試通過。

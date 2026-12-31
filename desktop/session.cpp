@@ -29,7 +29,7 @@ struct RecipeLock {
 };
 
 namespace {
-constexpr int recipe_version=4;
+constexpr int recipe_version=5;
 // Keep the read and write schemas together. Unknown and incomplete records are
 // rejected before the editor can replace them with a partially restored recipe.
 void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
@@ -123,6 +123,12 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
         if(reading) m.path.resize(count);
         for(int j=0;j<count;++j) point("p"+std::to_string(j),m.path[j]);
     }
+    if(version<5) return;
+    for(int i=0;i<int(std::size(effect_controls));++i) {
+        const auto& c=effect_controls[i];
+        field(c.key,e.*c.field,effect_min(i),100);
+    }
+    field("distortion",e.geometry.distortion,-100,100);
 }
 } // namespace
 

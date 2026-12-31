@@ -39,6 +39,7 @@ struct Editor {
     std::array<ColorSlider,15> sliders;
     GtkWidget *upgrade{}, *clip{}, *transfer_button{}, *wb{};
     Transfer transfer;
+    std::array<ColorSlider,8> effects;
     int picker=-1, picked=-1;
     float pick_start=0;
     std::future<Frame> pending;
@@ -209,6 +210,8 @@ struct Editor {
             auto f=i<8?controls[i].field:extra_controls[i-8].field;
             sliders[i].set(photo.edits.*f,photo.baseline.*f);
         }
+        for(int i=0;i<7;++i) effects[i].set(photo.edits.*effect_controls[i].field);
+        effects[7].set(photo.edits.geometry.distortion);
         color.refresh(photo.edits);
         local.refresh(photo.edits);
         updating=false;
@@ -230,7 +233,7 @@ struct Editor {
 
     void edit(dd::Edits edits, int index=-1) {
         if (busy || view.cropping || !photo.original.width || updating || edits==photo.edits) return;
-        if(!edits.v3 && ((index>=8 && index<15) || edits.points!=photo.edits.points || edits.grades!=photo.edits.grades ||
+        if(!edits.v3 && ((index>=800 && index<=807) || (index>=8 && index<15) || edits.points!=photo.edits.points || edits.grades!=photo.edits.grades ||
              edits.locals!=photo.edits.locals || edits.monochrome!=photo.edits.monochrome)) {
             notify("保留舊版顯影中。請先選「升級顯影」，可復原。");
             refresh(); return;
@@ -547,8 +550,8 @@ struct Editor {
     void show_page() {
         cancel_mask();
         if(picker>=0) target(-1);
-        const char* names[]={"basic","curve","hsl","grading","detail","local","crop"};
-        gtk_stack_set_visible_child_name(GTK_STACK(pages),names[view.cropping?6:tab]);
+        const char* names[]={"basic","curve","hsl","grading","detail","local","effects","crop"};
+        gtk_stack_set_visible_child_name(GTK_STACK(pages),names[view.cropping?7:tab]);
         gtk_widget_queue_draw(canvas);
         sync_buttons();
         gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll)),0);
@@ -689,8 +692,8 @@ struct Editor {
         GtkWidget* first=nullptr;
         int index=0;
         auto* line=segments(tabs);
-        for(auto title:{"基本","曲線","HSL","分級","細節","局部"}) {
-            if(index==3) line=segments(tabs);
+        for(auto title:{"基本","曲線","HSL","分級","細節","局部","效果"}) {
+            if(index==4) line=segments(tabs);
             auto* b=selector(line,title,first,index++,G_CALLBACK(+[](GtkToggleButton* w,Editor* e){
                 if(gtk_toggle_button_get_active(w)) { e->tab=choice(w); e->show_page(); }
             }),this);
@@ -722,6 +725,28 @@ struct Editor {
                 auto e=photo.edits; e.*c.field=value; edit(e,i);
             });
         };
+        auto* fx=box(nullptr,0,true);
+        gtk_stack_add_named(GTK_STACK(pages),fx,"effects");
+        auto* atmosphere=group(fx);
+        label(atmosphere,"效果","heading");
+        auto* lens=group(fx);
+        label(lens,"手動鏡頭校正","heading");
+        for(int i=0;i<7;++i) {
+            const auto& c=effect_controls[i];
+            effects[i].build(i<5?atmosphere:lens,c.label,effect_min(i),100,1,c.key,[this,i](float value){
+                auto e=photo.edits; e.*effect_controls[i].field=value; edit(e,800+i);
+            });
+        }
+        effects[7].build(lens,"畸變",-100,100,1,nullptr,[this](float value){
+            auto e=photo.edits; e.geometry.distortion=value; edit(e,807);
+        });
+        auto* note=label(lens,"正值校正桶狀，負值校正枕狀。自動內裁避開空白邊角。","muted");
+        gtk_label_set_wrap(GTK_LABEL(note),TRUE);
+        button(lens,nullptr,"重設鏡頭校正","保留裁切與其他調整",G_CALLBACK(+[](GtkButton*,Editor* self){
+            auto e=self->photo.edits;
+            e.geometry.distortion=e.defringe=e.shading=0;
+            self->edit(e);
+        }),this,"flat");
         auto* light=group(basic);
         auto* head=box(light,7);
         label(head,"光線","heading",true);

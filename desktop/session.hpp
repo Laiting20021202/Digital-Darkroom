@@ -34,6 +34,13 @@ inline constexpr Control extra_controls[] = {
     {"sharpening","銳化量",&dd::Edits::sharpening}, {"radius","半徑",&dd::Edits::radius},
     {"masking","邊緣遮蔽",&dd::Edits::masking}
 };
+inline constexpr Control effect_controls[]{
+    {"texture","紋理",&dd::Edits::texture}, {"clarity","清晰度",&dd::Edits::clarity},
+    {"dehaze","去朦朧",&dd::Edits::dehaze}, {"vignette","暗角",&dd::Edits::vignette},
+    {"grain","顆粒",&dd::Edits::grain}, {"defringe","移除紫綠邊",&dd::Edits::defringe},
+    {"shading","鏡頭邊緣亮度",&dd::Edits::shading}
+};
+inline int effect_min(int i) { return i==4 || i==5 ? 0 : -100; }
 void prepare_preview(Session& photo, bool v3);
 Session open_photo(const std::filesystem::path& path, const Session* current=nullptr);
 bool save_edits(const Session& photo);

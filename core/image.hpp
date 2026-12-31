@@ -29,6 +29,7 @@ struct Geometry {
     int turns=0;
     float angle=0;
     double left=0, top=0, right=1, bottom=1;
+    float distortion=0;
     bool operator==(const Geometry&) const = default;
 };
 struct Size { int width, height; };
@@ -67,6 +68,7 @@ struct Edits {
     std::array<Points,5> points{};
     float color_noise=0, denoise=0, sharpening=0, radius=1, masking=0;
     std::vector<LocalEdit> locals{};
+    float texture=0,clarity=0,dehaze=0,vignette=0,grain=0,defringe=0,shading=0;
     bool operator==(const Edits&) const = default;
 };
 
@@ -86,6 +88,7 @@ float sample_curve(const Curve& curve, float x);
 float auto_exposure(const Image& image);
 void develop_span(const float* src, int width, const Edits& e, std::uint16_t* out);
 std::array<double,2> source_xy(const Image& image,const Geometry& geometry,double x,double y);
+std::array<double,2> output_xy(const Image& image,const Geometry& geometry,double sx,double sy);
 Size output_size(const Image& image, const Geometry& g);
 Geometry rotate(Geometry g, int quarter_turns);
 void render_span(const Image& image, const Edits& edits, int x, int y, int count,
