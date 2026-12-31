@@ -29,6 +29,7 @@ struct RecipeLock {
 };
 
 namespace {
+constexpr int recipe_version=4;
 // Keep the read and write schemas together. Unknown and incomplete records are
 // rejected before the editor can replace them with a partially restored recipe.
 void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
@@ -93,6 +94,35 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
         }
         dd::sample_points(pts,0);
     }
+    if(version<4) return;
+    int layers=int(e.locals.size());
+    field("layers",layers,0,32);
+    if(reading) e.locals.resize(layers);
+    for(int i=0;i<layers;++i) {
+        auto& m=e.locals[i];
+        auto k="mask"+std::to_string(i)+"_";
+        auto point=[&](std::string key,dd::Point& p) {
+            field(k+key+"x",p.x,0,1);
+            field(k+key+"y",p.y,0,1);
+        };
+        int kind=int(m.kind);
+        field(k+"kind",kind,0,4);
+        m.kind=dd::LocalKind(kind);
+        point("a",m.a); point("b",m.b); point("src",m.source);
+        field(k+"radius",m.radius,.002f,.5);
+        field(k+"feather",m.feather,0,1);
+        field(k+"opacity",m.opacity,0,1);
+        field(k+"exposure",m.exposure,-5,5);
+        field(k+"contrast",m.contrast,-100,100);
+        field(k+"saturation",m.saturation,-100,100);
+        field(k+"temperature",m.temperature,-100,100);
+        field(k+"invert",m.invert,0,1);
+        field(k+"enabled",m.enabled,0,1);
+        int count=int(m.path.size());
+        field(k+"size",count,0,512);
+        if(reading) m.path.resize(count);
+        for(int j=0;j<count;++j) point("p"+std::to_string(j),m.path[j]);
+    }
 }
 } // namespace
 
@@ -121,7 +151,7 @@ Session open_photo(const fs::path& path, const Session* current) {
         KeyFile data(g_key_file_new(), g_key_file_unref);
         const bool loaded=g_key_file_load_from_file(data.get(),s.recipe.c_str(),G_KEY_FILE_NONE,nullptr);
         const int version=g_key_file_get_integer(data.get(),"edit","version",nullptr);
-        if(!loaded || version<1 || version>3)
+        if(!loaded || version<1 || version>recipe_version)
             throw std::runtime_error("無法讀取此相片的編輯版本，已保留原有紀錄");
         try { recipe_fields(data.get(),s.edits,version,true); }
         catch(const std::invalid_argument& err) { throw std::runtime_error(err.what()); }
@@ -145,9 +175,9 @@ void prepare_preview(Session& s, bool v3) {
 
 bool save_edits(const Session& photo) {
     KeyFile data(g_key_file_new(), g_key_file_unref);
-    g_key_file_set_integer(data.get(),"edit","version",3);
+    g_key_file_set_integer(data.get(),"edit","version",recipe_version);
     auto edits=photo.edits;
-    try { recipe_fields(data.get(),edits,3,false); }
+    try { recipe_fields(data.get(),edits,recipe_version,false); }
     catch(const std::exception&) { return false; }
     if (!photo.lock) return false;
     if(photo.legacy) {

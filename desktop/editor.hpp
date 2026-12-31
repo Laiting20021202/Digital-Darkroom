@@ -4,6 +4,7 @@
 #include "glass.hpp"
 #include "color.hpp"
 #include "adjust.hpp"
+#include "local_panel.hpp"
 #include "filmstrip.hpp"
 
 #include <array>
@@ -48,6 +49,24 @@ struct Editor {
     GtkWidget *previous{}, *next{}, *count{}, *film_button{}, *scroll{};
     int tab=0;
     ColorPanel color;
+    LocalPanel local;
+    double start_x=0,start_y=0;
+    bool painting=false;
+    bool local_active() const {
+        return tab==5 && !view.cropping && !view.compare && photo.original.width && picker<0;
+    }
+    dd::Point local_point(double x,double y) const {
+        const auto& im=photo.original;
+        auto dims=dd::output_size(im,photo.edits.geometry);
+        auto [a,b]=dd::source_xy(im,photo.edits.geometry,
+            view.origin_x+(x-view.left)/view.width*(view.zoom?view.after.width:dims.width)-.5,
+            view.origin_y+(y-view.top)/view.height*(view.zoom?view.after.height:dims.height)-.5);
+        return {float((a+.5)/im.width),float((b+.5)/im.height)};
+    }
+    void cancel_mask() {
+        painting=false;
+        local.cancel();
+    }
     Filmstrip film;
     size_t current=size_t(-1), requested=0;
     Session photo;
@@ -124,7 +143,7 @@ struct Editor {
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fit),!view.zoom);
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(zoom),view.zoom);
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(compare),view.compare);
-        gtk_widget_set_cursor_from_name(canvas,(picker>=0 || view.cropping)?"crosshair":view.compare?"col-resize":view.zoom?"grab":"default");
+        gtk_widget_set_cursor_from_name(canvas,(picker>=0 || view.cropping || local_active())?"crosshair":view.compare?"col-resize":view.zoom?"grab":"default");
         text(hist_label,view.zoom?"目前範圍":"RGB");
     }
 
@@ -191,6 +210,7 @@ struct Editor {
             sliders[i].set(photo.edits.*f,photo.baseline.*f);
         }
         color.refresh(photo.edits);
+        local.refresh(photo.edits);
         updating=false;
         redraw(fast);
         sync_buttons();
@@ -211,7 +231,7 @@ struct Editor {
     void edit(dd::Edits edits, int index=-1) {
         if (busy || view.cropping || !photo.original.width || updating || edits==photo.edits) return;
         if(!edits.v3 && ((index>=8 && index<15) || edits.points!=photo.edits.points || edits.grades!=photo.edits.grades ||
-             edits.monochrome!=photo.edits.monochrome)) {
+             edits.locals!=photo.edits.locals || edits.monochrome!=photo.edits.monochrome)) {
             notify("保留舊版顯影中。請先選「升級顯影」，可復原。");
             refresh(); return;
         }
@@ -225,6 +245,10 @@ struct Editor {
             history.push_back(edits);
             pos=history.size()-1;
         } else history[pos]=edits;
+        while(pos>1 && history_bytes(history)>8*1024*1024) {
+            history.erase(history.begin());
+            --pos;
+        }
         photo.edits=edits;
         changing=index;
         unsaved=true;
@@ -236,6 +260,18 @@ struct Editor {
         },this);
         text(status,"儲存中…");
         refresh(index>=0);
+    }
+
+    // Brush paths have variable size. Bound their aggregate undo cost as
+    // well as the number of operations and previously visited photos.
+    static size_t history_bytes(const std::vector<dd::Edits>& states) {
+        size_t total=states.capacity()*sizeof(dd::Edits);
+        for(const auto& s:states) {
+            total+=s.locals.capacity()*sizeof(dd::LocalEdit);
+            for(const auto& m:s.locals) total+=m.path.capacity()*sizeof(dd::Point);
+            for(const auto& points:s.points) total+=points.capacity()*sizeof(dd::Point);
+        }
+        return total;
     }
 
     void step(int direction) {
@@ -252,7 +288,7 @@ struct Editor {
         // Reuse undo only when the file on disk still matches our last edit.
         // Old photos retain settings, never pixel buffers or locks.
         if(history.size()>1) recent.push_front({photo.recipe,std::move(history),pos});
-        stop_preview(); picker=picked=-1;
+        stop_preview(); cancel_mask(); picker=picked=-1;
         photo=std::move(incoming);
         pos=0; history={photo.edits};
         auto it=std::find_if(recent.begin(),recent.end(),[&](const Recent& r){ return r.recipe==photo.recipe; });
@@ -263,7 +299,13 @@ struct Editor {
             }
             recent.erase(it);
         }
-        if(recent.size()>15) recent.pop_back();
+        size_t bytes=0,keep=0;
+        for(const auto& entry:recent) {
+            bytes+=history_bytes(entry.history);
+            if(bytes>16*1024*1024 || keep==15) break;
+            ++keep;
+        }
+        recent.resize(keep);
         current=requested;
         view=View{};
     }
@@ -315,10 +357,12 @@ struct Editor {
     }
 
     void set_zoom(bool value) {
+        cancel_mask();
         view.zoom=value; view.cx=view.cy=.5; refresh();
     }
 
     void toggle_compare() {
+        cancel_mask();
         picker=-1; view.compare=!view.compare;
         view.split=.5;
         refresh();
@@ -349,6 +393,7 @@ struct Editor {
         // remains on the last successfully decoded photo.
         requested=index;
         if(index==current) { notify(""); sync_buttons(); return; }
+        cancel_mask();
         auto path=film.paths[index];
         loading=std::async(std::launch::async,[this,path]{ return open_photo(path,&photo); });
         start(true);
@@ -500,13 +545,17 @@ struct Editor {
     }
 
     void show_page() {
+        cancel_mask();
         if(picker>=0) target(-1);
-        const char* names[]={"basic","curve","hsl","grading","detail","crop"};
-        gtk_stack_set_visible_child_name(GTK_STACK(pages),names[view.cropping?5:tab]);
+        const char* names[]={"basic","curve","hsl","grading","detail","local","crop"};
+        gtk_stack_set_visible_child_name(GTK_STACK(pages),names[view.cropping?6:tab]);
+        gtk_widget_queue_draw(canvas);
+        sync_buttons();
         gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll)),0);
     }
 
     void toggle_crop(bool apply) {
+        cancel_mask();
         if(!view.cropping) {
             picker=picked=-1;
             view.cropping=true;
@@ -532,6 +581,7 @@ struct Editor {
     }
 
     void rotate(int direction) {
+        cancel_mask();
         if(view.cropping) {
             view.crop.bounds=dd::rotate(view.crop.bounds,direction);
             if(view.crop.ratio) view.crop.ratio=1/view.crop.ratio;
@@ -639,7 +689,7 @@ struct Editor {
         GtkWidget* first=nullptr;
         int index=0;
         auto* line=segments(tabs);
-        for(auto title:{"基本","曲線","HSL","分級","細節"}) {
+        for(auto title:{"基本","曲線","HSL","分級","細節","局部"}) {
             if(index==3) line=segments(tabs);
             auto* b=selector(line,title,first,index++,G_CALLBACK(+[](GtkToggleButton* w,Editor* e){
                 if(gtk_toggle_button_get_active(w)) { e->tab=choice(w); e->show_page(); }
@@ -658,6 +708,9 @@ struct Editor {
         gtk_stack_add_named(GTK_STACK(pages),color.grading(),"grading");
         auto* detail=box(nullptr,0,true);
         gtk_stack_add_named(GTK_STACK(pages),detail,"detail");
+        local.edit=[this](dd::Edits params,int index){edit(std::move(params),index);};
+        local.redraw=[this]{gtk_widget_queue_draw(canvas);};
+        gtk_stack_add_named(GTK_STACK(pages),local.build(),"local");
         auto group=[](GtkWidget* parent){
             auto* g=box(parent,3,true); gtk_widget_add_css_class(g,"group"); return g;
         };
@@ -719,6 +772,7 @@ struct Editor {
             [](GtkDrawingArea*,cairo_t* cr,int w,int h,gpointer p){
                 auto& e=*static_cast<Editor*>(p);
                 e.view.draw(cr,w,h,e.photo,e.chart,gtk_widget_get_scale_factor(e.canvas));
+                if(e.local_active()) e.local.draw(cr,e.photo,e.view);
                 draw_tool_glass(cr,e.canvas,e.tools,e.view);
             },this,nullptr);
         tools=box(nullptr,2);
@@ -786,6 +840,13 @@ struct Editor {
             auto& v=e->view;
             e->sampling=e->picker>=0;
             if(e->sampling) { e->sample(x,y); return; }
+            if(e->local_active() && !e->busy && v.width>0) {
+                if(!e->photo.edits.v3) { e->notify("請先升級顯影以使用局部工具"); return; }
+                if(x<v.left || y<v.top || x>=v.left+v.width || y>=v.top+v.height) return;
+                e->start_x=x; e->start_y=y;
+                e->painting=e->local.begin(e->local_point(x,y),e->photo.original.width,e->photo.original.height);
+                return;
+            }
             if(v.cropping && v.width>0) v.crop.begin((x-v.left)/v.width,(y-v.top)/v.height,v.width,v.height);
             e->dragx=e->view.compare?x:e->view.cx;
             e->dragy=e->view.cy;
@@ -801,6 +862,10 @@ struct Editor {
                 value=std::clamp(float(std::round(e->pick_start+dx*.5)),-100.f,100.f);
                 e->edit(settings,200+e->picked*3+e->picker); return;
             }
+            if(e->local_active()) {
+                if(e->painting) e->local.update(e->local_point(e->start_x+dx,e->start_y+dy));
+                return;
+            }
             if(v.cropping) {
                 v.crop.drag(dx/v.width,dy/v.height);
                 e->dimensions();
@@ -812,6 +877,15 @@ struct Editor {
                 v.dirty=true;
             }
             gtk_widget_queue_draw(e->canvas);
+        }),this);
+        g_signal_connect(drag,"drag-end",G_CALLBACK(+[](GtkGestureDrag*,double dx,double dy,Editor* e){
+            if(std::exchange(e->painting,false) && !e->busy && e->local_active()) {
+                e->local.update(e->local_point(e->start_x+dx,e->start_y+dy));
+                e->local.end();
+            }
+        }),this);
+        g_signal_connect(drag,"cancel",G_CALLBACK(+[](GtkGesture*,GdkEventSequence*,Editor* e){
+            if(e->painting) e->cancel_mask();
         }),this);
         gtk_widget_add_controller(canvas,GTK_EVENT_CONTROLLER(drag));
         gtk_widget_set_focusable(canvas,TRUE);
@@ -868,6 +942,10 @@ struct Editor {
             if(mods&(GDK_ALT_MASK|GDK_SUPER_MASK|GDK_META_MASK)) return FALSE;
             bool ctrl=mods&GDK_CONTROL_MASK;
             key=gdk_keyval_to_lower(key);
+            if(e->painting) {
+                if(key==GDK_KEY_Escape) e->cancel_mask();
+                return TRUE;
+            }
             if(e->view.cropping) {
                 if(key==GDK_KEY_Escape) e->toggle_crop(false);
                 else if(!ctrl && (key==GDK_KEY_Return || key==GDK_KEY_KP_Enter)) {

@@ -1,11 +1,11 @@
 # 開發紀錄與跨機交接
 
-更新於 2026-12-31。基準版本為 0.3.0，主分支為 `main`。先在 Ubuntu 實用驗收，得到使用者確認之後，才以 Mac 建立 iPad 版本。優先讓兩個平台共用演算法與驗收樣本。
+更新於 2026-12-31。基準版本為 0.4.0，主分支為 `main`。先在 Ubuntu 實用驗收，得到使用者確認之後，才以 Mac 建立 iPad 版本。優先讓兩個平台共用演算法與驗收樣本。
 
 ## 接手時先做的事
 
 1. 新電腦依 [README](../README.md) 複製專案。舊電腦先執行 `git status -sb`，保留自己的修改。乾淨時用 `git switch main` 和 `git pull --ff-only`。用 `git rev-parse HEAD` 核對版本。
-2. 依平台重建，建置目錄不能複製到另一台機器。Ubuntu 安裝 xvfb 和 xauth 後執行七套測試，沒有 xvfb-run 會略過 editor，macOS 共享核心執行四套。測試使用程式生成的影像，不需連網或下載個人相片。
+2. 依平台重建，建置目錄不能複製到另一台機器。Ubuntu 安裝 xvfb 和 xauth 後可執行完整測試，沒有 xvfb-run 會略過 editor，macOS 僅執行共享核心測試。測試使用程式生成的影像，不需連網或下載個人相片。
 3. 用 `git switch -c codex/short-description` 分開工作。每個變更一個目的，提交前檢查 `git diff --check` 和 `git diff --cached --stat`。勿提交原始照片、個人調整檔、簽署憑證、建置產物或私人路徑。
 4. 發行前同步更新根目錄 CMake 版本、[CHANGELOG](../CHANGELOG.md) 和這份交接紀錄。記錄驗收環境、失敗條件與尚未驗證事項。依 GitHub Actions 在 Ubuntu 22.04、24.04 及 Apple Silicon macOS 上的實際結果判讀。
 
@@ -38,6 +38,12 @@ ctest --test-dir build-core --output-on-failure
 | [tests](../tests) | RAW、色彩與預覽、編解碼、編輯儲存及原像素顯示測試 |
 
 0.2.0 的相片在記憶體中佔用約 12 bytes/像素，另有解碼器、快取與畫布開銷。逐列輸出只控制輸出暫存，沒有解決整張 RAW 解碼與完整浮點影像所需的記憶體。大檔及不同 RAM 壓力的量測仍是下一個技術關卡。
+
+## 0.4.0 開發紀錄
+
+接續 `aef84fd`。局部處理位於場景線性階段。仿製從未疊加局部圖層的源影像取樣，修復另以圓環上 12 對樣本估計顏色偏移，無有效樣本時退回仿製，來源越界處不變。每張 32 層，每筆最多 512 點，超過時壓縮路徑，分段索引略過無關區域。當前照片復原資料預算約 8 MiB，最近 15 張合計約 16 MiB。將顯示遮罩與輸出分離。
+
+Ubuntu 22.04.5 Release 八套測試及 DEB 通過。局部核心另跑 ASan、UBSan。三張 RAW 疊五層、旋轉 90°、拉直 −5°、裁切及銳化，整列與 129 像素分段最大差 1/65535。前版 GitHub Actions 兩套 Ubuntu 已通過。
 
 ## 0.3.0 開發紀錄
 

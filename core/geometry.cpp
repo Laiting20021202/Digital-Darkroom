@@ -1,4 +1,4 @@
-#include "detail.hpp"
+#include "local.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -73,7 +73,7 @@ void render(const Image& image, const Edits& edits, const Layout& l,
         x < 0 || y < 0 || y >= l.crop.height || count < 1 || x > l.crop.width - count)
         throw std::invalid_argument("無效的影像資料或輸出範圍");
     detail::Filter filter(edits);
-    if (!image.raw && !filter.active() && edits.geometry.angle == 0 && !edits.geometry.turns) {
+    if (edits.locals.empty() && !image.raw && !filter.active() && edits.geometry.angle == 0 && !edits.geometry.turns) {
         develop_span(image.rgb.data()+((y+l.top)*w+x+l.left)*3,count,edits,out);
         return;
     }
@@ -110,9 +110,20 @@ void render(const Image& image, const Edits& edits, const Layout& l,
             }
         }
     }
+    if(!edits.locals.empty()) {
+        auto source=[&](int i) {
+            auto [u,v]=inverse(image,l,x+i,y);
+            return std::array{std::clamp(u,0.,double(w-1)),std::clamp(v,0.,double(h-1))};
+        };
+        local::apply(image,edits.locals,line.data(),count,source,pixel);
+    }
     develop_span(line.data(), count, edits, out);
 }
 } // namespace
+
+float mask_weight(const LocalEdit& edit,Point uv,int w,int h) {
+    return local::Mask(edit,w,h).weight(uv);
+}
 
 Size output_size(const Image& image, const Geometry& g) {
     return layout(image, g).crop;

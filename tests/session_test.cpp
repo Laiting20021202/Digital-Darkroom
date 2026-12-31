@@ -19,6 +19,10 @@ int main() {
     {
         Session first=open_photo(source);
         first.edits.exposure=1.5f;
+        dd::LocalEdit mask{};
+        mask.kind=dd::LocalKind::brush; mask.exposure=-1; mask.radius=.002f;
+        mask.path={{.2f,.4f},{.6f,.2f}};
+        first.edits.locals.push_back(mask);
         first.edits.whites=44;
         first.edits.denoise=20;
         first.edits.grades[1]={245,50,-15};
@@ -30,6 +34,9 @@ int main() {
         try { open_photo(copy); return 1; } catch(const std::runtime_error&) {}
         auto same=open_photo(copy,&first);
         require(same.edits==first.edits);
+        same.edits.locals[0].path.resize(513);
+        require(!save_edits(same));
+        same.edits=first.edits;
         same.edits.points[4][1].x=1e-7f;
         require(!save_edits(same));
         require(open_photo(source,&first).edits==first.edits);
@@ -38,6 +45,9 @@ int main() {
         std::ofstream(first.recipe,std::ios::app)<<"path4_1x=1e-7\n";
         try { open_photo(copy,&first); return 1; } catch(const std::runtime_error&) {}
         require(save_edits(first));
+        std::ofstream(first.recipe,std::ios::app)<<"version=3\n";
+        auto v3=open_photo(copy,&first);
+        require(v3.edits.v3 && v3.edits.locals.empty() && v3.edits.grades==first.edits.grades);
         std::ofstream(first.recipe,std::ios::app)<<"version=2\n";
         auto v2=open_photo(copy,&first);
         require(!v2.edits.v3 && v2.edits.modern && v2.edits.hsl==first.edits.hsl &&
@@ -56,7 +66,7 @@ int main() {
         require(save_edits(old));
         auto restored=open_photo(copy,&old);
         require(restored.edits==old.edits);
-        for(auto invalid:{"path0_count=50","grade1_s=101","radius=0","turns=0.5","bottom=0","color7_hue=101","curve3_3=nan","version=999"}) {
+        for(auto invalid:{"layers=33","path0_count=50","grade1_s=101","radius=0","turns=0.5","bottom=0","color7_hue=101","curve3_3=nan","version=999"}) {
             require(save_edits(old));
             std::ofstream(old.recipe,std::ios::app)<<invalid<<"\n";
             try { open_photo(source,&old); return 1; } catch(const std::runtime_error&) {}

@@ -43,6 +43,17 @@ struct Point {
 };
 using Points=std::vector<Point>;
 
+enum class LocalKind { linear, radial, brush, clone, heal };
+struct LocalEdit {
+    LocalKind kind=LocalKind::linear;
+    Point a{}, b{}, source{};
+    Points path;
+    float radius=.06f,feather=.5f,opacity=1,exposure=0,contrast=0,saturation=0,temperature=0;
+    bool invert=false,enabled=true;
+    bool operator==(const LocalEdit&) const = default;
+};
+float mask_weight(const LocalEdit& edit,Point uv,int w,int h);
+
 struct Edits {
     float exposure = 0, contrast = 0, highlights = 0, shadows = 0;
     float temperature = 0, tint = 0, vibrance = 0, saturation = 0;
@@ -55,6 +66,7 @@ struct Edits {
     std::array<Grade,4> grades{};
     std::array<Points,5> points{};
     float color_noise=0, denoise=0, sharpening=0, radius=1, masking=0;
+    std::vector<LocalEdit> locals{};
     bool operator==(const Edits&) const = default;
 };
 
