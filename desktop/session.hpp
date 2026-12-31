@@ -81,8 +81,32 @@ Session open_photo(const std::filesystem::path& path, const Session* current=nul
 bool save_edits(const Session& photo);
 bool save_camera_default(const Session&);
 
+std::string file_identity(const std::filesystem::path& path,bool* jpeg=nullptr);
+struct EditVersion {
+    std::string name;
+    bool automatic=false;
+    bool operator==(const EditVersion&) const=default;
+};
+std::vector<EditVersion> edit_versions(const Session& photo);
+void save_version(const Session& photo,const std::string& name,bool automatic=false);
+dd::Edits load_version(const Session& photo,const EditVersion& version);
+void rename_version(const Session& photo,const EditVersion& version,const std::string& name);
+void delete_version(const Session& photo,const EditVersion& version);
+
+struct PresetOptions {
+    enum Section {light=1,color=2,curves=4,grading=8,detail=16,effects=32,hdr=64,all=127};
+    std::string group;
+    int sections=all;
+    bool favorite=false;
+    bool operator==(const PresetOptions&) const=default;
+};
+PresetOptions preset_options(const std::string& name);
+void import_preset(const std::filesystem::path& file,const std::string& name);
+void export_preset(const std::string& name,const std::filesystem::path& file);
+void favorite_preset(const std::string& name,bool favorite);
+dd::Edits preset_result(const dd::Edits& src,dd::Edits dst,int sections,float amount);
 std::vector<std::string> preset_names();
-void save_preset(const std::string& name,const dd::Edits& src);
+void save_preset(const std::string& name,const dd::Edits& src,const PresetOptions& options={});
 dd::Edits load_preset(const std::string& name);
 void delete_preset(const std::string& name,const dd::Edits& expected);
 

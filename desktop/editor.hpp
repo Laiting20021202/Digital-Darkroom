@@ -9,6 +9,7 @@
 #include "filmstrip.hpp"
 #include "library.hpp"
 #include "batch.hpp"
+#include "selection.hpp"
 #include "presets.hpp"
 #include "export_panel.hpp"
 
@@ -109,6 +110,8 @@ struct Editor {
     std::optional<dd::Format> format;
 
     #include "workspace.inc"
+    #include "organize.inc"
+    #include "multiselect.inc"
     #include "profiles.inc"
     #include "parametric.inc"
     #include "detail_tools.inc"
@@ -139,7 +142,8 @@ struct Editor {
         bool has=photo.original.width>0, ready=has&&!busy&&!view.cropping&&!gtk_widget_get_visible(grid);
         gtk_widget_set_sensitive(open,!busy&&!view.cropping);
         gtk_widget_set_sensitive(catalog,!busy&&!view.cropping);
-        gtk_widget_set_visible(stop_batch,batch_job.valid());
+        gtk_widget_set_visible(stop_batch,batch_job.valid() || selection_job.valid());
+        gtk_widget_set_sensitive(grid,!busy);
         gtk_widget_set_sensitive(panel,has&&!busy);
         gtk_widget_set_sensitive(transfer.paste,copied.has_value());
         gtk_widget_set_visible(upgrade,has&&photo.edits.process<current_process&&!view.cropping);
@@ -157,7 +161,7 @@ struct Editor {
         gtk_widget_set_sensitive(previous,!busy && !view.cropping && film.neighbor(requested,-1)!=size_t(-1));
         gtk_widget_set_sensitive(next,!busy && !view.cropping && film.neighbor(requested,1)!=size_t(-1));
         gtk_widget_set_sensitive(film_button,!film.paths.empty());
-        auto pos_in_strip=std::lower_bound(film.visible.begin(),film.visible.end(),current);
+        auto pos_in_strip=std::find(film.visible.begin(),film.visible.end(),current);
         auto number=has && film.included(current)?std::to_string(pos_in_strip-film.visible.begin()+1):"–";
         text(count,number+" / "+std::to_string(film.visible.size())+(library.filtered()?" · 篩選":""));
         for (auto* w: {compare,fit,zoom,export_btn}) gtk_widget_set_sensitive(w,ready);
@@ -259,6 +263,7 @@ struct Editor {
         if(!dragging) changing=-1;
         if(unsaved) {
             unsaved=!save_edits(photo);
+            if(!unsaved) save_thumbnail(photo);
             if(unsaved) notify("無法儲存編輯紀錄，請檢查磁碟空間與權限",true);
         }
         if(photo.original.width) film.mark(current,photo);
@@ -270,7 +275,7 @@ struct Editor {
         if (busy || view.cropping || !photo.original.width || updating || edits==photo.edits) return;
         clear_hold();
         if(wb_draft) { wb_draft.reset(); view.temporary.reset(); picker=-1; }
-        if(!edits.v3 && (edits.hdr || (index>=800 && index<=808) || (index>=8 && index<15) || edits.points!=photo.edits.points || edits.grades!=photo.edits.grades ||
+        if(index!=-1400 && !edits.v3 && (edits.hdr || (index>=800 && index<=808) || (index>=8 && index<15) || edits.points!=photo.edits.points || edits.grades!=photo.edits.grades ||
              edits.locals!=photo.edits.locals || edits.monochrome!=photo.edits.monochrome)) {
             notify("保留舊版顯影中。請先選「升級顯影」，可復原。");
             refresh(); return;
@@ -321,6 +326,8 @@ struct Editor {
     }
 
     void switch_photo(Session incoming) {
+        finish_session();
+        if(photo.lock) { previous_path=photo.source; previous_settings=photo.edits; }
         // Reuse undo only when the file on disk still matches our last edit.
         // Old photos retain settings, never pixel buffers or locks.
         if(history.size()>1) recent.push_front({photo.recipe,std::move(history),pos});
@@ -346,13 +353,14 @@ struct Editor {
         current=requested;
         view=View{};
         view.monitor=&output.monitor;
+        begin_session();
     }
 
     void copy_color(bool paste) {
         gtk_menu_button_popdown(GTK_MENU_BUTTON(transfer_button));
         if(!paste) {
             if(!transfer.capture()) { notify("請先選擇要複製的設定"); return; }
-            copied=photo.edits;
+            copied=photo.edits; copied_recipe=photo.recipe;
             gtk_widget_set_sensitive(transfer.paste,TRUE);
             notify("已複製設定　·　Ctrl+V 貼上");
             return;
@@ -453,6 +461,7 @@ struct Editor {
                 g_free(path);
                 if(f) g_object_unref(f);
             }
+            e->export_selection.clear();
             g_object_unref(d);
         }),this);
         gtk_native_dialog_show(GTK_NATIVE_DIALOG(chooser));
@@ -460,8 +469,8 @@ struct Editor {
 
     void start_batch(const fs::path& dir) {
         if(busy || film.visible.empty() || view.cropping || !photo.original.width) return;
-        std::vector<fs::path> files;
-        for(size_t i:film.visible) files.push_back(film.paths[i]);
+        auto files=std::exchange(export_selection,{});
+        if(files.empty()) for(size_t i:film.visible) files.push_back(film.paths[i]);
         batch_total=files.size();
         queue.cancel=false;
         queue.completed=0;
@@ -497,6 +506,7 @@ struct Editor {
         if(busy || view.cropping || files.empty()) return;
         if(!album && library.filtered()) library.clear_filters();
         if(gtk_widget_get_visible(grid)) grid_mode(false);
+        library.remember(files);
         auto index=film.append(files);
         update_filter();
         gtk_widget_set_visible(film.widget,film.paths.size()>1);
@@ -667,6 +677,7 @@ struct Editor {
         library.changed=[this]{update_filter();};
         library.error=[this](std::string msg){if(message) notify(msg,true);};
         gtk_popover_set_child(GTK_POPOVER(albums),library.build());
+        organize_controls(albums);
         file=label(bar,"","file",true);
         gtk_label_set_ellipsize(GTK_LABEL(file),PANGO_ELLIPSIZE_MIDDLE);
         gtk_label_set_xalign(GTK_LABEL(file),.5);
@@ -700,6 +711,7 @@ struct Editor {
         cancel_mask();
         if(picker>=0) target(-1);
         const char* names[]={"basic","curve","hsl","grading","detail","local","effects","presets","crop","color","optics","local","profiles"};
+        if(tab==7) presets.thumbnail();
         if(tab==5 || tab==11) local.set_removal(tab==11);
         gtk_widget_set_visible(subtools,!view.cropping && (tab==1 || tab==2 || tab==3));
         gtk_widget_set_visible(pages,true);
@@ -734,6 +746,18 @@ struct Editor {
         gtk_widget_grab_focus(canvas);
         crop_refresh();
         sync_buttons();
+    }
+
+    bool geometry_key(guint key,bool flip) {
+        bool left=key==GDK_KEY_bracketleft || key==GDK_KEY_braceleft || key==GDK_KEY_odiaeresis;
+        bool right=key==GDK_KEY_bracketright || key==GDK_KEY_braceright || key==GDK_KEY_adiaeresis;
+        if(!left && !right) return false;
+        if(flip) {
+            auto g=frame_geometry();
+            if(left) g.flip_x=!g.flip_x; else g.flip_y=!g.flip_y;
+            set_frame_geometry(g);
+        } else rotate(left?-1:1);
+        return true;
     }
 
     void rotate(int direction) {
@@ -1332,9 +1356,14 @@ struct Editor {
             bool ctrl=mods&GDK_CONTROL_MASK;
             key=gdk_keyval_to_lower(key);
             bool shift=mods&GDK_SHIFT_MASK;
+            if(!e->view.cropping && ctrl && key==GDK_KEY_f) {e->library.focus_search(e->catalog); return TRUE;}
             if(gtk_widget_get_visible(e->grid)) {
-                if(key==GDK_KEY_Escape || key==GDK_KEY_g || key==GDK_KEY_e) e->grid_mode(false);
-                return FALSE;
+                if(key==GDK_KEY_Escape && e->selecting()) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(e->select_toggle),FALSE);
+                else if(key==GDK_KEY_Escape || key==GDK_KEY_g || key==GDK_KEY_e) e->grid_mode(false);
+                else if(ctrl && key==GDK_KEY_v) e->confirm_paste();
+                else if(ctrl && key==GDK_KEY_a) e->select_visible(!shift);
+                else return FALSE;
+                return TRUE;
             }
             if(key==GDK_KEY_Escape && (e->held || e->pressable)) {
                 e->pressable=e->adjusting_rating=false; e->clear_hold(); e->notify(""); return TRUE;
@@ -1354,8 +1383,7 @@ struct Editor {
                     e->toggle_crop(true);
                 }
                 else if(!ctrl && (key==GDK_KEY_c || (e->legacy_keys && key==GDK_KEY_r))) e->toggle_crop(true);
-                else if(ctrl && (key==GDK_KEY_bracketleft || key==GDK_KEY_bracketright))
-                    e->rotate(key==GDK_KEY_bracketleft?-1:1);
+                else if(ctrl && e->geometry_key(key,shift)) return TRUE;
                 else return FALSE;
             } else if(ctrl && key==GDK_KEY_o) e->choose();
             else if(!ctrl && (key==GDK_KEY_Left || key==GDK_KEY_Right)) {
@@ -1376,6 +1404,8 @@ struct Editor {
             else if(!ctrl && key==GDK_KEY_h) e->go(11);
             else if(!ctrl && key==GDK_KEY_r && !e->legacy_keys) e->rate_mode(!e->reviewing);
             else if(!ctrl && key==GDK_KEY_Escape && e->reviewing) e->rate_mode(false);
+            else if((!ctrl && key==GDK_KEY_v) || (ctrl && shift && key==GDK_KEY_s)) e->versions_dialog();
+            else if(key==GDK_KEY_k || (ctrl && key==GDK_KEY_i)) e->metadata_dialog();
             else if(key==GDK_KEY_i) e->cycle_info();
             else if(!ctrl && key==GDK_KEY_numbersign) { if(e->held) e->clear_hold(); else e->temporary(-1); }
             else if(ctrl && !e->legacy_keys && key==GDK_KEY_0)
@@ -1391,9 +1421,10 @@ struct Editor {
             else if(ctrl && (key==GDK_KEY_c || key==GDK_KEY_v)) e->copy_color(key==GDK_KEY_v);
             else if(ctrl && key==GDK_KEY_e) e->choose(dd::Format::jpeg);
             else if(ctrl && key==GDK_KEY_z) e->step((mods&GDK_SHIFT_MASK)?1:-1);
-            else if(ctrl && key==GDK_KEY_y) e->step(1);
-            else if(ctrl && (key==GDK_KEY_bracketleft || key==GDK_KEY_bracketright))
-                e->rotate(key==GDK_KEY_bracketleft?-1:1);
+            else if(ctrl && key==GDK_KEY_y) {
+                if(e->legacy_keys) e->step(1); else e->apply_previous(shift);
+            }
+            else if(ctrl && e->geometry_key(key,shift)) return TRUE;
             else if(ctrl) return FALSE;
             else if(key==GDK_KEY_c || key==GDK_KEY_r) e->toggle_crop(true);
             else if(key==GDK_KEY_Escape && e->picker>=0) e->target(-1);
@@ -1413,7 +1444,7 @@ struct Editor {
                 e->notify("請先完成或取消裁切，再關閉視窗"); return TRUE;
             }
             e->stop_preview();
-            if (e->persist()) return FALSE;
+            if (e->persist()) { e->finish_session(); return FALSE; }
             auto* dialog=gtk_message_dialog_new(GTK_WINDOW(e->window),GTK_DIALOG_MODAL,
                 GTK_MESSAGE_WARNING,GTK_BUTTONS_NONE,"編輯紀錄尚未儲存");
             gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog),

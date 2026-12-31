@@ -1,6 +1,6 @@
 #pragma once
 
-#include "session.hpp"
+#include "thumbnail.hpp"
 #include <gtk/gtk.h>
 #include <libraw/libraw.h>
 
@@ -56,12 +56,23 @@ struct Filmstrip {
         return i<tiles.size() && gtk_widget_get_visible(tiles[i].button);
     }
     size_t neighbor(size_t from,int delta) const {
-        if(delta<0) {
-            auto it=std::lower_bound(visible.begin(),visible.end(),from);
-            return it==visible.begin()?none:*std::prev(it);
+        if(visible.empty()) return none;
+        auto it=std::find(visible.begin(),visible.end(),from);
+        if(it==visible.end()) return delta<0?visible.back():visible.front();
+        if(delta<0) return it==visible.begin()?none:*std::prev(it);
+        return ++it==visible.end()?none:*it;
+    }
+    void invalidate(const std::vector<std::filesystem::path>& changed,const std::filesystem::path& active) {
+        for(const auto& path:changed) {
+            if(path==active) continue;
+            auto it=std::find(paths.begin(),paths.end(),path);
+            if(it==paths.end()) continue;
+            auto& t=tiles[it-paths.begin()];
+            t.attempted=false;
+            gtk_picture_set_paintable(GTK_PICTURE(t.picture),nullptr);
+            gtk_widget_set_visible(t.badge,TRUE);
         }
-        auto it=std::upper_bound(visible.begin(),visible.end(),from);
-        return it==visible.end()?none:*it;
+        window_changed();
     }
     template<class Catalog>
     void filter(const Catalog& library) {
@@ -75,6 +86,13 @@ struct Filmstrip {
             if(mark.stars) tag+=std::to_string(mark.stars)+"★";
             gtk_label_set_text(GTK_LABEL(tiles[i].tag),tag.c_str());
             gtk_widget_set_visible(tiles[i].tag,!tag.empty());
+        }
+        library.sort(paths,visible);
+        GtkWidget* prev=nullptr;
+        for(auto i:visible) {
+            auto* child=tiles[i].button;
+            if(gtk_widget_get_prev_sibling(child)!=prev) gtk_box_reorder_child_after(GTK_BOX(row),child,prev);
+            prev=child;
         }
         if(tick && !included(selected)) {
             gtk_widget_remove_tick_callback(widget,tick);
@@ -203,6 +221,7 @@ private:
     static GdkPixbuf* decode(const std::filesystem::path& path) {
         std::error_code ec;
         if (!std::filesystem::is_regular_file(path, ec)) return nullptr;
+        if(auto* developed=load_thumbnail(path)) return developed;
         std::ifstream file(path, std::ios::binary);
         unsigned char header[2];
         if (!file.read(reinterpret_cast<char*>(header), 2)) return nullptr;

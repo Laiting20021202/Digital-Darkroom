@@ -232,24 +232,28 @@ bool save_camera_default(const Session& s) {
     return g_key_file_save_to_file(f.get(),path.c_str(),nullptr);
 }
 
-Session open_photo(const fs::path& path, const Session* current) {
+std::string file_identity(const fs::path& path,bool* jpeg) {
     if (!fs::is_regular_file(path)) throw std::runtime_error("請選擇本機相片檔案");
     std::ifstream input(path, std::ios::binary);
     if (!input) throw std::runtime_error("無法讀取照片，請檢查權限");
     std::unique_ptr<GChecksum, decltype(&g_checksum_free)> hash(
         g_checksum_new(G_CHECKSUM_SHA256), g_checksum_free);
     std::array<guchar, 65536> buffer;
-    Session s;
-    s.source = path;
     bool first = true;
     while (input.read(reinterpret_cast<char*>(buffer.data()), buffer.size()) || input.gcount()) {
-        if (first) s.jpeg = input.gcount() >= 2 && buffer[0] == 255 && buffer[1] == 216;
+        if (first && jpeg) *jpeg = input.gcount() >= 2 && buffer[0] == 255 && buffer[1] == 216;
         first = false;
         g_checksum_update(hash.get(), buffer.data(), input.gcount());
     }
     if (input.bad() || first) throw std::runtime_error("檔案空白或不完整");
+    return g_checksum_get_string(hash.get());
+}
+
+Session open_photo(const fs::path& path, const Session* current) {
+    Session s;
+    s.source=path;
     s.recipe = fs::path(g_get_user_data_dir()) / "digital-darkroom" / "edits" /
-               (std::string(g_checksum_get_string(hash.get())) + ".ddedit");
+               (file_identity(path,&s.jpeg) + ".ddedit");
     s.lock = current && current->recipe == s.recipe ? current->lock :
              std::make_shared<RecipeLock>(s.recipe);
     const bool saved=fs::exists(s.recipe);
@@ -294,13 +298,18 @@ void prepare_preview(Session& s,const dd::Edits& edits) {
     }
 }
 
-bool save_edits(const Session& photo) {
+static bool write_edits(const Session& photo,const PresetOptions* options) {
     KeyFile data(g_key_file_new(), g_key_file_unref);
     g_key_file_set_integer(data.get(),"edit","version",recipe_version);
     auto edits=photo.edits;
     try { recipe_fields(data.get(),edits,recipe_version,false); }
     catch(const std::exception&) { return false; }
     if (!photo.lock) return false;
+    if(options) {
+        g_key_file_set_string(data.get(),"preset","group",options->group.c_str());
+        g_key_file_set_integer(data.get(),"preset","sections",options->sections);
+        g_key_file_set_boolean(data.get(),"preset","favorite",options->favorite);
+    }
     if(photo.legacy) {
         std::error_code ec;
         fs::copy_file(photo.recipe,photo.recipe.string()+".legacy",fs::copy_options::skip_existing,ec);
@@ -314,6 +323,8 @@ bool save_edits(const Session& photo) {
     g_free(text);
     return ok;
 }
+
+bool save_edits(const Session& photo) { return write_edits(photo,nullptr); }
 
 // Presets share the validated recipe schema. Names are single UTF-8 path
 // components. A named preset is immutable until explicitly removed.
@@ -342,14 +353,21 @@ std::vector<std::string> preset_names() {
     return names;
 }
 
-void save_preset(const std::string& name,const dd::Edits& src) {
+static void validate_options(const PresetOptions& options) {
+    if(options.sections<=0 || options.sections>PresetOptions::all)
+        throw std::runtime_error("請選取預設集要包含的項目");
+    if(!options.group.empty()) preset_path(options.group);
+}
+
+void save_preset(const std::string& name,const dd::Edits& src,const PresetOptions& options) {
+    validate_options(options);
     if(!src.v3 || !src.modern) throw std::runtime_error("請先升級顯影");
     Session s;
     s.recipe=preset_path(name);
     s.lock=std::make_shared<RecipeLock>(s.recipe);
     if(fs::exists(s.recipe) || fs::is_symlink(s.recipe)) throw std::runtime_error("預設已存在，請換個名稱");
     s.edits=apply_look(src,{});
-    if(!save_edits(s)) throw std::runtime_error("無法儲存預設");
+    if(!write_edits(s,&options)) throw std::runtime_error("無法儲存預設集");
 }
 
 dd::Edits load_preset(const std::string& name) {
@@ -440,4 +458,176 @@ std::vector<LensProfile> lens_profiles() {
     }
     std::sort(result.begin(),result.end(),[](auto& a,auto& b){return a.name<b.name;});
     return result;
+}
+static PresetOptions read_options(const fs::path& path) {
+    KeyFile data(g_key_file_new(),g_key_file_unref);
+    if(fs::is_symlink(path) || !fs::is_regular_file(path) || fs::file_size(path)>4*1024*1024 ||
+       !g_key_file_load_from_file(data.get(),path.c_str(),G_KEY_FILE_NONE,nullptr))
+        throw std::runtime_error("無法讀取預設集資訊");
+    if(!g_key_file_has_group(data.get(),"preset")) return {};
+    g_autofree char* group=g_key_file_get_string(data.get(),"preset","group",nullptr);
+    GError* error=nullptr;
+    bool favorite=g_key_file_get_boolean(data.get(),"preset","favorite",&error);
+    if(!group || error) {
+        g_clear_error(&error);
+        throw std::runtime_error("無法讀取預設集群組");
+    }
+    PresetOptions result{group,g_key_file_get_integer(data.get(),"preset","sections",nullptr),favorite};
+    validate_options(result);
+    return result;
+}
+
+PresetOptions preset_options(const std::string& name) {return read_options(preset_path(name));}
+
+void import_preset(const fs::path& file,const std::string& name) {
+    if(file.extension()!=".ddpreset") throw std::runtime_error("目前僅支援 .ddpreset 格式");
+    auto options=read_options(file);
+    save_preset(name,read_settings(file),options);
+}
+void export_preset(const std::string& name,const fs::path& file) {
+    if(file.extension()!=".ddpreset") throw std::runtime_error("副檔名請使用 .ddpreset");
+    preset_options(name);
+    load_preset(name);
+    if(fs::is_symlink(file) || !fs::copy_file(preset_path(name),file,fs::copy_options::none))
+        throw std::runtime_error("無法匯出預設集，請使用新檔名");
+}
+
+void favorite_preset(const std::string& name,bool favorite) {
+    Session s;
+    s.recipe=preset_path(name);
+    s.lock=std::make_shared<RecipeLock>(s.recipe);
+    auto options=preset_options(name);
+    options.favorite=favorite;
+    s.edits=load_preset(name);
+    if(!write_edits(s,&options)) throw std::runtime_error("無法更新最愛");
+}
+
+dd::Edits preset_result(const dd::Edits& src,dd::Edits dst,int sections,float amount) {
+    using P=PresetOptions;
+    if(!std::isfinite(amount) || amount<0 || amount>100) throw std::runtime_error("總量需介於 0 至 100");
+    if(!amount) return dst;
+    // Preserve the target's development process, local edits, lens calibration
+    // and geometry at every amount, including 100%.
+    if(amount==100 && sections==P::all && src.process==dst.process) return apply_look(src,dst);
+    float t=amount*.01f;
+    auto mix=[&](float& a,float b){ a=std::lerp(a,b,t); };
+    for(int i=0;i<15;++i) if(sections&(i<4 || i==8 || i==9?P::light:i<8?P::color:P::detail)) {
+        auto f=i<8?controls[i].field:extra_controls[i-8].field;
+        mix(dst.*f,src.*f);
+    }
+    if(sections&P::effects) for(int i=0;i<5;++i) {
+        auto f=effect_controls[i].field;
+        mix(dst.*f,src.*f);
+    }
+    for(size_t i=0;i<std::size(detail_tools);++i) {
+        auto f=detail_tools[i].field;
+        if(f==&dd::Edits::ca_red || f==&dd::Edits::ca_blue) continue;
+        if(sections&(i<5?P::detail:P::effects)) mix(dst.*f,src.*f);
+    }
+    if((sections&P::light) && t>=.5f && dst.process>=10) dst.recover=src.recover;
+    if(sections&P::color) {
+        if(dst.process>=10 && src.process>=10) {
+            if(src.look==dst.look) mix(dst.look_amount,src.look_amount);
+            else if(dst.look==dd::Look::neutral || t>=.5f) {
+                dst.look=src.look;
+                dst.look_amount=src.look_amount*t;
+            } else dst.look_amount*=1-t;
+        }
+        if(t>=.5f) dst.monochrome=src.monochrome;
+        for(size_t i=0;i<src.hsl.size();++i) {
+            auto& a=dst.hsl[i]; auto b=src.hsl[i];
+            mix(a.hue,b.hue); mix(a.saturation,b.saturation); mix(a.luminance,b.luminance);
+        }
+    }
+    if(sections&P::grading) {
+        mix(dst.balance,src.balance); mix(dst.blend,src.blend);
+        for(size_t i=0;i<src.grades.size();++i) {
+            auto& a=dst.grades[i]; auto b=src.grades[i];
+            if(t==1 || !a.saturation) a.hue=b.hue;
+            else if(b.saturation) a.hue=std::fmod(a.hue+360+t*std::remainder(b.hue-a.hue,360.f),360.f);
+            mix(a.saturation,b.saturation); mix(a.luminance,b.luminance);
+        }
+    }
+    if(sections&P::curves) {
+        if(src.process>=11 && dst.process>=11) {
+            for(size_t i=0;i<src.parametric.size();++i) mix(dst.parametric[i],src.parametric[i]);
+            for(size_t i=0;i<src.splits.size();++i) mix(dst.splits[i],src.splits[i]);
+        }
+        for(size_t i=0;i<src.curves.size();++i)
+            for(size_t n=0;n<src.curves[i].size();++n) mix(dst.curves[i][n],src.curves[i][n]);
+        for(size_t i=0;i<src.points.size();++i) {
+            auto& a=dst.points[i]; auto& b=src.points[i];
+            if(a==b) continue;
+            if(t==1) { a=b; continue; }
+            // Keep the denser set of knots, with the other curve sampled at each knot.
+            auto result=a.size()>b.size()?a:b;
+            for(auto& p:result) p.y=std::lerp(dd::sample_points(a,p.x),dd::sample_points(b,p.x),t);
+            a=std::move(result);
+        }
+    }
+    if(sections&P::hdr) {
+        if(t>=.5f) dst.hdr=src.hdr;
+        mix(dst.headroom,src.headroom);
+    }
+    return dst;
+}
+
+// Versions share the photo lock and never contain source image data.
+static fs::path version_dir(const Session& photo,bool automatic) {
+    if(!photo.lock || photo.recipe.empty()) throw std::runtime_error("請先開啟可編輯的相片");
+    return photo.recipe.parent_path().parent_path()/"versions"/photo.recipe.stem()/(automatic?"auto":"named");
+}
+static fs::path version_path(const Session& photo,const EditVersion& v) {
+    preset_path(v.name); // Identical, single-component name rules.
+    return version_dir(photo,v.automatic)/(v.name+".ddversion");
+}
+std::vector<EditVersion> edit_versions(const Session& photo) {
+    std::vector<EditVersion> result;
+    for(bool automatic:{false,true}) {
+        auto folder=version_dir(photo,automatic);
+        if(!fs::exists(folder)) continue;
+        for(auto& entry:fs::directory_iterator(folder)) {
+            if(entry.is_symlink() || !entry.is_regular_file() || entry.path().extension()!=".ddversion") continue;
+            auto name=entry.path().stem().string();
+            if(g_utf8_validate(name.c_str(),-1,nullptr)) result.push_back({name,automatic});
+        }
+    }
+    std::sort(result.begin(),result.end(),[](auto& a,auto& b){
+        if(a.automatic!=b.automatic) return !a.automatic;
+        return a.automatic?a.name>b.name:a.name<b.name;
+    });
+    return result;
+}
+void save_version(const Session& photo,const std::string& name,bool automatic) {
+    EditVersion v{name,automatic};
+    if(automatic && name.empty()) {
+        g_autoptr(GDateTime) now=g_date_time_new_now_local();
+        g_autofree char* timestamp=g_date_time_format(now,"%Y-%m-%d %H.%M.%S.%f");
+        v.name=timestamp;
+    }
+    Session snapshot;
+    snapshot.recipe=version_path(photo,v);
+    snapshot.lock=photo.lock;
+    if(fs::exists(snapshot.recipe) || fs::is_symlink(snapshot.recipe)) throw std::runtime_error("已有同名版本");
+    if(g_mkdir_with_parents(snapshot.recipe.parent_path().c_str(),0700))
+        throw std::runtime_error("無法建立版本目錄");
+    snapshot.edits=photo.edits;
+    if(!save_edits(snapshot)) throw std::runtime_error("無法建立版本");
+}
+dd::Edits load_version(const Session& photo,const EditVersion& v) {
+    auto path=version_path(photo,v);
+    if(fs::is_symlink(path) || !fs::is_regular_file(path)) throw std::runtime_error("版本已不存在");
+    return read_settings(path);
+}
+void rename_version(const Session& photo,const EditVersion& v,const std::string& name) {
+    auto from=version_path(photo,v), to=version_path(photo,{name,false});
+    if(fs::exists(to) || fs::is_symlink(to)) throw std::runtime_error("已有同名版本");
+    if(fs::is_symlink(from) || !fs::is_regular_file(from)) throw std::runtime_error("版本已不存在");
+    fs::create_directories(to.parent_path());
+    fs::rename(from,to);
+}
+void delete_version(const Session& photo,const EditVersion& v) {
+    auto path=version_path(photo,v);
+    if(fs::is_symlink(path) || !fs::is_regular_file(path) || !fs::remove(path))
+        throw std::runtime_error("無法刪除版本");
 }

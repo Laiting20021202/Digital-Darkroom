@@ -1,5 +1,7 @@
 #include "session.hpp"
 #include "batch.hpp"
+#include "selection.hpp"
+#include "thumbnail.hpp"
 #include <tiffio.h>
 #include <glib.h>
 #include <fstream>
@@ -68,6 +70,44 @@ int main() {
         first.edits.curves[2][3]=.55f;
         first.edits.hsl[7]={10,-33,23};
         require(save_edits(first));
+        require(!load_thumbnail(source));
+        save_thumbnail(first);
+        {
+            g_autoptr(GdkPixbuf) thumb=load_thumbnail(source);
+            auto size=dd::output_size(first.small,first.edits.geometry);
+            require(thumb && gdk_pixbuf_get_width(thumb)==size.width && gdk_pixbuf_get_height(thumb)==size.height);
+            std::vector<uint16_t> row(size.width*3);
+            dd::render_row(first.small,first.edits,0,row.data());
+            require(gdk_pixbuf_get_pixels(thumb)[0]==(row[0]+128)/257);
+        }
+        require(!load_thumbnail(copy));
+        auto mtime=fs::last_write_time(source);
+        fs::last_write_time(source,mtime+std::chrono::seconds(2));
+        require(!load_thumbnail(source));
+        fs::last_write_time(source,mtime);
+        std::ofstream(thumbnail_cache::path(source),std::ios::binary)<<"damaged";
+        require(!load_thumbnail(source));
+        save_thumbnail(first);
+        auto recipe_time=fs::last_write_time(first.recipe);
+        fs::last_write_time(first.recipe,recipe_time+std::chrono::seconds(2));
+        require(!load_thumbnail(source));
+        fs::last_write_time(first.recipe,recipe_time);
+        save_thumbnail(Session{});
+        {
+            auto wide=dir/"wide-thumb.jpg";
+            dd::export_image({320,240,std::vector<float>(320*240*3,.3f)}, {},wide,dd::Format::jpeg);
+            auto s=open_photo(wide);
+            s.edits.geometry.turns=1;
+            require(save_edits(s));
+            save_thumbnail(s);
+            g_autoptr(GdkPixbuf) thumb=load_thumbnail(wide);
+            require(thumb && gdk_pixbuf_get_width(thumb)==120 && gdk_pixbuf_get_height(thumb)==160);
+            s.edits.exposure=-2;
+            require(save_edits(s));
+            save_thumbnail(s);
+            g_autoptr(GdkPixbuf) darker_thumb=load_thumbnail(wide);
+            require(darker_thumb && gdk_pixbuf_get_pixels(darker_thumb)[0]<gdk_pixbuf_get_pixels(thumb)[0]);
+        }
         save_preset("山景",first.edits);
         auto style=load_preset("山景");
         require(style==apply_look(first.edits,{}) && style.locals.empty() && style.geometry==dd::Geometry{});
@@ -80,6 +120,57 @@ int main() {
         require(load_preset("山景")==dd::Edits{});
         delete_preset("山景",{});
         require(preset_names().empty());
+        require(file_identity(source)==first.recipe.stem().string());
+        save_version(first,"第一版");
+        save_version(first,"",true);
+        auto versions=edit_versions(first);
+        require(versions.size()==2 && versions[1].automatic && load_version(first,versions[0])==first.edits);
+        try { save_version(first,"第一版"); return 1; } catch(const std::runtime_error&) {}
+        try { save_version(first,"../壞名稱"); return 1; } catch(const std::runtime_error&) {}
+        rename_version(first,versions[1],"從自動命名");
+        delete_version(first,versions[0]);
+        require(edit_versions(first)==std::vector<EditVersion>{{"從自動命名",false}});
+        PresetOptions scope{"旅行",PresetOptions::light};
+        save_preset("光線",first.edits,scope);
+        require(preset_options("光線")==scope);
+        favorite_preset("光線",true);
+        require(preset_options("光線").favorite && load_preset("光線")==style);
+        auto mix=preset_result(style,{},scope.sections,50);
+        require(mix.exposure==.75f && mix.whites==22 && mix.texture==0 && mix.grades[1].saturation==0);
+        require(preset_result(style,first.edits,PresetOptions::all,0)==first.edits);
+        require(preset_result(style,first.edits,PresetOptions::all,100)==first.edits);
+        require(preset_result(style,{},PresetOptions::curves,50).points[4][1].y==.5f);
+        export_preset("光線",dir/"可攜.ddpreset");
+        import_preset(dir/"可攜.ddpreset","可攜");
+        require(preset_options("可攜")==preset_options("光線") && load_preset("可攜")==style);
+        delete_preset("可攜",style);
+        delete_preset("光線",style);
+        auto target=dir/"B.jpg",untouched=dir/"C.jpg",other=dir/"D.jpg",duplicate=dir/"B-copy.jpg";
+        for(auto& f:{target,untouched,other}) {
+            dd::Edits initial;
+            initial.exposure=f==target?-1:f==untouched?-2:-3;
+            dd::export_image(img,initial,f,dd::Format::jpeg);
+        }
+        fs::copy_file(target,duplicate);
+        std::atomic_bool cancel{false};
+        auto paste=[](dd::Edits e){e.whites=21;return e;};
+        auto result=selection_paste({source,target,other,copy,duplicate,dir/"missing.jpg"},first,first.edits,paste,cancel);
+        require(result.done==2 && result.skipped==3 && result.failed==1 && result.errors.size()==1);
+        require(open_photo(untouched).edits.whites==0 && open_photo(other).edits.whites==21 && first.edits.whites==44);
+        {
+            auto opened=open_photo(target);
+            require(opened.edits.whites==21 && edit_versions(opened).size()==1);
+            require(load_version(opened,edit_versions(opened).front()).whites==0);
+            auto wrong=first.edits;
+            wrong.v3=false;
+            require(selection_paste({untouched},first,wrong,paste,cancel).failed==1);
+            require(selection_paste({target},first,first.edits,paste,cancel).failed==1);
+            require(selection_paste({target},opened,first.edits,[](dd::Edits e){e.whites=35;return e;},cancel,first.recipe).done==1);
+            require(open_photo(target,&opened).edits.whites==35);
+        }
+        cancel=true;
+        require(selection_paste({untouched},first,first.edits,paste,cancel).cancelled);
+        require(open_photo(untouched).edits.whites==0);
         Batch batch;
         auto r=batch.run({source,dir/"bad.jpg",copy},first,dir,{dd::Format::jpeg},true);
         require(r.done==2 && r.failed==1 && batch.completed==3);

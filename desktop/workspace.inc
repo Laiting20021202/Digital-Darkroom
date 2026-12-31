@@ -44,6 +44,7 @@ void go(int i) {
 }
 void fill_grid() {
     while(auto* tile=gtk_widget_get_first_child(flow)) gtk_flow_box_remove(GTK_FLOW_BOX(flow),tile);
+    std::erase_if(chosen,[this](size_t i){return !film.included(i);});
     if(grid_offset>=film.visible.size()) grid_offset=0;
     size_t end=std::min(grid_offset+page_size,film.visible.size());
     film.grid_page(grid_offset,page_size);
@@ -56,6 +57,10 @@ void fill_grid() {
         if(i==current) gtk_widget_add_css_class(b,"selected");
         auto* col=box(nullptr,5,true);
         gtk_button_set_child(GTK_BUTTON(b),col);
+        if(library.order==Library::Sort::date) {
+            auto day=library.day(film.paths[i]);
+            label(col,day.empty()?"拍攝日期不詳":day.c_str(),"caption");
+        }
         auto* image=add(col,film.grid_image(i));
         gtk_widget_set_size_request(image,146,104);
         auto* name=g_filename_display_basename(film.paths[i].c_str());
@@ -68,10 +73,17 @@ void fill_grid() {
         g_object_set_data(G_OBJECT(b),"index",GSIZE_TO_POINTER(i));
         g_signal_connect(b,"clicked",G_CALLBACK(+[](GtkButton* b,Editor* e){
             auto i=GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(b),"index"));
+            if(g_object_steal_data(G_OBJECT(b),"long-picked")) return;
+            auto flags=GPOINTER_TO_UINT(g_object_steal_data(G_OBJECT(b),"press-flags"));
+            if(e->selecting() || (flags&(GDK_CONTROL_MASK|GDK_SHIFT_MASK))) {
+                e->toggle_pick(i,flags&GDK_SHIFT_MASK); return;
+            }
             e->grid_mode(false); e->select(i);
         }),this);
+        install_pick(b);
         gtk_flow_box_insert(GTK_FLOW_BOX(flow),b,-1);
     }
+    refresh_selection();
 }
 void grid_mode(bool on) {
     if(view.cropping || busy || (on && film.paths.empty())) return;
@@ -82,7 +94,7 @@ void grid_mode(bool on) {
         auto p=std::find(film.visible.begin(),film.visible.end(),current);
         if(p!=film.visible.end()) grid_offset=(p-film.visible.begin())/page_size*page_size;
         fill_grid();
-    } else film.grid_page(0,0);
+    } else {gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(select_toggle),FALSE);film.grid_page(0,0);}
     gtk_widget_set_visible(grid,on);
     gtk_widget_set_visible(photo_column,!on);
     gtk_widget_set_visible(scroll,!on);
@@ -103,6 +115,7 @@ void build_grid(GtkWidget* body) {
     button(head,nullptr,"下一頁","下一頁",G_CALLBACK(+[](GtkButton*,Editor* e){
         if(e->grid_offset+page_size<e->film.visible.size()) { e->grid_offset+=page_size; e->fill_grid(); }
     }),this);
+    pick_controls(head);
     auto* sc=add(grid,gtk_scrolled_window_new());
     gtk_widget_set_vexpand(sc,true);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);

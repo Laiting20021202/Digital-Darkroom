@@ -1,5 +1,6 @@
 #pragma once
 
+#include "photo_info.hpp"
 #include <gtk/gtk.h>
 #include <fcntl.h>
 #include <sys/file.h>
@@ -19,6 +20,7 @@
 
 // The catalog stores references and labels only. No operation writes a photo.
 struct Library {
+    using Metadata=PhotoInfo;
     using Path=std::filesystem::path;
     using Paths=std::vector<Path>;
     struct Mark {
@@ -26,6 +28,9 @@ struct Library {
         bool operator==(const Mark&) const = default;
     };
     std::function<void(Paths)> open;
+    std::function<void()> organize,versions,information;
+    enum class Sort { original, name, date, rating };
+    Sort order=Sort::original;
     std::function<Paths()> photos;
     std::function<void()> changed;
     std::function<void(std::string)> error;
@@ -35,10 +40,14 @@ private:
     struct Data {
         std::map<Path,Mark> marks;
         std::map<std::string,Paths> albums;
+        std::map<Path,Metadata> catalog;
+        std::map<std::string,std::string> folders;
+        std::map<std::string,Path> covers;
         bool operator==(const Data&) const = default;
     } data;
     Path current;
-    std::string album;
+    std::string album,query;
+    GtkWidget *search_entry{},*sorting{};
     std::set<Path> members;
     int minimum=0, wanted=any_flag;
     bool only_album=false, ready=false, syncing=false;
@@ -79,9 +88,9 @@ private:
         return p;
     }
 
-    static std::string encode(const Data& d) {
+    static std::string encode(const Data& d,int version=2) {
         g_autoptr(GKeyFile) f=g_key_file_new();
-        g_key_file_set_integer(f,"Library","version",1);
+        g_key_file_set_integer(f,"Library","version",version);
         g_key_file_set_uint64(f,"Library","marks",d.marks.size());
         g_key_file_set_uint64(f,"Library","albums",d.albums.size());
         size_t i=0;
@@ -98,6 +107,22 @@ private:
             std::string list;
             for (auto& p:files) list+=encode_path(p)+";";
             g_key_file_set_value(f,group.c_str(),"paths",list.c_str());
+        }
+        if(version>=2) {
+            g_key_file_set_uint64(f,"Library","catalog",d.catalog.size());
+            i=0;
+            for(const auto& [path,m]:d.catalog) {
+                auto group="Asset"+std::to_string(i++);
+                g_key_file_set_string(f,group.c_str(),"path",encode_path(path).c_str());
+                for(size_t j=0;j<m.keys.size();++j)
+                    if(!(m.*m.fields[j]).empty()) g_key_file_set_string(f,group.c_str(),m.keys[j],(m.*m.fields[j]).c_str());
+            }
+            i=0;
+            for(const auto& [name,files]:d.albums) {
+                auto group="Album"+std::to_string(i++);
+                if(auto it=d.folders.find(name);it!=d.folders.end()) g_key_file_set_string(f,group.c_str(),"folder",it->second.c_str());
+                if(auto it=d.covers.find(name);it!=d.covers.end()) g_key_file_set_string(f,group.c_str(),"cover",encode_path(it->second).c_str());
+            }
         }
         g_autofree char* payload=g_key_file_to_data(f,nullptr,nullptr);
         g_autofree char* hash=g_compute_checksum_for_string(G_CHECKSUM_SHA256,payload,-1);
@@ -121,7 +146,8 @@ private:
             throw std::runtime_error("讀取本機相簿失敗，未寫入任何資料");
         g_autoptr(GKeyFile) f=g_key_file_new();
         check(g_key_file_load_from_data(f,bytes,len,G_KEY_FILE_NONE,nullptr));
-        check(g_key_file_get_integer(f,"Library","version",nullptr)==1);
+        int version=g_key_file_get_integer(f,"Library","version",nullptr);
+        check(version==1 || version==2);
         auto n=g_key_file_get_uint64(f,"Library","marks",nullptr);
         auto a=g_key_file_get_uint64(f,"Library","albums",nullptr);
         check(n<=len && a<=len);
@@ -148,9 +174,29 @@ private:
                 check(seen.insert(p).second);
                 it->second.push_back(std::move(p));
             }
+            if (version>=2) {
+                g_autofree char* folder=g_key_file_get_string(f,group.c_str(),"folder",nullptr);
+                if(folder) {check(valid_name(folder));d.folders[name]=folder;}
+                g_autofree char* cover=g_key_file_get_string(f,group.c_str(),"cover",nullptr);
+                if(cover) {auto key=decode_path(cover); check(seen.contains(key)); d.covers[name]=key;}
+            }
+        }
+        if(version>=2) {
+            auto count=g_key_file_get_uint64(f,"Library","catalog",nullptr);
+            check(count<=len);
+            for(size_t i=0;i<count;++i) {
+                auto group="Asset"+std::to_string(i);
+                g_autofree char* path=g_key_file_get_string(f,group.c_str(),"path",nullptr);
+                Metadata m;
+                for(size_t j=0;j<m.keys.size();++j) {
+                    g_autofree char* value=g_key_file_get_string(f,group.c_str(),m.keys[j],nullptr);
+                    if(value) m.*m.fields[j]=value;
+                }
+                check(m.valid() && d.catalog.emplace(decode_path(path),std::move(m)).second);
+            }
         }
         // Reject missing, repeated or unknown fields, bad numbers and truncation.
-        check(encode(d)==std::string_view(bytes,len));
+        check(encode(d,version)==std::string_view(bytes,len));
         return d;
     }
 
@@ -266,11 +312,19 @@ public:
         if (value<-1 || value>1) { fail("旗標值無效"); return; }
         update(&Mark::flag,value);
     }
-    bool filtered() const { return minimum || wanted!=any_flag || only_album; }
+    bool filtered() const { return minimum || wanted!=any_flag || only_album || !query.empty(); }
     bool matches(const Path& path) const {
         if (!filtered()) return true;
         auto p=(members.contains(path) || data.marks.contains(path))?path:normalize(path);
         if (only_album && !members.contains(p)) return false;
+        if(!query.empty()) {
+            auto item=metadata(p);
+            g_autofree char* name=g_filename_display_basename(p.c_str());
+            std::string value=name;
+            for(size_t i=0;i+1<item.fields.size();++i) value+=" "+(item.*item.fields[i]);
+            g_autofree char* folded=g_utf8_casefold(value.c_str(),-1);
+            if(std::string_view(folded).find(query)==std::string_view::npos) return false;
+        }
         auto m=lookup(p);
         return m.stars>=minimum && (wanted==any_flag || wanted==m.flag);
     }
@@ -283,7 +337,145 @@ public:
         sync();
         if (changed) changed();
     }
-    void clear_filters() { filter(0,any_flag,false); }
+    void clear_filters() {
+        query.clear();
+        if(search_entry) gtk_editable_set_text(GTK_EDITABLE(search_entry),"");
+        filter(0,any_flag,false);
+    }
+    Metadata metadata(const Path& path) const {
+        auto it=data.catalog.find(data.catalog.contains(path)?path:normalize(path));
+        return it==data.catalog.end()?Metadata{}:it->second;
+    }
+    std::string day(const Path& p) const {return metadata(p).date.substr(0,10);}
+    bool remember(const Paths& paths) {
+        std::map<Path,Metadata> batch;
+        for(const auto& path:paths) {
+            std::error_code ec;
+            auto key=normalize(path);
+            if(!key.empty() && !data.catalog.contains(key) && !batch.contains(key) &&
+               std::filesystem::is_regular_file(key,ec)) batch.emplace(key,read_photo_info(key));
+        }
+        if(batch.empty()) return true;
+        return change([&](Data& d){ d.catalog.merge(batch); });
+    }
+    bool identify(const Path& path,const std::string& id) {
+        auto p=normalize(path);
+        if(p.empty() || id.empty() || metadata(p).identity==id) return true;
+        return change([&](Data& d){
+            auto& value=d.catalog[p];
+            if(!value.identity.empty() && value.identity!=id)
+                throw std::runtime_error("檔案內容已更換，請核對圖庫路徑");
+            value.identity=id;
+        });
+    }
+    bool describe(const Path& path,const Metadata& m) {
+        auto p=normalize(path);
+        if(p.empty() || !m.valid()) return fail("請檢查文字長度並同時輸入有效的經緯度");
+        auto original=metadata(p);
+        return change([&](Data& d){
+            auto& value=d.catalog[p];
+            if(value!=original || value.identity!=m.identity)
+                throw std::runtime_error("相片資訊已由另一個工作階段修改，請重新載入");
+            value=m;
+        });
+    }
+    Paths assets(bool missing_only=false) const {
+        Paths p;
+        std::error_code ec;
+        for(const auto& [key,info]:data.catalog)
+            if(!missing_only || !std::filesystem::is_regular_file(key,ec)) p.push_back(key);
+        return p;
+    }
+    void open_all() {
+        if(!reload()) return;
+        auto paths=assets();
+        std::erase_if(paths,[](const Path& p){std::error_code ec; return !std::filesystem::is_regular_file(p,ec);});
+        if(paths.empty()) { fail("圖庫沒有可讀取的相片"); return; }
+        clear_filters();
+        if(panel) if(auto* pop=gtk_widget_get_ancestor(panel,GTK_TYPE_POPOVER)) gtk_popover_popdown(GTK_POPOVER(pop));
+        if(open) open(std::move(paths));
+    }
+    bool relink(const Path& missing,const Path& replacement,const std::string& id) {
+        auto from=normalize(missing), to=normalize(replacement);
+        return change([&](Data& d) {
+            if(!d.catalog.contains(from) || std::filesystem::exists(from) || !std::filesystem::is_regular_file(to))
+                throw std::runtime_error("請選取遺失的記錄與正確的新檔案");
+            if(id.empty() || (!d.catalog.at(from).identity.empty() && d.catalog.at(from).identity!=id))
+                throw std::runtime_error("檔案內容不符，已保留圖庫記錄");
+            if(d.catalog.contains(to) || d.marks.contains(to))
+                throw std::runtime_error("新位置已有獨立記錄，未合併相片");
+            auto info=d.catalog.at(from);
+            info.identity=id;
+            d.catalog.emplace(to,std::move(info)); d.catalog.erase(from);
+            if(d.marks.contains(from)) {d.marks[to]=d.marks.at(from);d.marks.erase(from);}
+            for(auto& [name,paths]:d.albums) {
+                if(std::find(paths.begin(),paths.end(),from)==paths.end()) continue;
+                if(std::find(paths.begin(),paths.end(),to)==paths.end()) std::replace(paths.begin(),paths.end(),from,to);
+                else std::erase(paths,from);
+                if(d.covers.contains(name) && d.covers.at(name)==from) d.covers[name]=to;
+            }
+        });
+    }
+    void focus_search(GtkWidget* catalog) {
+        gtk_menu_button_popup(GTK_MENU_BUTTON(catalog));
+        if(search_entry) gtk_widget_grab_focus(search_entry);
+    }
+    void search(const std::string& words) {
+        g_autofree char* folded=g_utf8_casefold(words.c_str(),-1);
+        query=folded;
+        sync();
+        if(changed) changed();
+    }
+    void sort(const Paths& paths,std::vector<size_t>& indices) const {
+        if(order==Sort::original) return;
+        if(order==Sort::rating) {
+            std::stable_sort(indices.begin(),indices.end(),[&](size_t a,size_t b){return mark(paths[a]).stars>mark(paths[b]).stars;});
+            return;
+        }
+        std::vector<std::string> values(paths.size());
+        for(auto i:indices) values[i]=order==Sort::date?metadata(paths[i]).date:paths[i].filename().string();
+        std::stable_sort(indices.begin(),indices.end(),[&](size_t a,size_t b){return values[a]<values[b];});
+    }
+    std::vector<std::string> albums() const {
+        std::vector<std::string> result;
+        for(auto& [name,paths]:data.albums) result.push_back(name);
+        return result;
+    }
+    std::string folder() const {return data.folders.contains(album)?data.folders.at(album):"";}
+    Path cover() const {
+        if(data.covers.contains(album)) return data.covers.at(album);
+        return files().empty()?Path{}:files().front();
+    }
+    bool set_folder(const std::string& name) {
+        if(!name.empty() && !valid_name(name)) return fail("請檢查檔案夾名稱");
+        return change([&](Data& d){
+            if(!d.albums.contains(album)) throw std::runtime_error("請先建立相簿");
+            if(name.empty()) d.folders.erase(album);
+            else d.folders[album]=name;
+        });
+    }
+    bool set_cover(const Path& file) {
+        auto p=normalize(file);
+        return change([&](Data& d){
+            if(!d.albums.contains(album) || std::find(d.albums.at(album).begin(),d.albums.at(album).end(),p)==d.albums.at(album).end())
+                throw std::runtime_error("請先將目前相片加入所選相簿");
+            d.covers[album]=p;
+        });
+    }
+    bool move_to(const std::string& target,const Paths& paths) {
+        if(paths.empty() || target==album) return fail("請選取相片及另一個相簿");
+        return change([&](Data& d){
+            if(!d.albums.contains(album) || !d.albums.contains(target)) throw std::runtime_error("相簿已不存在");
+            auto& src=d.albums.at(album);auto& dst=d.albums.at(target);
+            for(auto& file:paths) {
+                auto key=normalize(file);
+                if(!std::erase(src,key)) throw std::runtime_error("來源相簿未包含所有選取相片");
+                if(d.covers.contains(album) && d.covers.at(album)==key) d.covers.erase(album);
+                if(std::find(dst.begin(),dst.end(),key)==dst.end()) dst.push_back(key);
+            }
+        });
+    }
+
 
     const std::string& selected_album() const { return album; }
     const Paths& files() const {
@@ -333,6 +525,7 @@ public:
             auto it=d.albums.find(album);
             if (it==d.albums.end() || !std::erase(it->second,key))
                 throw std::runtime_error("相簿內找不到這張相片");
+            if(d.covers.contains(album) && d.covers.at(album)==key) d.covers.erase(album);
         });
     }
     bool delete_album() {
@@ -340,7 +533,7 @@ public:
             auto it=d.albums.find(album);
             if (it==d.albums.end() || it->second!=files())
                 throw std::runtime_error("相簿內容已變更，請重開相簿確認");
-            d.albums.erase(it);
+            d.albums.erase(it); d.folders.erase(album); d.covers.erase(album);
         });
     }
     void open_album() {
@@ -389,12 +582,14 @@ private:
         gtk_label_set_text(GTK_LABEL(summary),has?(std::to_string(files().size())+" 張").c_str():"尚無相簿");
         auto* model=GTK_STRING_LIST(gtk_drop_down_get_model(GTK_DROP_DOWN(names)));
         guint index=0,n=0;
+        std::vector<std::string> labels;
         std::vector<const char*> entries;
         for (const auto& [key,items]:data.albums) {
             if (key==album) index=n;
-            entries.push_back(key.c_str());
+            labels.push_back(data.folders.contains(key)?data.folders.at(key)+"  /  "+key:key);
             ++n;
         }
+        for(auto& label:labels) entries.push_back(label.c_str());
         if (entries.empty()) entries.push_back("請先建立相簿");
         auto count=g_list_model_get_n_items(G_LIST_MODEL(model));
         bool replace=entries.size()!=count;
@@ -436,6 +631,23 @@ public:
         gtk_widget_set_margin_start(panel,8); gtk_widget_set_margin_end(panel,8);
         gtk_widget_set_margin_top(panel,6); gtk_widget_set_margin_bottom(panel,6);
         auto* line=row();
+        action(line,"所有相片",G_CALLBACK(+[](GtkButton*,Library* l){l->open_all();}));
+        action(line,"資訊",G_CALLBACK(+[](GtkButton*,Library* l){if(l->information) l->information();}));
+        action(line,"版本",G_CALLBACK(+[](GtkButton*,Library* l){if(l->versions) l->versions();}));
+        action(line,"整理",G_CALLBACK(+[](GtkButton*,Library* l){if(l->organize) l->organize();}));
+        line=row();
+        search_entry=place(line,gtk_search_entry_new(),nullptr,true);
+        g_object_set(search_entry,"placeholder-text","關鍵字、檔名、相機、日期",nullptr);
+        g_signal_connect(search_entry,"search-changed",G_CALLBACK(+[](GtkSearchEntry* entry,Library* l){
+            l->search(gtk_editable_get_text(GTK_EDITABLE(entry)));
+        }),this);
+        const char* modes[]={"原始順序","檔案名稱","拍攝日期","星等",nullptr};
+        sorting=place(line,gtk_drop_down_new_from_strings(modes),"color-control");
+        g_signal_connect(sorting,"notify::selected",G_CALLBACK(+[](GtkDropDown* w,GParamSpec*,Library* l){
+            l->order=Sort(gtk_drop_down_get_selected(w));
+            if(l->changed) l->changed();
+        }),this);
+        line=row();
         title(line,"本機相簿");
         summary=place(line,gtk_label_new(""),"muted");
         const char* placeholder[]={"請先建立相簿",nullptr};
@@ -462,7 +674,8 @@ public:
             auto* item=gtk_drop_down_get_selected_item(w);
             if (self->syncing || !item) return;
             gtk_widget_set_visible(self->confirm,FALSE);
-            self->choose(gtk_string_object_get_string(GTK_STRING_OBJECT(item)));
+            auto index=gtk_drop_down_get_selected(w);
+            if(index<self->data.albums.size()) self->choose(std::next(self->data.albums.begin(),index)->first);
         }),this);
         load=action(line,"開啟",G_CALLBACK(+[](GtkButton*,Library* self){ self->open_album(); }));
         discard=action(line,"刪除",G_CALLBACK(+[](GtkButton*,Library* self){
@@ -537,6 +750,11 @@ public:
         }),this);
         if (!ready) reload();
         sync();
-        return panel;
+        auto* scroll=gtk_scrolled_window_new();
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll),390);
+        gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll),TRUE);
+        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll),panel);
+        return scroll;
     }
 };

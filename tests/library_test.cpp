@@ -95,6 +95,31 @@ int main() {
     require(first.delete_album() && first.mark(a).stars==5,"delete album retains metadata");
     require(contents(a)=="original A" && contents(b)=="original B","originals unchanged");
 
+    auto missing=dir/"輸入.jpg", relocated=dir/"搬移.jpg";
+    std::ofstream(missing)<<"original C";
+    require(first.remember({a,b,missing}) && first.identify(missing,"digest"),"record identity");
+    require(first.create("山區") && first.add_files({missing}) && first.set_folder("旅行") &&
+            first.set_cover(missing) && first.cover()==missing && first.folder()=="旅行","album organization");
+    auto m=first.metadata(missing);
+    m.title="明月"; m.keywords="Hike, 夜景"; m.latitude="91"; m.longitude="120";
+    require(!first.describe(missing,m),"reject invalid latitude");
+    m.latitude="23.7";m.date="2026:12:31 12:00:00";
+    require(first.describe(missing,m),"edit local metadata");
+    first.clear_filters(); first.search("HIKE");
+    require(first.matches(missing) && !first.matches(a),"case-insensitive metadata search");
+    first.clear_filters();
+    fs::rename(missing,relocated);
+    require(first.assets(true)==Library::Paths{missing} && !first.relink(missing,relocated,"wrong") &&
+            first.relink(missing,relocated,"digest"),"relink only the selected content");
+    require(second.reload() && second.choose("山區") && second.cover()==relocated &&
+            second.metadata(relocated)==m && second.day(relocated)=="2026:12:31","reopen catalog");
+    require(second.create("已選") && second.choose("山區") && second.move_to("已選",{relocated}) &&
+            second.files().empty() && second.choose("已選") && second.files()==Library::Paths{relocated} &&
+            contents(relocated)=="original C","move between albums without moving originals");
+    auto order=std::vector<size_t>{0,1,2};
+    second.order=Library::Sort::rating;
+    second.sort({relocated,a,b},order);
+    require(order==std::vector<size_t>{1,2,0},"stable rating sort");
     const auto file=Library::filename();
     auto good=contents(file);
     int held=::open((file.string()+".lock").c_str(),O_RDWR);
