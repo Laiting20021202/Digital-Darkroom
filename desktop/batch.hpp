@@ -25,7 +25,7 @@ struct Batch {
                 std::optional<Session> loaded;
                 if(path!=current.source) loaded=open_photo(path,&current);
                 const Session& photo=loaded?*loaded:current;
-                if(match && (photo.edits.v3!=current.edits.v3 || photo.edits.modern!=current.edits.modern))
+                if(match && (photo.edits.process!=current.edits.process || photo.edits.v3!=current.edits.v3 || photo.edits.modern!=current.edits.modern))
                     throw std::runtime_error("顯影版本不同");
                 auto edits=match?apply_look(current.edits,photo.edits):photo.edits;
                 std::ostringstream name;

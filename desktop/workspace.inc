@@ -1,7 +1,7 @@
 // Editor operations that leave the saved recipe alone until explicitly applied.
 GtkWidget *grid{}, *flow{}, *grid_count{}, *rating_bar{}, *rating_text{}, *info_overlay{}, *subtools{}, *histogram{};
 GtkWidget *photo_column{}, *workspace{}, *wb_done{}, *workspace_options{};
-std::array<GtkWidget*,12> nav{};
+std::array<GtkWidget*,13> nav{};
 size_t grid_offset=0;
 static constexpr size_t page_size=48;
 bool reviewing=false, legacy_keys=false, held=false, pressable=false, adjusting_rating=false;

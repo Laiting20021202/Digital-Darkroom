@@ -42,8 +42,10 @@ inline constexpr Control effect_controls[]{
 };
 inline int effect_min(int i) { return i==4 || i==5 ? 0 : -100; }
 void prepare_preview(Session& photo, bool v3);
+void prepare_preview(Session& photo, const dd::Edits& edits);
 Session open_photo(const std::filesystem::path& path, const Session* current=nullptr);
 bool save_edits(const Session& photo);
+bool save_camera_default(const Session&);
 
 std::vector<std::string> preset_names();
 void save_preset(const std::string& name,const dd::Edits& src);

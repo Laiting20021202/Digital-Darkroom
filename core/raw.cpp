@@ -1,4 +1,5 @@
 #include "source.hpp"
+#include "camera.hpp"
 
 #include <libraw/libraw.h>
 
@@ -160,7 +161,16 @@ Image open_raw(const std::filesystem::path& path) {
             std::copy_n(src,3,dst+x*3);
         }
     }
-    return {s.flip&4 ? h:w,s.flip&4 ? w:h,{},std::move(source)};
+    Camera camera;
+    camera.model=id.model;
+    camera.as_shot=d.color.cam_mul[0]>0 && d.color.cam_mul[1]>0 && d.color.cam_mul[2]>0;
+    camera.wb_applied=d.color.as_shot_wb_applied;
+    for(int i=0;i<3;++i) {
+        std::copy_n(source->cal.matrix[i],3,camera.to_rgb[i].begin());
+        camera.white[i]=source->cal.gain[i];
+    }
+    camera.valid=camera::invert(camera.to_rgb,camera.from_rgb);
+    return {s.flip&4 ? h:w,s.flip&4 ? w:h,{},std::move(source),std::move(camera)};
 }
 
 namespace {
@@ -181,9 +191,62 @@ float edge_green(const float* p,int stride) {
     float gv=(p[-stride]+p[stride])*.5f+hy*.25f;
     return std::max(0.f,(gh*dy*dy+gv*dx*dx)/(dx*dx+dy*dy));
 }
+// Estimate missing sensor channels from nearby *unclipped* color ratios.
+// Read the original mosaic, not the current tile, so the estimate is also
+// valid at crop, strip and tile boundaries. Never feed estimates back in.
+void recover_channels(const RawSource& src,int x,int y,float& r,float& g,float& b) {
+    const auto& cal=src.cal;
+    if(r<.98f*cal.gain[0] && g<.98f*cal.gain[1] && b<.98f*cal.gain[2]) return;
+    const camera::Triplet values{r,g,b};
+    camera::Triplet clipped{};
+    int anchor=-1;
+    for(int k=0;k<3;++k) {
+        float t=std::clamp((values[k]/cal.gain[k]-.98f)*50.f,0.f,1.f);
+        clipped[k]=t*t*(3-2*t);
+        if(t==0 && (anchor<0 || values[k]>values[anchor])) anchor=k;
+    }
+    if(anchor<0) {
+        // A fully saturated patch has no reliable hue or further texture.
+        float white=std::max({r,g,b});
+        float amount=std::min({clipped[0],clipped[1],clipped[2]});
+        r=std::lerp(r,white,amount); g=std::lerp(g,white,amount); b=std::lerp(b,white,amount);
+        return;
+    }
+    camera::Triplet sum{}, weight{};
+    for(int distance:{2,4,8,16}) {
+        for(auto offset:std::array<std::array<int,2>,4>{{{1,0},{-1,0},{0,1},{0,-1}}}) {
+            int u=x+distance*offset[0],v=y+distance*offset[1];
+            if(u<0 || v<0 || u>=src.w-1 || v>=src.h-1) continue;
+            camera::Triplet ref{};
+            if(src.linear) {
+                const auto* p=&src.samples[3*(v*src.w+u)];
+                for(int k=0;k<3;++k) ref[k]=cal.normalize(p[k],k,u,v);
+            } else {
+                for(int j=v;j<v+2;++j) for(int i=u;i<u+2;++i) {
+                    int k=src.bayer.channel(i,j);
+                    ref[k==3?1:k]+=cal.normalize(src.samples[j*src.w+i],k,i,j);
+                }
+                ref[1]*=.5f;
+            }
+            if(ref[anchor]<.02f || ref[anchor]>.97f*cal.gain[anchor]) continue;
+            for(int k=0;k<3;++k) if(clipped[k] && ref[k]<.97f*cal.gain[k]) {
+                float w=ref[anchor]/distance;
+                sum[k]+=w*ref[k]/ref[anchor]; weight[k]+=w;
+            }
+        }
+        if((!clipped[0] || weight[0]) && (!clipped[1] || weight[1]) && (!clipped[2] || weight[2])) break;
+    }
+    auto estimate=[&](int k) {
+        if(!clipped[k]) return values[k];
+        float ratio=weight[k]>0 ? sum[k]/weight[k] : 1.f;
+        float target=std::clamp(values[anchor]*ratio,values[k],values[k]*3.f);
+        return std::lerp(values[k],target,clipped[k]);
+    };
+    r=estimate(0); g=estimate(1); b=estimate(2);
+}
 } // namespace
 
-void read_raw_block(const Image& image,bool v3,int left,int top,int w,int h,float* out) {
+void read_raw_block(const Image& image,bool v3,int left,int top,int w,int h,float* out,bool recover) {
     if(!image.raw || !out || left<0 || top<0 || w<1 || h<1 ||
        w>image.width-left || h>image.height-top)
         throw std::invalid_argument("RAW 區域無效");
@@ -197,6 +260,7 @@ void read_raw_block(const Image& image,bool v3,int left,int top,int w,int h,floa
     if(x0>x1) std::swap(x0,x1);
     if(y0>y1) std::swap(y0,y1);
     auto store=[&](int x,int y,float r,float g,float b) {
+        if(recover) recover_channels(src,x,y,r,g,b);
         int i=src.flip&1 ? x1-x:x-x0;
         int j=src.flip&2 ? y1-y:y-y0;
         if(transpose) std::swap(i,j);
@@ -264,13 +328,14 @@ void read_raw_block(const Image& image,bool v3,int left,int top,int w,int h,floa
     }
 }
 
-Image raw_preview(const Image& source,int longest_edge,bool v3) {
+Image raw_preview(const Image& source,int longest_edge,bool v3,bool recover) {
     if(!source.raw || source.width<=0 || source.height<=0 || longest_edge<1)
         throw std::invalid_argument("無效的 RAW 預覽");
     double scale=std::min(1.,double(longest_edge)/std::max(source.width,source.height));
     int w=std::max(1,int(std::lround(source.width*scale)));
     int h=std::max(1,int(std::lround(source.height*scale)));
     Image out{w,h,std::vector<float>(std::size_t(w)*h*3)};
+    out.camera=source.camera;
     // Align block boundaries with preview bins so sums keep the v2 row order.
     // Tiny previews still use bounded blocks, even when one bin spans a sensor.
     std::vector<float> tile(256*256*3);
@@ -285,7 +350,7 @@ Image raw_preview(const Image& source,int longest_edge,bool v3) {
         int bottom=end(top,source.height,h);
         for(int left=0;left<source.width;) {
             int right=end(left,source.width,w);
-            read_raw_block(source,v3,left,top,right-left,bottom-top,tile.data());
+            read_raw_block(source,v3,left,top,right-left,bottom-top,tile.data(),recover);
             const float* p=tile.data();
             for(int y=top;y<bottom;++y) {
                 auto oy=(std::int64_t(y+1)*h-1)/source.height;

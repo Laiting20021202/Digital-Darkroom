@@ -109,6 +109,7 @@ struct Editor {
     std::optional<dd::Format> format;
 
     #include "workspace.inc"
+    #include "profiles.inc"
 
     ~Editor() {
         if(hold_timer) g_source_remove(hold_timer);
@@ -138,7 +139,7 @@ struct Editor {
         gtk_widget_set_visible(stop_batch,batch_job.valid());
         gtk_widget_set_sensitive(panel,has&&!busy);
         gtk_widget_set_sensitive(transfer.paste,copied.has_value());
-        gtk_widget_set_visible(upgrade,has&&!photo.edits.v3&&!view.cropping);
+        gtk_widget_set_visible(upgrade,has&&photo.edits.process<current_process&&!view.cropping);
         gtk_widget_set_visible(transfer_button,!view.cropping);
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(clip),view.clipping);
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(wb),picker==3);
@@ -242,6 +243,7 @@ struct Editor {
         gtk_check_button_set_active(GTK_CHECK_BUTTON(hdr),photo.edits.hdr);
         headroom.set(photo.edits.headroom,2);
         gtk_widget_set_sensitive(headroom.row,photo.edits.hdr);
+        refresh_profiles();
         color.refresh(photo.edits);
         local.refresh(photo.edits);
         updating=false;
@@ -270,10 +272,7 @@ struct Editor {
             notify("保留舊版顯影中。請先選「升級顯影」，可復原。");
             refresh(); return;
         }
-        if(edits.v3!=photo.edits.v3) {
-            stop_preview();
-            prepare_preview(photo,edits.v3);
-        }
+        if(!transition(edits)) { refresh(); return; }
         history.resize(pos+1);
         if(index<0 || changing!=index) {
             if(history.size()>=200) history.erase(history.begin());
@@ -311,10 +310,9 @@ struct Editor {
 
     void step(int direction) {
         if(busy || view.cropping || history.empty() || (direction<0?pos==0:pos+1>=history.size())) return;
-        if(direction<0) --pos; else ++pos;
-        if(history[pos].v3!=photo.edits.v3) {
-            stop_preview(); prepare_preview(photo,history[pos].v3);
-        }
+        size_t target=direction<0?pos-1:pos+1;
+        if(!transition(history[target])) return;
+        pos=target;
         photo.edits=history[pos];
         unsaved=true; persist(); refresh();
     }
@@ -357,7 +355,7 @@ struct Editor {
             return;
         }
         if(!copied) { notify("請先用 Ctrl+C 複製調整"); return; }
-        if(copied->v3!=photo.edits.v3 || copied->modern!=photo.edits.modern) {
+        if(copied->process!=photo.edits.process || copied->v3!=photo.edits.v3 || copied->modern!=photo.edits.modern) {
             notify("顯影版本不同，請先將兩張升級後再貼上",true); return;
         }
         auto edits=transfer.apply(*copied,photo.edits);
@@ -384,7 +382,7 @@ struct Editor {
         }
         auto e=photo.edits;
         if(picker==3) {
-            if(!dd::white_balance(*rgb,e)) { notify("請改選亮度適中的中性灰區域",true); return; }
+            if(!dd::white_balance(photo.original,*rgb,e)) { notify("請改選亮度適中的中性灰區域",true); return; }
             wb_draft=e; view.temporary=e; redraw(); sync_buttons(); return;
         }
         picked=dd::hue_band(*rgb,e);
@@ -687,7 +685,7 @@ struct Editor {
     void show_page() {
         cancel_mask();
         if(picker>=0) target(-1);
-        const char* names[]={"basic","curve","hsl","grading","detail","local","effects","presets","crop","color","optics","local"};
+        const char* names[]={"basic","curve","hsl","grading","detail","local","effects","presets","crop","color","optics","local","profiles"};
         if(tab==5 || tab==11) local.set_removal(tab==11);
         gtk_widget_set_visible(subtools,!view.cropping && (tab==1 || tab==2 || tab==3));
         gtk_widget_set_visible(pages,true);
@@ -808,7 +806,7 @@ struct Editor {
     void sidebar(GtkWidget* parent) {
         scroll=add(parent,gtk_scrolled_window_new(),"side");
         // Page content must never resize the canvas, including at 100%.
-        gtk_widget_set_size_request(scroll,340,-1);
+        gtk_widget_set_size_request(scroll,344,-1);
         gtk_widget_set_hexpand(scroll,FALSE);
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
         // Prevent GTK scales under the pointer from changing while scrolling.
@@ -846,7 +844,7 @@ struct Editor {
             e->view.clipping=!e->view.clipping; e->refresh();
         }),this,"number",true);
         upgrade=button(panel,nullptr,"升級顯影","套用新版顯影，保留舊設定備份，可復原",G_CALLBACK(+[](GtkButton*,Editor* e){
-            auto param=e->photo.edits; param.modern=param.v3=true; e->edit(param);
+            auto param=e->photo.edits; param.modern=param.v3=true; param.process=current_process; e->edit(param);
         }),this,"primary");
         tabs=box(panel,5,true);
         gtk_widget_set_margin_top(tabs,12); gtk_widget_set_margin_bottom(tabs,3);
@@ -941,7 +939,10 @@ struct Editor {
         presets.message=[this](std::string msg,bool error){notify(msg,error);};
         presets.use=[this](const dd::Edits& look) {
             if(!photo.edits.v3) { notify("請先升級顯影再套用預設"); return; }
-            edit(apply_look(look,photo.edits));
+            if(look.process>photo.edits.process) { notify("請先升級顯影"); return; }
+            auto next=apply_look(look,photo.edits);
+            next.process=photo.edits.process;
+            edit(next);
         };
         presets.batch=[this](dd::Format out,bool match){choose_batch(out,match);};
         gtk_stack_add_named(GTK_STACK(pages),presets.build(),"presets");
@@ -953,6 +954,7 @@ struct Editor {
         }),this,"number");
         for(int i:{0,1,2,3,8,9}) control(light,i);
         child(light,"曲線",1);
+        profiles(light);
         auto* colors=box(nullptr,0,true);
         gtk_stack_add_named(GTK_STACK(pages),colors,"color");
         auto* col=group(colors);
@@ -968,7 +970,7 @@ struct Editor {
         }),this,"number");
         button(row,nullptr,"自動","由中性區估算",G_CALLBACK(+[](GtkButton*,Editor* e){
             auto x=e->photo.edits;
-            if(auto_white(e->photo.small,x)) e->edit(x); else e->notify("找不到合適的中性區域");
+            if(x.process>=10?dd::auto_white_balance(e->photo.small,x):auto_white(e->photo.small,x)) e->edit(x); else e->notify("找不到合適的中性區域");
         }),this,"number");
         wb=button(row,"color-select-symbolic",nullptr,"白平衡選擇器",G_CALLBACK(+[](GtkButton*,Editor* e){
             e->target(e->picker==3?-1:3);
@@ -1303,6 +1305,7 @@ struct Editor {
                 e->select(e->film.neighbor(e->requested,key==GDK_KEY_Left?-1:1));
             }
             else if(!e->photo.original.width) return FALSE;
+            else if(shift && !ctrl && key==GDK_KEY_b) e->go(12);
             else if(shift && !ctrl && key==GDK_KEY_p) e->go(7);
             else if(shift && !ctrl && key==GDK_KEY_e) gtk_menu_button_popup(GTK_MENU_BUTTON(e->export_btn));
             else if(!ctrl && key==GDK_KEY_g) e->grid_mode(true);

@@ -2,6 +2,10 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.10.0 · 2026-12-31 · Ubuntu 預覽版
+
+測試者驗證 v7 升級、復原、重做，原配方與 .legacy 雜湊相符。實機 RAW 切換彩色及儲存機型預設成功。分級、描述檔於 850×520 和 1360×860 切頁共 18 次，照片區逐像素一致。13/13 CTest、DEB、合成 Bayer 及 Linear DNG、飽和通道與灰卡矩陣測試通過。三 RAW 連開兩輪 Session 峰值 175 MiB。未進行標準色卡或 Lightroom 同圖盲評。
+
 ## 0.9.0 · 2026-12-31 · Ubuntu 預覽版
 
 隔離 Xvfb/Cairo，i5-14600K，Sony 6024×4024，8 筆刷、紋理 20、清晰度 25、去朦朧 10。兩輪暖機再做 30 次 250 ms 對比拖動。畫面首次變動 P50/P95 為 62.54/84.71 ms，放手到最後更新 72.39/94.18 ms。v0.8 同條件 20 輪 P95 為 178.50/212.96 ms。26 次相同配方穩態觀察區一致，拖曳時每輪有 3–7 次可見更新。適合視窗、100%、比較、換片與舊版抽查區逐像素相同。

@@ -143,6 +143,7 @@ struct LocalPanel {
         overlay=button(top,nullptr,"遮色片覆蓋","以紅色顯示遮色片範圍，不會匯出",
             G_CALLBACK(+[](GtkButton*,LocalPanel* p) { p->auto_overlay=false; p->repaint(); }),this,"compact",true);
         auto* group=segments(page);
+        gtk_box_set_homogeneous(GTK_BOX(group),FALSE);
         for (int i=0;i<5;++i) {
             auto* b=selector(group,names[i],tools[0],i,G_CALLBACK(+[](GtkToggleButton* b,LocalPanel* p) {
                 if (p->syncing || !gtk_toggle_button_get_active(b)) return;

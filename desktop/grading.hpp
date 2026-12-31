@@ -100,6 +100,7 @@ struct GradePanel {
             auto e=p->settings.state; e.grades[p->band]={}; p->settings.edit(std::move(e),-1);
         }),this,"number");
         auto* group=segments(page);
+        gtk_box_set_homogeneous(GTK_BOX(group),FALSE);
         const char* titles[]={"陰影","中間色調","亮部","全域"};
         for (int i=0;i<4;++i) {
             bands[i]=selector(group,titles[i],bands[0],i,G_CALLBACK(+[](GtkToggleButton* b,GradePanel* p) {
@@ -128,7 +129,7 @@ struct GradePanel {
             if (gtk_gesture_drag_get_start_point(d,&x,&y)) p->pick(x+dx,y+dy);
         }),this);
         gtk_widget_add_controller(wheel,GTK_EVENT_CONTROLLER(drag));
-        auto* pair=box(page,14);
+        auto* pair=box(page,6);
         gtk_box_set_homogeneous(GTK_BOX(pair),TRUE);
         shared=box(page,6,true);
         const char* names[]={"色相 °","飽和度","明度","混合","平衡"};

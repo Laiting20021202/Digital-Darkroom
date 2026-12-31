@@ -84,9 +84,10 @@ struct Basic {
     RGB gain;
     float contrast, shadows, highlights, whites, blacks, saturation, vibrance, knee;
     bool shaping, chroma;
-    explicit Basic(const Edits& e) {
+    explicit Basic(const Edits& e,bool balanced=false) {
         gain={std::exp2(e.temperature*.006f+e.tint*.002f),std::exp2(-e.tint*.004f),
               std::exp2(-e.temperature*.006f+e.tint*.002f)};
+        if(balanced) gain={1,1,1};
         float k=std::exp2(e.exposure)/gain.luma();
         gain={gain.r*k,gain.g*k,gain.b*k};
         contrast=e.contrast*.0085f;
@@ -94,8 +95,15 @@ struct Basic {
         whites=e.whites*.006f; blacks=e.blacks*.0002f;
         highlights=e.highlights*.01f;
         knee=1-.82f*std::sqrt(std::abs(highlights));
-        saturation=e.monochrome?0:e.saturation*.01f;
-        vibrance=e.monochrome?0:e.vibrance*.01f;
+        bool mono=e.monochrome || (e.process>=10 && e.look==Look::mono);
+        saturation=mono?0:e.saturation*.01f;
+        vibrance=mono?0:e.vibrance*.01f;
+        if(e.process>=10 && e.look==Look::color) {
+            // A restrained S curve and preferential boost to muted colors.
+            float strength=e.look_amount*.01f;
+            contrast+=.10f*strength*(1-std::abs(contrast));
+            if(!mono) vibrance+=.18f*strength*(1-std::abs(vibrance));
+        }
         shaping=contrast || shadows || whites || blacks || highlights;
         chroma=saturation || vibrance;
     }
@@ -288,7 +296,8 @@ struct Grading {
 };
 
 // Both full-float export and the display rendition consume the same edited row.
+void balanced_span(const float* src,int count,const Edits& e,std::uint16_t* out);
 void hdr_span(const float* src,int count,const Edits& e,int x,int y,
-              float* linear,std::uint16_t* display);
+              float* linear,std::uint16_t* display,bool balanced=false);
 
 } // namespace dd::tone

@@ -79,7 +79,7 @@ class RawTiles {
     std::vector<int> index;
     int next=0,cols=0,bound_width=0,bound_height=0;
     std::weak_ptr<const RawSource> owner;
-    bool modern=false;
+    bool modern=false, recover=false;
     Filter filter{Edits{}};
 
     int load(const Image& im,int id,int x,int y) {
@@ -94,20 +94,20 @@ class RawTiles {
             const int left=std::max(0,x-3),top=std::max(0,y-3);
             const int sw=std::min(im.width,x+w+3)-left,sh=std::min(im.height,y+h+3)-top;
             std::vector<float> base(sw*sh*3);
-            read_raw_block(im,modern,left,top,sw,sh,base.data());
+            read_raw_block(im,modern,left,top,sw,sh,base.data(),recover);
             for(int j=0;j<h;++j) for(int i=0;i<w;++i) {
                 auto p=filter.apply(base.data(),sw,sh,x-left+i,y-top+j);
                 std::copy_n(p.data(),3,t.rgb.data()+3*(j*w+i));
             }
-        } else read_raw_block(im,modern,x,y,w,h,t.rgb.data());
+        } else read_raw_block(im,modern,x,y,w,h,t.rgb.data(),recover);
         t.index=id;
         index[id]=slot;
         next=(next+1)%capacity;
         return slot;
     }
 public:
-    void bind(const Image& im,bool v3,const Filter& f) {
-        if(owner.lock()==im.raw && modern==v3 && filter==f &&
+    void bind(const Image& im,bool v3,const Filter& f,bool rebuild) {
+        if(owner.lock()==im.raw && modern==v3 && recover==rebuild && filter==f &&
            bound_width==im.width && bound_height==im.height) return;
         cols=(im.width+edge-1)/edge;
         index.assign(cols*((im.height+edge-1)/edge),-1);
@@ -116,7 +116,7 @@ public:
         bound_width=im.width;
         bound_height=im.height;
         owner=im.raw;
-        modern=v3;
+        modern=v3; recover=rebuild;
         filter=f;
     }
 

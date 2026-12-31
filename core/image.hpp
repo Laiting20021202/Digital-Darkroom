@@ -5,16 +5,26 @@
 #include <filesystem>
 #include <vector>
 #include <memory>
+#include <string>
 
 namespace dd {
 
 struct RawSource;
+
+using Matrix = std::array<std::array<float,3>,3>;
+struct Camera {
+    std::string model;
+    bool valid=false, as_shot=false, wb_applied=false;
+    Matrix to_rgb{}, from_rgb{};
+    std::array<float,3> white{1,1,1};
+};
 
 // Interleaved, scene-linear sRGB (D65). Keep highlight headroom until output.
 struct Image {
     int width = 0, height = 0;
     std::vector<float> rgb;
     std::shared_ptr<const RawSource> raw{};
+    Camera camera{};
 };
 
 struct Hsl {
@@ -56,6 +66,7 @@ struct LocalEdit {
 };
 float mask_weight(const LocalEdit& edit,Point uv,int w,int h);
 
+enum class Look { neutral, color, mono };
 struct Edits {
     float exposure = 0, contrast = 0, highlights = 0, shadows = 0;
     float temperature = 0, tint = 0, vibrance = 0, saturation = 0;
@@ -72,6 +83,10 @@ struct Edits {
     float texture=0,clarity=0,dehaze=0,vignette=0,grain=0,defringe=0,shading=0;
     bool hdr=false;
     float headroom=2;
+    int process=7;
+    Look look=Look::neutral;
+    float look_amount=100;
+    bool recover=true;
     bool operator==(const Edits&) const = default;
 };
 
@@ -87,12 +102,14 @@ struct ExportOptions {
 
 Image load_raw(const std::filesystem::path& path);
 Image open_raw(const std::filesystem::path& path);
-Image raw_preview(const Image& image,int longest_edge,bool v3);
+Image raw_preview(const Image& image,int longest_edge,bool v3,bool recover=false);
 std::array<float,3> sample_linear(const Image& image,int x,int y,bool v3);
 Image load_jpeg(const std::filesystem::path& path);
 Image preview(const Image& source, int longest_edge);
 
 bool white_balance(const std::array<float,3>& rgb, Edits& e);
+bool white_balance(const Image& image,const std::array<float,3>& rgb, Edits& e);
+bool auto_white_balance(const Image& small,Edits& e);
 int hue_band(const std::array<float,3>& rgb, const Edits& e);
 float sample_points(const Points& points, float x);
 float sample_curve(const Curve& curve, float x);

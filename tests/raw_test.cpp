@@ -17,7 +17,7 @@ static void require(bool ok, const char* message) {
 
 // An uncompressed DNG with no preview: a dark upper half and a brighter lower
 // half. A camera whose ColorMatrix1 maps XYZ to sRGB simplifies the oracle.
-static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_tag = true, bool chart=false) {
+static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_tag = true, bool chart=false, float clipped=0) {
     const int width=chart?336:96, height=chart?272:64;
     std::unique_ptr<TIFF, decltype(&TIFFClose)> file(TIFFOpen(path.string().c_str(), "w"), TIFFClose);
     require(bool(file), "could not create test DNG");
@@ -71,7 +71,7 @@ static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_
             const int ch = linear ? x % 3 : cfa[site];
             const float floor = linear ? 0 : black[site];
             // A smooth achromatic slanted grating crosses 128- and 256-pixel tile edges.
-            const float intensity = chart ? .32f+.24f*std::cos((x+.26f*y)*.88f)
+            const float intensity = clipped ? std::min(clipped,1.f/neutral[ch]) : chart ? .32f+.24f*std::cos((x+.26f*y)*.88f)
                                           : (y < 32 ? .125f : .25f) * (ch + 1);
             row[x] = std::lround(floor + (white - floor) * intensity * neutral[ch]);
         }
@@ -126,6 +126,28 @@ static void test_chart(const fs::path& path, int phase) {
     }
 }
 
+static void check_highlights(const fs::path& path) {
+    for(bool linear:{false,true}) for(float level:{1.2f,1.6f,2.2f}) {
+        write_dng(path,0,linear,true,false,level);
+        auto raw=dd::open_raw(path);
+        require(raw.camera.valid && raw.camera.as_shot && !raw.camera.model.empty(),"camera metadata");
+        dd::Edits e;
+        e.process=10;
+        std::vector<float> on(raw.width*3),off(on.size()),again(on.size());
+        dd::render_hdr_row(raw,e,2,on.data());
+        e.recover=false;
+        dd::render_hdr_row(raw,e,2,off.data());
+        e.recover=true;
+        dd::render_hdr_row(raw,e,2,again.data());
+        require(on==again && off[1]<1.01f && on[1]>1.1f,"highlight tile invalidation");
+        auto preview=dd::raw_preview(raw,100,true,true);
+        for(int i=0;i<raw.width*3;++i) {
+            require(std::abs(on[i]-std::min(level,2.f))<.004f,"one, two or fully clipped channels");
+            require(std::abs(on[i]-preview.rgb[raw.width*6+i])<.00001f,"preview mismatch");
+        }
+    }
+}
+
 int main() {
     const auto id = std::chrono::steady_clock::now().time_since_epoch().count();
     auto dir = fs::temp_directory_path() / ("dd-raw-" + std::to_string(id));
@@ -154,6 +176,7 @@ int main() {
                     }
         }
         for(int phase=0;phase<4;++phase) test_chart(path,phase);
+        check_highlights(path);
         const auto rejected = [&] {
             try { dd::load_raw(path); }
             catch (const std::runtime_error&) { return true; }

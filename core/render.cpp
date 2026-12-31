@@ -1,4 +1,5 @@
 #include "image.hpp"
+#include "camera.hpp"
 #include "tone.hpp"
 #include "effects.hpp"
 
@@ -45,6 +46,7 @@ Image preview(const Image& im, int longest_edge) {
     const double scale = double(longest_edge) / edge;
     Image out{std::max(1, int(std::lround(im.width*scale))),
               std::max(1, int(std::lround(im.height*scale))), {}};
+    out.camera=im.camera;
     out.rgb.resize(size_t(out.width)*out.height*3);
     for (int y=0; y<out.height; ++y) {
         const int y0 = int(int64_t(y)*im.height/out.height);
@@ -181,6 +183,52 @@ bool white_balance(const std::array<float,3>& rgb,Edits& e) {
     return true;
 }
 
+bool white_balance(const Image& image,const std::array<float,3>& rgb,Edits& e) {
+    const auto& cam=image.camera;
+    if(e.process<10 || !cam.valid || cam.wb_applied) return white_balance(rgb,e);
+    auto sample=camera::multiply(cam.from_rgb,rgb);
+    auto target=camera::multiply(cam.from_rgb,{1,1,1});
+    for(int i=0;i<3;++i) {
+        if(!(sample[i]>.001f && sample[i]<.98f*cam.white[i] && target[i]>0)) return false;
+        sample[i]/=target[i];
+    }
+    float rg=std::log2(sample[1]/sample[0]),bg=std::log2(sample[1]/sample[2]);
+    float temp=(rg-bg)*50,tint=(rg+bg)*50;
+    if(!(std::abs(temp)<=100 && std::abs(tint)<=100)) return false;
+    e.temperature=temp; e.tint=tint;
+    return true;
+}
+
+bool auto_white_balance(const Image& small,Edits& e) {
+    check(small);
+    // A weighted median in log chromaticity resists colored objects and
+    // specular highlights without biasing the estimate toward bright pixels.
+    std::array<double,201> temp{},tint{};
+    double total=0;
+    int step=std::max(1,std::max(small.width,small.height)/192);
+    Edits sample;
+    sample.process=e.process;
+    for(int y=0;y<small.height;y+=step) for(int x=0;x<small.width;x+=step) {
+        auto p=small.rgb.data()+3*(y*small.width+x);
+        auto [lo,hi]=std::minmax_element(p,p+3);
+        if(!(*lo>.02f && *hi<.94f && *lo>.45f * *hi)) continue;
+        if(!white_balance(small,{p[0],p[1],p[2]},sample)) continue;
+        float ratio=*lo / *hi;
+        double weight=ratio*ratio*ratio*ratio;
+        temp[100+std::lround(sample.temperature)]+=weight;
+        tint[100+std::lround(sample.tint)]+=weight;
+        total+=weight;
+    }
+    if(total<2) return false;
+    auto median=[&](const auto& hist) {
+        double sum=0;
+        for(int i=0;i<=200;++i) if((sum+=hist[i])>=total*.5) return float(i-100);
+        return 0.f;
+    };
+    e.temperature=median(temp); e.tint=median(tint);
+    return true;
+}
+
 namespace {
 tone::RGB display(tone::RGB c) {
     return {code(c.r)/65535.f,code(c.g)/65535.f,code(c.b)/65535.f};
@@ -246,9 +294,10 @@ struct Hdr {
 
 template<bool extended=false>
 void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
-                float* scene=nullptr,int ox=0,int oy=0) {
+                float* scene=nullptr,int ox=0,int oy=0,bool balanced=false) {
+    const bool mono=e.monochrome || (e.process>=10 && e.look==Look::mono);
     const Hdr hdr(extended ? e.headroom:2.f);
-    const tone::Basic basic(e);
+    const tone::Basic basic(e,balanced);
     const bool mixer=e.hsl!=std::array<Hsl,8>{};
     const bool grading=std::any_of(e.grades.begin(),e.grades.end(),[](const Grade& g) {
         return g.saturation!=0 || g.luminance!=0;
@@ -259,7 +308,7 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
         free[i].prepare(e.points[i]);
         curves |= free[i].count>0 || (i<4 && e.curves[i]!=identity_curve);
     }
-    if(!mixer && !grading && !curves && !e.monochrome && !(extended && e.grain)) {
+    if(!mixer && !grading && !curves && !mono && !(extended && e.grain)) {
         for(int x=0;x<width;++x,src+=3) {
             if constexpr(extended) hdr.emit(hdr.limit(basic.apply(src,hdr.ceiling)),x,scene,out);
             else {
@@ -278,9 +327,9 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
         auto linear=basic.apply(src,extended ? hdr.ceiling:1.f);
         if constexpr(extended) linear=hdr.map(hdr.limit(linear));
         auto c=display(linear);
-        if(mixer || e.monochrome) {
-            float gray=e.monochrome ? code(linear.luma())/65535.f : 0;
-            c=mix.apply(c,e.monochrome,gray);
+        if(mixer || mono) {
+            float gray=mono ? code(linear.luma())/65535.f : 0;
+            c=mix.apply(c,mono,gray);
         }
         if(curves) {
             if(free[4].count) {
@@ -301,9 +350,13 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
 }
 } // namespace
 
+void tone::balanced_span(const float* src,int count,const Edits& e,std::uint16_t* out) {
+    develop_v3(src,count,e,out,nullptr,0,0,true);
+}
+
 void tone::hdr_span(const float* src,int count,const Edits& e,int x,int y,
-                    float* linear,std::uint16_t* out) {
-    develop_v3<true>(src,count,e,out,linear,x,y);
+                    float* linear,std::uint16_t* out,bool balanced) {
+    develop_v3<true>(src,count,e,out,linear,x,y,balanced);
 }
 
 int hue_band(const std::array<float,3>& rgb,const Edits& e) {

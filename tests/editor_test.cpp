@@ -37,7 +37,7 @@ int main() {
     const int canvas_width=gtk_widget_get_width(ui.canvas);
     save_preset(std::string(90,'W'),ui.photo.edits);
     ui.presets.reload();
-    for(int tab:{6,7,1,2,3,4,5,9,10,11,0}) {
+    for(int tab:{6,7,1,2,3,4,5,9,10,11,12,0}) {
         ui.tab=tab;
         ui.show_page();
         for(int i=0;i<40;++i) {
@@ -75,6 +75,11 @@ int main() {
     require(ui.view.temporary && ui.pos==0,"before preview");
     ui.clear_hold();
     require(!ui.view.temporary && ui.pos==0,"temporary does not write");
+    key(GDK_KEY_b,GDK_SHIFT_MASK);
+    require(ui.tab==12 && ui.photo.edits.process==Editor::current_process,"profile shortcut");
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.profile_choice),1);
+    require(ui.photo.edits.look==dd::Look::color,"profile choice");
+    ui.step(-1); ui.go(0);
     ui.library.rate(5); ui.library.flag(1);
     ui.library.filter(4,1,false);
     require(ui.film.visible==std::vector<size_t>{1},"filter filmstrip");

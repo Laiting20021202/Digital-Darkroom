@@ -30,7 +30,7 @@ struct RecipeLock {
 };
 
 namespace {
-constexpr int recipe_version=7;
+constexpr int recipe_version=10;
 // Keep the read and write schemas together. Unknown and incomplete records are
 // rejected before the editor can replace them with a partially restored recipe.
 void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
@@ -137,19 +137,45 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
     field("hdr",e.hdr,0,1);
     field("headroom",e.headroom,1,4);
     if(e.hdr && (!e.modern || !e.v3)) throw std::runtime_error("HDR 需要新版顯影");
+    if(version<10) return;
+    field("process",e.process,7,10);
+    if(e.process!=7 && (e.process!=10 || !e.v3 || !e.modern))
+        throw std::runtime_error("不支援的顯影流程");
+    int look=int(e.look);
+    field("look",look,0,2);
+    e.look=dd::Look(look);
+    field("look_amount",e.look_amount,0,200);
+    field("recover",e.recover,0,1);
 }
 dd::Edits read_settings(const fs::path& path) {
     dd::Edits edits;
     KeyFile data(g_key_file_new(), g_key_file_unref);
     const bool loaded=g_key_file_load_from_file(data.get(),path.c_str(),G_KEY_FILE_NONE,nullptr);
     const int version=g_key_file_get_integer(data.get(),"edit","version",nullptr);
-    if(!loaded || version<1 || version==6 || version>recipe_version)
+    if(!loaded || version<1 || version==6 || version==8 || version==9 || version>recipe_version)
         throw std::runtime_error("無法讀取此相片的編輯版本，已保留原有紀錄");
     try { recipe_fields(data.get(),edits,version,true); }
     catch(const std::invalid_argument& err) { throw std::runtime_error(err.what()); }
     return edits;
 }
 } // namespace
+
+static fs::path camera_file(const std::string& model) {
+    auto* hash=g_compute_checksum_for_string(G_CHECKSUM_SHA256,model.c_str(),-1);
+    auto path=fs::path(g_get_user_data_dir())/"digital-darkroom"/"cameras"/(std::string(hash)+".ini");
+    g_free(hash);
+    return path;
+}
+
+bool save_camera_default(const Session& s) {
+    if(s.jpeg || s.original.camera.model.empty() || s.edits.process<10) return false;
+    auto path=camera_file(s.original.camera.model);
+    if(g_mkdir_with_parents(path.parent_path().c_str(),0700)) return false;
+    KeyFile f(g_key_file_new(),g_key_file_unref);
+    g_key_file_set_integer(f.get(),"default","profile",int(s.edits.look));
+    g_key_file_set_double(f.get(),"default","amount",s.edits.look_amount);
+    return g_key_file_save_to_file(f.get(),path.c_str(),nullptr);
+}
 
 Session open_photo(const fs::path& path, const Session* current) {
     if (!fs::is_regular_file(path)) throw std::runtime_error("請選擇本機相片檔案");
@@ -173,17 +199,38 @@ Session open_photo(const fs::path& path, const Session* current) {
              std::make_shared<RecipeLock>(s.recipe);
     const bool saved=fs::exists(s.recipe);
     if(saved) s.edits=read_settings(s.recipe);
-    s.legacy=saved && !s.edits.v3;
+    else s.edits.process=recipe_version;
+    s.legacy=saved && s.edits.process<recipe_version;
     s.original=s.jpeg ? dd::load_jpeg(path) : dd::open_raw(path);
-    prepare_preview(s,s.edits.v3);
+    prepare_preview(s,s.edits);
+    if(!saved && !s.original.camera.model.empty()) {
+        auto path=camera_file(s.original.camera.model);
+        KeyFile f(g_key_file_new(),g_key_file_unref);
+        if(g_key_file_load_from_file(f.get(),path.c_str(),G_KEY_FILE_NONE,nullptr)) {
+            int profile=g_key_file_get_integer(f.get(),"default","profile",nullptr);
+            double amount=g_key_file_get_double(f.get(),"default","amount",nullptr);
+            if(profile>=0 && profile<=2 && amount>=0 && amount<=200) {
+                s.baseline.look=dd::Look(profile); s.baseline.look_amount=amount;
+            }
+        }
+    }
     if(!saved) s.edits=s.baseline;
     return s;
 }
 
 void prepare_preview(Session& s, bool v3) {
-    s.small=s.original.raw ? dd::raw_preview(s.original,1600,v3) : dd::preview(s.original,1600);
+    auto edits=s.edits;
+    edits.v3=v3;
+    prepare_preview(s,edits);
+}
+
+void prepare_preview(Session& s,const dd::Edits& edits) {
+    s.small=s.original.raw ? dd::raw_preview(s.original,1600,edits.v3,edits.process>=10 && edits.recover)
+                           : dd::preview(s.original,1600);
     s.baseline={};
-    s.baseline.v3=v3;
+    s.baseline.v3=edits.v3;
+    s.baseline.modern=edits.modern;
+    s.baseline.process=edits.process;
     if(!s.jpeg) {
         s.baseline.exposure=dd::auto_exposure(s.small);
         s.baseline.highlights=-15;

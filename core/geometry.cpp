@@ -1,4 +1,5 @@
 #include "local.hpp"
+#include "camera.hpp"
 #include "tone.hpp"
 #include "effects.hpp"
 
@@ -115,10 +116,12 @@ void render(const Image& image, const Edits& edits, const Layout& l,
     if ((!out && !linear) || (!image.raw && std::size_t(w)*h*3 != image.rgb.size()) ||
         x < 0 || y < 0 || y >= l.crop.height || count < 1 || x > l.crop.width - count)
         throw std::invalid_argument("無效的影像資料或輸出範圍");
+    const camera::Balance balance(image.camera,edits);
     auto finish=[&](const float* row) {
-        if(linear || edits.hdr) tone::hdr_span(row,count,edits,x,y,linear,out);
+        if(linear || edits.hdr) tone::hdr_span(row,count,edits,x,y,linear,out,balance.active);
         else {
-            develop_span(row,count,edits,out);
+            if(balance.active) tone::balanced_span(row,count,edits,out);
+            else develop_span(row,count,edits,out);
             if(edits.grain) effects::grain(out,count,x,y,edits.grain);
         }
     };
@@ -126,7 +129,7 @@ void render(const Image& image, const Edits& edits, const Layout& l,
     detail::Filter filter(edits);
     effects::Filter effects(edits,w,h);
     const bool resample=edits.geometry.angle || l.radial || l.project.bias;
-    if (!resample && !edits.geometry.turns && !image.raw && !filter.active() && edits.locals.empty() &&
+    if (!resample && !edits.geometry.turns && !image.raw && !balance.active && !filter.active() && edits.locals.empty() &&
         !effects.active() && !edits.vignette && !edits.grain) {
         const float* row=image.rgb.data()+((y+l.top)*w+x+l.left)*3;
         if(scene) std::copy_n(row,3*count,scene);
@@ -134,7 +137,7 @@ void render(const Image& image, const Edits& edits, const Layout& l,
         return;
     }
     thread_local detail::RawTiles tiles;
-    if(image.raw) tiles.bind(image,edits.v3,filter);
+    if(image.raw) tiles.bind(image,edits.v3,filter,edits.process>=10 && edits.recover);
     effects::PixelCache<512> neighborhood;
     effects::PixelCache<16> resampled;
     auto detail=[&](int u,int v) { return filter.apply(image.rgb.data(),w,h,u,v); };
@@ -146,7 +149,7 @@ void render(const Image& image, const Edits& edits, const Layout& l,
     };
     auto adjust=[&](int u,int v) {
         auto p=base(u,v);
-        return effects.active() ? effects.apply(u,v,p,base) : p;
+        return balance.apply(effects.active() ? effects.apply(u,v,p,base) : p);
     };
     auto pixel=[&](int u,int v) {
         return resample && effects.active() ? resampled.get(u,v,w,adjust) : adjust(u,v);

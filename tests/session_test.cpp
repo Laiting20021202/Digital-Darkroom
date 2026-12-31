@@ -20,6 +20,10 @@ int main() {
     fs::copy_file(source,copy);
     {
         Session first=open_photo(source);
+        require(first.edits.process==10 && first.baseline.process==10);
+        first.edits.look=dd::Look::color;
+        first.edits.look_amount=131;
+        first.edits.recover=false;
         first.edits.exposure=1.5f;
         dd::LocalEdit mask{};
         mask.kind=dd::LocalKind::brush; mask.exposure=-1; mask.radius=.002f;
@@ -81,6 +85,10 @@ int main() {
         std::ofstream(first.recipe,std::ios::app)<<"path4_1x=1e-7\n";
         try { open_photo(copy,&first); return 1; } catch(const std::runtime_error&) {}
         require(save_edits(first));
+        std::ofstream(first.recipe,std::ios::app)<<"version=7\n";
+        auto v7=open_photo(copy,&first);
+        require(v7.edits.process==7 && v7.edits.look==dd::Look::neutral && v7.legacy);
+        require(v7.baseline.process==7 && v7.edits.hdr && v7.edits.exposure==1.5f);
         std::ofstream(first.recipe,std::ios::app)<<"version=5\n";
         auto v5=open_photo(copy,&first);
         require(!v5.edits.hdr && v5.edits.geometry.vertical==0 && v5.edits.geometry.distortion==-23);
@@ -105,7 +113,7 @@ int main() {
         require(save_edits(old));
         auto restored=open_photo(copy,&old);
         require(restored.edits==old.edits);
-        for(auto invalid:{"hdr=1","headroom=4.1","perspective_v=-101","version=6","distortion=-101","defringe=-1","grain=101","layers=33","path0_count=50","grade1_s=101","radius=0","turns=0.5","bottom=0","color7_hue=101","curve3_3=nan","version=999"}) {
+        for(auto invalid:{"process=9","look=3","look_amount=201","recover=2","hdr=1","headroom=4.1","perspective_v=-101","version=6","distortion=-101","defringe=-1","grain=101","layers=33","path0_count=50","grade1_s=101","radius=0","turns=0.5","bottom=0","color7_hue=101","curve3_3=nan","version=999"}) {
             require(save_edits(old));
             std::ofstream(old.recipe,std::ios::app)<<invalid<<"\n";
             try { open_photo(source,&old); return 1; } catch(const std::runtime_error&) {}

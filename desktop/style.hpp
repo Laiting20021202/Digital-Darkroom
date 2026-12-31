@@ -42,7 +42,7 @@ window.darkroom { background: #121416; color: #edf0f2; font: 14px "Noto Sans CJK
 .darkroom .heading { font-size: 14px; font-weight: 700; color: #f4f6f7; }
 .darkroom .accent { color: #a6eed3; }
 .darkroom .smallcaps { font-size: 11px; font-weight: 600; color: #b1bac0; letter-spacing: 1.1px; }
-.darkroom .group { padding: 12px 19px 10px; border-bottom: 1px solid #353a3f; }
+.darkroom .group { padding: 12px 15px 10px; border-bottom: 1px solid #353a3f; }
 .darkroom button.number {
   padding: 1px 5px; min-height: 19px; min-width: 43px; font-size: 12px;
   font-weight: 500; color: #d9e1e6; background: #2c3136; border-color: transparent;

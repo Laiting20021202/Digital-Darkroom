@@ -1,5 +1,6 @@
 #include "image.hpp"
 #include "tone.hpp"
+#include "camera.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -251,6 +252,41 @@ void check_free_curves() {
     }
 }
 
+static void check_camera() {
+    dd::Image im{8,8,{}};
+    auto& camera=im.camera;
+    camera.to_rgb={{{1.6f,-.6f,0},{-.1f,1.2f,-.1f},{0,-.2f,1.2f}}};
+    camera.valid=dd::camera::invert(camera.to_rgb,camera.from_rgb);
+    require(camera.valid);
+    auto sample=dd::camera::multiply(camera.to_rgb,{.175f,.20f,.235f});
+    for(int i=0;i<64;++i) im.rgb.insert(im.rgb.end(),sample.begin(),sample.end());
+    dd::Edits e; e.process=10;
+    require(dd::white_balance(im,sample,e));
+    std::uint16_t row[24];
+    dd::render_row(im,e,0,row);
+    require(std::abs(int(row[0])-row[1])<=1 && std::abs(int(row[1])-row[2])<=1);
+    float temperature=e.temperature;
+    im.rgb[0]=1; im.rgb[1]=im.rgb[2]=0;
+    require(dd::auto_white_balance(im,e) && std::abs(e.temperature-temperature)<.51f);
+    require(!dd::white_balance(im,{1,1,1},e));
+    require(!dd::auto_white_balance({4,4,std::vector<float>(48,0)},e));
+    camera.wb_applied=true;
+    require(dd::white_balance(im,sample,e));
+    dd::render_row(im,e,1,row);
+    require(std::abs(int(row[0])-row[2])<=1);
+    e.temperature=e.tint=0;
+    auto neutral=pixel(sample,e);
+    e.look=dd::Look::color;
+    require(pixel(sample,e)!=neutral);
+    e.look_amount=0;
+    require(pixel(sample,e)==neutral);
+    e.look=dd::Look::mono;
+    auto mono=pixel(sample,e);
+    require(mono[0]==mono[1] && mono[1]==mono[2]);
+    e.process=7;
+    require(pixel(sample,e)==neutral);
+}
+
 int main() {
     dd::Image im{3,1,{.18f,.18f,.18f, 1,0,0, 0,0,1.5f}};
     uint16_t a[9]{}, b[9]{};
@@ -268,6 +304,7 @@ int main() {
     try { dd::render_row(im,{},1,b); return 1; } catch (const std::invalid_argument&) {}
     try { dd::preview({3,3,{}},3); return 1; } catch (const std::invalid_argument&) {}
     try { dd::develop_span(nullptr,1,{},b); return 1; } catch (const std::invalid_argument&) {}
+    check_camera();
     check_tone();
     check_curves();
     check_mixer();
