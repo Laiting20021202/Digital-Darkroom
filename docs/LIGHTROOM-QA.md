@@ -2,6 +2,12 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.9.0 · 2026-12-31 · Ubuntu 預覽版
+
+隔離 Xvfb/Cairo，i5-14600K，Sony 6024×4024，8 筆刷、紋理 20、清晰度 25、去朦朧 10。兩輪暖機再做 30 次 250 ms 對比拖動。畫面首次變動 P50/P95 為 62.54/84.71 ms，放手到最後更新 72.39/94.18 ms。v0.8 同條件 20 輪 P95 為 178.50/212.96 ms。26 次相同配方穩態觀察區一致，拖曳時每輪有 3–7 次可見更新。適合視窗、100%、比較、換片與舊版抽查區逐像素相同。
+
+三張 RAW 連切兩輪，Session 峰值 175 MiB。量測為測試樣本，未驗全部 45/60 MP 檔案、實體觸控或所有縮放比例。最終側欄在 850×520、1360×860 切換九種工具，18 張擷取的相片區均無像素差。
+
 ## 0.8.0 · 2026-12-31 · Ubuntu 預覽版
 
 測試者於隔離 Xvfb、Cairo 以 Canon CR2 驗證軌道單擊 +0.29 → +0.30 EV。長按 0.9 秒與初始圖、鬆開與編輯圖的 800×500 區域逐像素相同，配方不變。葡萄區垂直拖 70 px，黃色飽和度 +35。測 H/M、C/Esc、R → 4 → P、G 切圖。主代理加測格點、快捷鍵、側欄、複製快照及 850×520。

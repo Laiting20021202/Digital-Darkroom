@@ -9,6 +9,7 @@ struct Presets {
     static void note(GtkWidget* group,const char* msg) {
         auto* w=GTK_LABEL(label(group,msg,"muted"));
         gtk_label_set_wrap(w,TRUE);
+        gtk_label_set_wrap_mode(w,PANGO_WRAP_WORD_CHAR);
         gtk_label_set_max_width_chars(w,24);
     }
     std::function<void(std::string,bool)> message;
@@ -67,7 +68,7 @@ struct Presets {
         auto* factory=gtk_signal_list_item_factory_new();
         g_signal_connect(factory,"setup",G_CALLBACK(+[](GtkListItemFactory*,GtkListItem* item,gpointer){
             auto* name=GTK_LABEL(gtk_label_new(nullptr));
-            gtk_label_set_max_width_chars(name,18);
+            gtk_label_set_max_width_chars(name,13);
             gtk_label_set_ellipsize(name,PANGO_ELLIPSIZE_END);
             gtk_label_set_xalign(name,0);
             gtk_list_item_set_child(item,GTK_WIDGET(name));

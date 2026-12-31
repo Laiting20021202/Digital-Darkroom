@@ -156,6 +156,7 @@ struct LocalPanel {
         }
         hint=label(page,help[0],"muted");
         gtk_label_set_wrap(GTK_LABEL(hint),TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(hint),24);
         auto* item=box(page,6);
         const char* start[]={"新增遮色片",nullptr};
         layers=add(item,gtk_drop_down_new_from_strings(start),"color-control",true);

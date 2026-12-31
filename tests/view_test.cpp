@@ -1,4 +1,4 @@
-#include "view.hpp"
+#include "preview.hpp"
 
 // Odd margins at native zoom must not blend adjacent pixels, even on HiDPI.
 int main() {
@@ -40,6 +40,34 @@ int main() {
         if(edges()!=original || pixels!=v.before.pixels || pixels==v.after.pixels) return 5;
         cairo_destroy(cr);
         cairo_surface_destroy(surface);
+    }
+    // A stale request must never be consumed after a newer edit or ROI.
+    {
+        dd::Image src{320,240,std::vector<float>(320*240*3,.24f)};
+        Preview worker;
+        Preview::Job j{&src,{},{},7,9,300,200,true,true};
+        j.edits.texture=20; j.edits.clarity=30;
+        dd::LocalEdit mask; mask.a={0,0}; mask.b={.9f,.9f}; mask.exposure=.8f;
+        j.edits.locals={mask};
+        for(int n=0;n<6;++n) {
+            j.edits.contrast=n*7;
+            if(n==2) { j.edits.locals[0].exposure=1.5f; j.x+=5; }
+            if(n==4) j.edits.geometry.turns=2;
+            auto stale=j; stale.edits.exposure=-4;
+            for(int k=0;k<10;++k) worker.submit(stale);
+            worker.submit(j);
+            std::optional<Preview::Result> result;
+            for(int k=0;k<5000 && !result;++k) {
+                result=worker.take();
+                if(!result) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if(!result || result->error || !result->before.width) return 7;
+            Frame exact;
+            exact.develop(src,j.edits,j.x,j.y,j.w,j.h,true);
+            if(exact.pixels!=result->after.pixels || exact.hist!=result->after.hist) return 8;
+        }
+        worker.submit(j); worker.drain();
+        if(worker.valid()) return 9;
     }
     Session photo;
     photo.original = {10,10,{}};

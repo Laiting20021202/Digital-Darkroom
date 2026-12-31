@@ -44,7 +44,7 @@ int main() {
             while(g_main_context_iteration(nullptr,FALSE)) {}
             g_usleep(1000);
         }
-        if(gtk_widget_get_width(ui.canvas)!=canvas_width)
+        if(gtk_widget_get_width(ui.canvas)!=canvas_width || gtk_widget_get_width(ui.panel)>gtk_widget_get_width(ui.scroll))
             g_printerr("tab %d canvas %d -> %d panel %d scroll %d\n",tab,canvas_width,gtk_widget_get_width(ui.canvas),gtk_widget_get_width(ui.panel),gtk_widget_get_width(ui.scroll));
         require(gtk_widget_get_width(ui.canvas)==canvas_width,"switching tools shifted photo");
         require(gtk_widget_get_width(ui.panel)<=gtk_widget_get_width(ui.scroll),"sidebar clipped");

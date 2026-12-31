@@ -110,7 +110,7 @@ std::array<double,2> inverse(const Image& image,const Layout& l,double x,double 
 }
 
 void render(const Image& image, const Edits& edits, const Layout& l,
-            int x, int y, int count, std::uint16_t* out, float* linear=nullptr) {
+            int x, int y, int count, std::uint16_t* out, float* linear=nullptr,float* scene=nullptr,bool reuse=false) {
     const int w = image.width, h = image.height;
     if ((!out && !linear) || (!image.raw && std::size_t(w)*h*3 != image.rgb.size()) ||
         x < 0 || y < 0 || y >= l.crop.height || count < 1 || x > l.crop.width - count)
@@ -122,12 +122,15 @@ void render(const Image& image, const Edits& edits, const Layout& l,
             if(edits.grain) effects::grain(out,count,x,y,edits.grain);
         }
     };
+    if(reuse && scene) { finish(scene); return; }
     detail::Filter filter(edits);
     effects::Filter effects(edits,w,h);
     const bool resample=edits.geometry.angle || l.radial || l.project.bias;
     if (!resample && !edits.geometry.turns && !image.raw && !filter.active() && edits.locals.empty() &&
         !effects.active() && !edits.vignette && !edits.grain) {
-        finish(image.rgb.data()+((y+l.top)*w+x+l.left)*3);
+        const float* row=image.rgb.data()+((y+l.top)*w+x+l.left)*3;
+        if(scene) std::copy_n(row,3*count,scene);
+        finish(row);
         return;
     }
     thread_local detail::RawTiles tiles;
@@ -173,6 +176,7 @@ void render(const Image& image, const Edits& edits, const Layout& l,
     }
     if(!edits.locals.empty()) local::apply(image,edits.locals,line.data(),count,source,pixel);
     if(edits.vignette) effects::vignette(line.data(),count,x,y,l.crop,edits.vignette);
+    if(scene) std::copy_n(line.data(),3*count,scene);
     finish(line.data());
 }
 } // namespace
@@ -239,6 +243,11 @@ Geometry rotate(Geometry g, int quarter_turns) {
 void render_span(const Image& image, const Edits& edits, int x, int y, int count,
                  std::uint16_t* out) {
     render(image, edits, layout(image, edits.geometry), x, y, count, out);
+}
+
+void render_preview_span(const Image& image,const Edits& edits,int x,int y,int count,
+                         std::uint16_t* out,float* scene,bool reuse) {
+    render(image,edits,layout(image,edits.geometry),x,y,count,out,nullptr,scene,reuse);
 }
 
 void render_row(const Image& image, const Edits& edits, int y, std::uint16_t* out) {

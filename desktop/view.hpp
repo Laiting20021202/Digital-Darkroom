@@ -9,6 +9,7 @@
 #include <future>
 #include <thread>
 #include <optional>
+#include <functional>
 
 struct Frame {
     std::vector<uint32_t> pixels;
@@ -16,7 +17,8 @@ struct Frame {
     int width=0, height=0;
 
     using Histogram=decltype(hist);
-    void develop(const dd::Image& image,const dd::Edits& edits,int x0,int y0,int w,int h,bool clipping=false) {
+    void develop(const dd::Image& image,const dd::Edits& edits,int x0,int y0,int w,int h,bool clipping=false,
+                 float* scene=nullptr,bool reuse=false,const std::function<bool()>& cancelled={}) {
         width=w; height=h;
         pixels.resize(size_t(w)*h);
         hist={};
@@ -25,7 +27,9 @@ struct Frame {
             Histogram bins{};
             std::vector<uint16_t> line(w*3);
             for(int y=from;y<to;++y) {
-                dd::render_span(image,edits,x0,y+y0,w,line.data());
+                if(cancelled && cancelled()) break;
+                if(scene) dd::render_preview_span(image,edits,x0,y+y0,w,line.data(),scene+size_t(y)*w*3,reuse);
+                else dd::render_span(image,edits,x0,y+y0,w,line.data());
                 for(int x=0;x<w;++x) {
                     const auto* px=line.data()+3*x;
                     unsigned r=(px[0]+128)/257,g=(px[1]+128)/257,b=(px[2]+128)/257;
@@ -41,7 +45,7 @@ struct Frame {
             }
             return bins;
         };
-        const unsigned jobs=w*h<160000?1:std::clamp(std::thread::hardware_concurrency(),1u,image.raw?2u:5u);
+        const unsigned jobs=w*h<160000?1:std::clamp(std::thread::hardware_concurrency(),1u,image.raw && !reuse?2u:8u);
         std::vector<std::future<Histogram>> parts;
         for(unsigned i=1;i<jobs;++i)
             parts.push_back(std::async(std::launch::async,strip,h*i/jobs,h*(i+1)/jobs));
@@ -101,9 +105,10 @@ struct View {
     double left=0, top=0, width=0, height=0;
     int previous_w=0, previous_h=0, density=1;
 
-    void draw(cairo_t* cr, int w, int h, const Session& s, GtkWidget* histogram, int device_scale=1) {
+    void draw(cairo_t* cr, int w, int h, const Session& s, GtkWidget* histogram, int device_scale=1,
+              bool managed=false) {
         if (!s.original.width) return;
-        if (dirty || (zoom && (w!=previous_w || h!=previous_h || density!=device_scale))) {
+        if (!managed && (dirty || (zoom && (w!=previous_w || h!=previous_h || density!=device_scale)))) {
             density=device_scale;
             auto edits=temporary.value_or(s.edits);
             if(cropping) edits.geometry=crop.frame();
@@ -131,6 +136,7 @@ struct View {
             if(histogram) gtk_widget_queue_draw(histogram);
             dirty=false; previous_w=w; previous_h=h;
         }
+        if(!after.width || (compare && !before.width)) return;
         const double available=h-(cropping?54.:0.);
         // Only the full-resolution crop sets framing. A change in the preview
         // texture must never change the position of a single canvas edge.

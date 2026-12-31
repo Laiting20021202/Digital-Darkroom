@@ -1,6 +1,7 @@
 #pragma once
 
 #include "style.hpp"
+#include "preview.hpp"
 #include "glass.hpp"
 #include "color.hpp"
 #include "adjust.hpp"
@@ -46,9 +47,7 @@ struct Editor {
     std::array<ColorSlider,8> effects;
     int picker=-1, picked=-1;
     float pick_start=0;
-    std::future<Frame> pending;
-    bool again=false;
-    gint64 last_preview=0;
+    Preview pending;
     bool dragging=false, sampling=false;
     GtkWidget *tabs{}, *pages{}, *tools{}, *crop_button{}, *ratio{}, *angle{}, *angle_value{};
     GtkWidget *previous{}, *next{}, *count{}, *film_button{}, *scroll{};
@@ -187,50 +186,49 @@ struct Editor {
                    " × "+std::to_string(size.height)+(photo.edits.hdr?"    ·    HDR → SDR":"    ·    sRGB"));
     }
 
-    // At most one render in flight and one coalesced request. The source
-    // outlives the worker; changes of photo/geometry explicitly drain it.
     void stop_preview() {
         if(preview_timer) g_source_remove(std::exchange(preview_timer,0));
-        if(pending.valid()) pending=std::future<Frame>{};
-        again=false;
+        pending.drain();
     }
 
-    void redraw(bool fast=false) {
-        if(fast && !view.zoom && !view.cropping && !view.compare && !view.dirty && view.after.width) {
-            if(pending.valid()) { again=true; return; }
-            auto full=dd::output_size(photo.original,photo.edits.geometry);
-            auto* im=std::max(full.width,full.height)<=1600?&photo.original:&photo.small;
-            pending=std::async(std::launch::async,[im,edits=photo.edits,clip=view.clipping]{
-                Frame f;
-                auto [w,h]=dd::output_size(*im,edits.geometry);
-                f.develop(*im,edits,0,0,w,h,clip);
-                return f;
-            });
-            preview_timer=g_timeout_add(6,[](gpointer p)->gboolean {
-                auto& e=*static_cast<Editor*>(p);
-                if(e.pending.wait_for(0s)!=std::future_status::ready) return G_SOURCE_CONTINUE;
-                e.preview_timer=0;
-                try {
-                    auto frame=e.pending.get();
-                    // Skip superseded work after release. During a long drag,
-                    // still give visual feedback at bounded intervals.
-                    auto now=g_get_monotonic_time();
-                    if(!e.again || (e.dragging && now-e.last_preview>=80000)) {
-                        e.last_preview=now;
-                        e.output.monitor.convert(frame.pixels);
-                        e.view.after=std::move(frame);
-                        gtk_widget_queue_draw(e.chart);
-                        gtk_widget_queue_draw(e.canvas);
-                    }
-                } catch(const std::exception& err) { e.notify(err.what(),true); }
-                if(std::exchange(e.again,false)) e.redraw(true);
-                return G_SOURCE_REMOVE;
-            },this);
-            return;
+    void redraw(bool =false) {
+        if(!photo.original.width || !canvas) return;
+        auto& v=view;
+        int w=gtk_widget_get_width(canvas),h=gtk_widget_get_height(canvas);
+        if(w<1 || h<1) { v.dirty=true; gtk_widget_queue_draw(canvas); return; }
+        v.density=gtk_widget_get_scale_factor(canvas);
+        auto edits=v.temporary.value_or(photo.edits);
+        if(v.cropping) edits.geometry=v.crop.frame();
+        auto full=dd::output_size(photo.original,edits.geometry);
+        auto& im=v.zoom || std::max(full.width,full.height)<=1600 ? photo.original : photo.small;
+        auto size=dd::output_size(im,edits.geometry);
+        int x=0,y=0;
+        if(v.zoom) {
+            size.width=std::min(size.width,w*v.density);
+            size.height=std::min(size.height,h*v.density);
+            x=std::clamp(int(full.width*v.cx)-size.width/2,0,full.width-size.width);
+            y=std::clamp(int(full.height*v.cy)-size.height/2,0,full.height-size.height);
+            v.cx=(x+size.width*.5)/full.width; v.cy=(y+size.height*.5)/full.height;
         }
-        stop_preview();
-        view.dirty=true;
-        gtk_widget_queue_draw(canvas);
+        v.origin_x=x; v.origin_y=y; v.previous_w=w; v.previous_h=h; v.dirty=true;
+        auto b=photo.baseline; b.geometry=edits.geometry;
+        pending.submit({&im,std::move(edits),std::move(b),x,y,size.width,size.height,v.clipping,v.compare});
+        if(!preview_timer) preview_timer=g_timeout_add(4,[](gpointer p)->gboolean {
+            auto& e=*static_cast<Editor*>(p);
+            auto r=e.pending.take();
+            if(!r) return G_SOURCE_CONTINUE;
+            e.preview_timer=0; e.view.dirty=false;
+            try {
+                if(r->error) std::rethrow_exception(r->error);
+                e.output.monitor.convert(r->after.pixels);
+                if(r->before.width) e.output.monitor.convert(r->before.pixels);
+                e.view.after=std::move(r->after);
+                e.view.before=std::move(r->before);
+                gtk_widget_queue_draw(e.chart);
+                gtk_widget_queue_draw(e.canvas);
+            } catch(const std::exception& err) { e.notify(err.what(),true); }
+            return G_SOURCE_REMOVE;
+        },this);
     }
 
     void refresh(bool fast=false) {
@@ -812,7 +810,7 @@ struct Editor {
         // Page content must never resize the canvas, including at 100%.
         gtk_widget_set_size_request(scroll,340,-1);
         gtk_widget_set_hexpand(scroll,FALSE);
-        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_EXTERNAL,GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
         // Prevent GTK scales under the pointer from changing while scrolling.
         auto* wheel=gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
         gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(wheel),GTK_PHASE_CAPTURE);
@@ -1020,7 +1018,10 @@ struct Editor {
         gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(canvas),
             [](GtkDrawingArea*,cairo_t* cr,int w,int h,gpointer p){
                 auto& e=*static_cast<Editor*>(p);
-                e.view.draw(cr,w,h,e.photo,e.chart,gtk_widget_get_scale_factor(e.canvas));
+                auto scale=gtk_widget_get_scale_factor(e.canvas);
+                if(e.photo.original.width && ((e.view.dirty && !e.preview_timer) ||
+                   (e.view.zoom && (w!=e.view.previous_w || h!=e.view.previous_h || scale!=e.view.density)))) e.redraw();
+                e.view.draw(cr,w,h,e.photo,e.chart,scale,true);
                 if(e.local_active()) e.local.draw(cr,e.photo,e.view);
                 draw_tool_glass(cr,e.canvas,e.tools,e.view);
             },this,nullptr);
@@ -1153,7 +1154,7 @@ struct Editor {
                 auto size=dd::output_size(e->photo.original,e->photo.edits.geometry);
                 v.cx=std::clamp(e->dragx-dx*v.density/size.width,0.,1.);
                 v.cy=std::clamp(e->dragy-dy*v.density/size.height,0.,1.);
-                v.dirty=true;
+                e->redraw();
             }
             gtk_widget_queue_draw(e->canvas);
         }),this);

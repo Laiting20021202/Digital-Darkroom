@@ -105,6 +105,10 @@ Geometry rotate(Geometry g, int quarter_turns);
 void render_span(const Image& image, const Edits& edits, int x, int y, int count,
                  std::uint16_t* out);
 
+
+// Scene must contain this exact spatial edit, source and ROI when reuse is true.
+void render_preview_span(const Image&,const Edits&,int x,int y,int count,
+                         std::uint16_t* out,float* scene,bool reuse);
 // Writes output_size(image, edits.geometry).width * 3 unsigned 16-bit sRGB samples to a caller-owned row.
 void render_row(const Image& image, const Edits& edits, int y, std::uint16_t* out);
 
