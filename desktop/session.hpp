@@ -9,8 +9,8 @@ struct RecipeLock;
 struct Session {
     std::filesystem::path source;
     std::filesystem::path recipe;
-    dd::Image original, small;
-    dd::Edits edits;
+    dd::Image original, small, draft;
+    dd::Edits edits, baseline;
     bool jpeg = false;
     std::shared_ptr<RecipeLock> lock;
 };

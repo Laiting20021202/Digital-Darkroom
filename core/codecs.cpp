@@ -120,12 +120,13 @@ int orientation(jpeg_saved_marker_ptr marker) {
 
 void write_jpeg(FILE* file, const Image& image, const Edits& edits,
                 const std::vector<unsigned char>& profile) {
+    const auto size = output_size(image, edits.geometry);
     Jpeg<jpeg_compress_struct> enc;
     auto& c = enc.info;
     enc.error.call([&] { jpeg_create_compress(&c); });
     enc.error.call([&] { jpeg_stdio_dest(&c, file); });
-    c.image_width = image.width;
-    c.image_height = image.height;
+    c.image_width = size.width;
+    c.image_height = size.height;
     c.input_components = 3;
     c.in_color_space = JCS_RGB;
     enc.error.call([&] { jpeg_set_defaults(&c); });
@@ -133,10 +134,10 @@ void write_jpeg(FILE* file, const Image& image, const Edits& edits,
     c.comp_info[0].h_samp_factor = c.comp_info[0].v_samp_factor = 1;
     enc.error.call([&] { jpeg_start_compress(&c, TRUE); });
     enc.error.call([&] { jpeg_write_icc_profile(&c, profile.data(), static_cast<unsigned>(profile.size())); });
-    std::vector<std::uint16_t> row(image.width * 3u);
+    std::vector<std::uint16_t> row(size.width * 3u);
     std::vector<JSAMPLE> bytes(row.size());
     JSAMPROW pixels = bytes.data();
-    for (int y = 0; y < image.height; ++y) {
+    for (int y = 0; y < size.height; ++y) {
         render_row(image, edits, y, row.data());
         std::transform(row.begin(), row.end(), bytes.begin(), [](auto v) { return (v + 128) / 257; });
         enc.error.call([&] { jpeg_write_scanlines(&c, &pixels, 1); });
@@ -146,22 +147,23 @@ void write_jpeg(FILE* file, const Image& image, const Edits& edits,
 
 void write_tiff(int fd, const Image& image, const Edits& edits,
                 const std::vector<unsigned char>& profile) {
+    const auto size = output_size(image, edits.geometry);
     // TIFFCleanup releases the encoder but leaves the descriptor with the caller.
     std::unique_ptr<TIFF, decltype(&TIFFCleanup)> t(TIFFFdOpen(fd, "export", "w"), TIFFCleanup);
     if (!t) throw std::runtime_error("無法建立 TIFF");
     auto set = [&](auto tag, auto... value) {
         if (!TIFFSetField(t.get(), tag, value...)) throw std::runtime_error("TIFF 標籤寫入失敗");
     };
-    set(TIFFTAG_IMAGEWIDTH, static_cast<std::uint32_t>(image.width));
-    set(TIFFTAG_IMAGELENGTH, static_cast<std::uint32_t>(image.height));
+    set(TIFFTAG_IMAGEWIDTH, static_cast<std::uint32_t>(size.width));
+    set(TIFFTAG_IMAGELENGTH, static_cast<std::uint32_t>(size.height));
     set(TIFFTAG_BITSPERSAMPLE, 16);
     set(TIFFTAG_SAMPLESPERPIXEL, 3);
     set(TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_RGB);
     set(TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
     set(TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(t.get(), 0));
     set(TIFFTAG_ICCPROFILE, static_cast<std::uint32_t>(profile.size()), profile.data());
-    std::vector<std::uint16_t> row(image.width * 3u);
-    for (int y = 0; y < image.height; ++y) {
+    std::vector<std::uint16_t> row(size.width * 3u);
+    for (int y = 0; y < size.height; ++y) {
         render_row(image, edits, y, row.data());
         if (TIFFWriteScanline(t.get(), row.data(), y) < 0)
             throw std::runtime_error("TIFF 像素寫入失敗");

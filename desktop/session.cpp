@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <cmath>
 #include <fstream>
+#include <type_traits>
 #include <memory>
 #include <stdexcept>
 
@@ -26,6 +27,47 @@ struct RecipeLock {
     }
     ~RecipeLock() { close(fd); }
 };
+
+namespace {
+// Keep the read and write schemas together. Unknown and incomplete records are
+// rejected before the editor can replace them with a partially restored recipe.
+void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
+    auto field=[&](const std::string& name, auto& value, double low, double high) {
+        if (!reading) {
+            g_key_file_set_double(file,"edit",name.c_str(),value);
+            return;
+        }
+        GError* err=nullptr;
+        const double v=g_key_file_get_double(file,"edit",name.c_str(),&err);
+        if (err || !std::isfinite(v) || v<low || v>high ||
+            (std::is_integral_v<std::remove_reference_t<decltype(value)>> && v!=std::trunc(v))) {
+            g_clear_error(&err);
+            throw std::runtime_error("編輯參數異常，已停止載入以保留既有紀錄");
+        }
+        value=v;
+    };
+    for(const auto& c:controls) {
+        int limit=c.field==&dd::Edits::exposure ? 5:100;
+        field(c.key,e.*c.field,-limit,limit);
+    }
+    if(version==1) { e.modern=false; return; }
+    field("modern",e.modern,0,1);
+    auto& g=e.geometry;
+    field("turns",g.turns,0,3); field("angle",g.angle,-45,45);
+    field("left",g.left,0,1); field("top",g.top,0,1);
+    field("right",g.right,0,1); field("bottom",g.bottom,0,1);
+    if(g.left>=g.right || g.top>=g.bottom) throw std::runtime_error("無效的裁切範圍");
+    for(size_t i=0;i<e.curves.size();++i)
+        for(size_t j=0;j<e.curves[i].size();++j)
+            field("curve"+std::to_string(i)+"_"+std::to_string(j),e.curves[i][j],0,1);
+    for(size_t i=0;i<e.hsl.size();++i) {
+        const auto k="color"+std::to_string(i)+"_";
+        field(k+"hue",e.hsl[i].hue,-100,100);
+        field(k+"saturation",e.hsl[i].saturation,-100,100);
+        field(k+"luminance",e.hsl[i].luminance,-100,100);
+    }
+}
+} // namespace
 
 Session open_photo(const fs::path& path, const Session* current) {
     if (!fs::is_regular_file(path)) throw std::runtime_error("請選擇本機相片檔案");
@@ -49,29 +91,28 @@ Session open_photo(const fs::path& path, const Session* current) {
              std::make_shared<RecipeLock>(s.recipe);
     s.original = s.jpeg ? dd::load_jpeg(path) : dd::load_raw(path);
     s.small = dd::preview(s.original, 1600);
+    s.draft = dd::preview(s.small, 640);
+    if(!s.jpeg) {
+        s.baseline.exposure=dd::auto_exposure(s.small);
+        s.baseline.highlights=-15;
+    }
+    s.edits=s.baseline;
     if (fs::exists(s.recipe)) {
         KeyFile data(g_key_file_new(), g_key_file_unref);
-        if (!g_key_file_load_from_file(data.get(), s.recipe.c_str(), G_KEY_FILE_NONE, nullptr) ||
-            g_key_file_get_integer(data.get(), "edit", "version", nullptr) != 1)
+        const bool loaded=g_key_file_load_from_file(data.get(),s.recipe.c_str(),G_KEY_FILE_NONE,nullptr);
+        const int version=g_key_file_get_integer(data.get(),"edit","version",nullptr);
+        if(!loaded || (version!=1 && version!=2))
             throw std::runtime_error("無法讀取此相片的編輯版本，已保留原有紀錄");
-        for (const auto& c : controls) {
-            GError* err = nullptr;
-            double v = g_key_file_get_double(data.get(), "edit", c.key, &err);
-            if (err || !std::isfinite(v) || std::abs(v) > (c.field == &dd::Edits::exposure ? 5 : 100)) {
-                g_clear_error(&err);
-                throw std::runtime_error("編輯參數異常，已停止載入以保留既有紀錄");
-            }
-            s.edits.*c.field = float(v);
-        }
+        recipe_fields(data.get(),s.edits,version,true);
     }
     return s;
 }
 
 bool save_edits(const Session& photo) {
     KeyFile data(g_key_file_new(), g_key_file_unref);
-    g_key_file_set_integer(data.get(),"edit","version",1);
-    for (const auto& c : controls)
-        g_key_file_set_double(data.get(), "edit", c.key, photo.edits.*c.field);
+    g_key_file_set_integer(data.get(),"edit","version",2);
+    auto edits=photo.edits;
+    recipe_fields(data.get(),edits,2,false);
     if (!photo.lock) return false;
     gsize size = 0;
     auto* text = g_key_file_to_data(data.get(), &size, nullptr);

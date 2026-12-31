@@ -1,11 +1,11 @@
 # 開發紀錄與跨機交接
 
-更新於 2026-12-31。基準版本為 0.1.0，主分支為 `main`。先在 Ubuntu 實用驗收，得到使用者確認之後，才以 Mac 建立 iPad 版本。優先讓兩個平台共用演算法與驗收樣本。
+更新於 2026-12-31。基準版本為 0.2.0，主分支為 `main`。先在 Ubuntu 實用驗收，得到使用者確認之後，才以 Mac 建立 iPad 版本。優先讓兩個平台共用演算法與驗收樣本。
 
 ## 接手時先做的事
 
 1. 新電腦依 [README](../README.md) 複製專案。舊電腦先執行 `git status -sb`，保留自己的修改。乾淨時用 `git switch main` 和 `git pull --ff-only`。用 `git rev-parse HEAD` 核對版本。
-2. 依平台重建，建置目錄不能複製到另一台機器。Ubuntu 執行五套測試，macOS 共享核心執行三套。測試使用程式生成的影像，不需連網或下載個人相片。
+2. 依平台重建，建置目錄不能複製到另一台機器。Ubuntu 安裝 xvfb 和 xauth 後執行七套測試，沒有 xvfb-run 會略過 editor，macOS 共享核心執行四套。測試使用程式生成的影像，不需連網或下載個人相片。
 3. 用 `git switch -c codex/short-description` 分開工作。每個變更一個目的，提交前檢查 `git diff --check` 和 `git diff --cached --stat`。勿提交原始照片、個人調整檔、簽署憑證、建置產物或私人路徑。
 4. 發行前同步更新根目錄 CMake 版本、[CHANGELOG](../CHANGELOG.md) 和這份交接紀錄。記錄驗收環境、失敗條件與尚未驗證事項。依 GitHub Actions 在 Ubuntu 22.04、24.04 及 Apple Silicon macOS 上的實際結果判讀。
 
@@ -23,7 +23,7 @@ cmake --build build-core --parallel 3
 ctest --test-dir build-core --output-on-failure
 ```
 
-目前沒有 Xcode App 專案。Homebrew 產生的主機函式庫不能直接連入 iPad。iPad 階段應先為 iPhoneOS arm64 及模擬器分別產出可連結的相依庫，停用指向主機的 pkg-config 探測，以目標 SDK 建置核心，才進行 SwiftUI 與 Metal 整合。保留 CPU 輸出作為比色基準。
+目前沒有 Xcode App 專案。Homebrew 產生的主機函式庫不能直接連入 iPad。iPad 階段應先為 iPhoneOS arm64 及模擬器分別產出可連結的相依庫，停用指向主機的 pkg-config 探測，以目標 SDK 建置核心，再以 SwiftUI 連接共用運算核心。匯入、預覽、編輯和全尺寸匯出均須能離線以 CPU 執行。
 
 ## 模組責任
 
@@ -31,14 +31,49 @@ ctest --test-dir build-core --output-on-failure
 |---|---|
 | [core/image.hpp](../core/image.hpp) | 不依賴 GTK 的 C++20 資料與操作介面。三通道交錯、線性 sRGB、D65，顯影期間保留超過 1 的亮部 |
 | [core/raw.cpp](../core/raw.cpp) | LibRaw 解包感光資料及讀取相機參數。自行處理黑白電平、白平衡、Bayer 內插、顏色矩陣與方向 |
-| [core/render.cpp](../core/render.cpp) | 線性縮圖、參數調整、轉為 sRGB 16 位元。預覽和匯出使用同一個列渲染函式 |
+| [core/render.cpp](../core/render.cpp) | 線性縮圖、曝光估計、亮暗部與色彩調整、sRGB 編碼、八色混色和四條曲線 |
+| [core/geometry.cpp](../core/geometry.cpp) | 依有效影像方向計算旋轉、拉直和裁切。render_span 只取可見部分，render_row 輸出整列，兩者共用 develop_span |
 | [core/codecs.cpp](../core/codecs.cpp) | JPEG 輸入、ICC、EXIF 方向、JPEG / TIFF 逐列輸出。暫存檔和目標同一目錄，發布成品時禁止覆蓋 |
 | [desktop](../desktop) | GTK 操作、預覽及前後比較、直方圖、非同步讀寫、使用者目錄與檔案鎖。iPad 不應連結本模組 |
 | [tests](../tests) | RAW、色彩與預覽、編解碼、編輯儲存及原像素顯示測試 |
 
 目前相片在記憶體中佔用約 12 bytes/像素，另有解碼器、快取與畫布開銷。逐列輸出只控制輸出暫存，沒有解決整張 RAW 解碼與完整浮點影像所需的記憶體。大檔及不同 RAM 壓力的量測仍是下一個技術關卡。
 
-## 編輯配方 v1
+## 0.2.0 開發紀錄
+
+接續 `5121f97`。CPU 顯影優先，未啟動 Apple 應用開發。UI 依 [SwiftUI Liquid Glass 技能](https://github.com/openai/plugins/tree/main/plugins/build-ios-apps/skills/swiftui-liquid-glass) 將相關控制集中於單一工具列，Ubuntu 使用 GTK 和 Cairo。只對工具列下方做小範圍取樣、柔化、折射偏移與高亮壓低。玻璃不進相片資料及直方圖。原生 SwiftUI 材質待 iPad 階段再評估。
+
+- 新 RAW 以長邊 1600 的線性縮圖估算亮度中位數及高光分位，限制在 −1 至 +2 EV，搭配 −15 的高光設定。既有配方沿用儲存參數。亮部利用現存超白資料，無法找回感光元件已完全飽和的資訊。
+- 拖曳時使用 640 像素代理圖，停止約 145 ms 後刷新正常預覽。整數旋轉精確取樣，拉直在線性 RGB 雙線性取樣後顯影。取景操作先暫存，完成時新增一筆歷史。分隔比較沿用相同幾何，以本版初始顯影為基準。
+- 多選、拖放與命令列進入同一膠卷，縮圖在一條背景佇列中解碼。未選照片暫用相機預覽，開啟後改用本機顯影。歷史快取只存配方，不保留其他照片像素或檔案鎖。換片期間先保留目前工作階段，成功再交換，失敗仍能繼續編輯。
+- 相片清單及過往操作歷史只存在該視窗。每次切換與關閉前保存目前配方。若另一視窗在換片期間改過磁碟設定，切回來時會捨棄與現況不符的歷史。
+
+### 本機實測
+
+Ubuntu 22.04.5 x86_64，GCC 11.4 Release，GTK 4.6.9。使用 Xvfb 停用 GLX 啟動實際程式，含曲線、玻璃層及多張 RAW 膠卷。GSK 預設 Cairo。[GTK 執行環境](https://docs.gtk.org/gtk4/running.html) 支援的版本也停用 GL 和 Vulkan。未要求顯示卡或 GPU 運算套件。
+
+| 驗收 | 結果與限制 |
+|---|---|
+| CTest | geometry、render、raw、codec、session、view、editor 通過。editor 使用獨立 XDG 目錄及無 GLX 虛擬螢幕，測壞檔、切換、複製、復原、取消、關窗與匯出 |
+| 顯影 | 與 0.1.0 比較 24 萬隨機像素及 30 套舊參數，結果一致。合成測試保留 v1 固定輸出。顯影、幾何及膠卷另做 ASan 和 UBSan 抽測 |
+| 實拍 | 下面三份 RAW 的曝光建議分別為 Nikon +1.69、Canon +0.29、Sony +1.44 EV。Sony 調曲線與 HSL，裁切、拉直 −4.3° 加順時針 90°，16 位元 TIFF 為 2547 × 4152。將中央 240 × 160 區域轉成同位深，和 100% 畫布取樣逐像素吻合 |
+| CPU | i5-14600K，單執行緒，三張長邊 1600 的預覽，逐列呼叫 develop_span 各五次取中位數。新 RAW 預設 18–24 ms，加主曲線和兩個 HSL 色區 60–77 ms。未含解碼、直方圖、繪製與視窗操作 |
+| 記憶體 | 只測 Session 的 VmHWM，單張 Sony 約 331 MiB，切到 Canon 約 592 MiB，連切兩張同尺寸 Sony 約 653 MiB。GTK、字型及顯示驅動另計。120 MP 是尺寸保護上限，無法保證裝置一定能載入 |
+| 操作 | 850 × 520、1360 × 860、2 倍縮放抽測。測試代理重現並複驗的問題見 [Lightroom 測試紀錄](LIGHTROOM-QA.md)。尚未實測實體 iPad、macOS 視窗、Wayland 與專業色彩校準 |
+
+## 編輯配方 v2 與 v1 相容
+
+目前讀取 v1、v2，修改後原子寫入 v2。v1 讀入時使用舊版亮暗部演算法，直到重設全部參數或貼入現代顯影配方。新版本轉存後，舊程式遇到 v2 會拒絕載入。若需回退，請先獨立備份配方。
+
+| v2 新欄位 | 規則 |
+|---|---|
+| modern | 0 保留舊版色調，1 套用新版演算法 |
+| turns、angle | 順時針 0 至 3 個直角，再拉直 −45 至 +45 度 |
+| left、top、right、bottom | 拉直內接畫框的 0 至 1 比例，左上須小於右下 |
+| curveI_J | I 依序為主、紅、綠、藍，J 為輸入 0、25、50、75、100% 的節點，均從零編號。值為 0 至 1 的輸出，以保形三次插值連接 |
+| colorI_hue、colorI_saturation、colorI_luminance | I 由 0 至 7，依序紅、橙、黃、綠、青、藍、紫、洋紅。各項 −100 至 100 |
+
+### 歷史 v1 定義
 
 Ubuntu 編輯狀態使用 GLib KeyFile。檔名為原圖位元組的 SHA-256 加上 `.ddedit`。鍵在 `[edit]` 內，`version=1`。曝光單位 EV、範圍 -5 至 +5。contrast、highlights、shadows、temperature、tint、vibrance、saturation 範圍均為 -100 至 100。全部為 0 時套用初始顯影。若缺少欄位、版本未知或數值越界就拒讀，以避免舊版重寫新資料。未來調整參數定義或顯影預設時需提供版本遷移和回歸測試。
 
@@ -71,6 +106,6 @@ Ubuntu 22.04.5 x86_64 環境使用 GCC 11.4、GTK 4.6.9、LibRaw 0.20.2、libtif
 
 ## 下一步
 
-先收集 Ubuntu 版實拍檔案的觀感及效能回饋。優先補上曝光基準、色彩及亮部過渡、分塊渲染、裁切與曲線。等 Ubuntu 可用性獲確認，再實作 iPad 的安全檔案存取、原生操作介面和離線原尺寸交件。維持免登入、無遙測、無雲端服務的原則。
+先收集 Ubuntu 版實拍檔案的觀感及效能回饋。優先評估分塊顯影與低記憶體換片、色彩校正、燈光下膚色、亮暗剪裁警示和分項批次套用。等 Ubuntu 可用性獲確認，再實作 iPad 的安全檔案存取、原生操作介面和離線原尺寸交件。維持免登入、無遙測、無雲端服務的原則。
 
 發布前逐項審查相依庫、專案授權、素材、模型與 App Store 條款。此版本未指定對外的專案授權，沒有代替所有人選定開源條款。LibRaw 提供 LGPL 2.1 或 CDDL 1.0 選項，選擇與履行方式需在散布時依目標平台核實。請參考 [LibRaw](https://www.libraw.org/about)、[Little CMS](https://github.com/mm2/Little-CMS)、[libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo)、[LibTIFF](https://libtiff.gitlab.io/libtiff/) 及 [GTK](https://www.gtk.org/)。

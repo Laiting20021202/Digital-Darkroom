@@ -22,7 +22,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y ninja-build pkg-config libgtk-4-dev libraw-dev libjpeg-dev libtiff-dev liblcms2-dev
+          sudo apt-get install -y ninja-build pkg-config libgtk-4-dev libraw-dev libjpeg-dev libtiff-dev liblcms2-dev xvfb xauth
       - name: macOS core dependencies
         if: runner.os == 'macOS'
         run: |

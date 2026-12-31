@@ -1,0 +1,72 @@
+#include "editor.hpp"
+#include <stdexcept>
+
+static void require(bool ok, const char* message) {
+    if(!ok) throw std::runtime_error(message);
+}
+
+int main() {
+    char* tmp=g_dir_make_tmp("dd-editor-XXXXXX",nullptr);
+    if(!tmp) return 1;
+    fs::path dir=tmp;
+    g_setenv("XDG_DATA_HOME",tmp,TRUE);
+    g_free(tmp);
+    gtk_init();
+    auto* app=gtk_application_new("local.dd.integration",G_APPLICATION_NON_UNIQUE);
+    require(g_application_register(G_APPLICATION(app),nullptr,nullptr),"GTK registration");
+    Editor ui;
+    ui.activate(app);
+    auto a=dir/"a.jpg", b=dir/"b.jpg";
+    dd::Image image{128,96,std::vector<float>(128*96*3,.32f)};
+    dd::export_image(image,{},a,dd::Format::jpeg);
+    dd::Edits darker;
+    darker.exposure=-1;
+    dd::export_image(image,darker,b,dd::Format::jpeg);
+    auto finish=[&]{while(ui.busy) g_main_context_iteration(nullptr,TRUE);};
+    ui.import({dir/"bad.jpg",a,b,a,dir/"missing.jpg"});
+    finish();
+    require(!ui.photo.original.width && gtk_widget_get_sensitive(ui.next),"skip unreadable first photo");
+    g_signal_emit_by_name(ui.next,"clicked");
+    finish();
+    require(ui.photo.source==a && ui.film.paths.size()==4,"filmstrip import");
+    auto edits=ui.photo.edits;
+    edits.saturation=71;
+    edits.hsl[4].hue=40;
+    edits.curves[3][2]=.6f;
+    edits.geometry={1,0,.2,.1,.9,.9};
+    ui.edit(edits);
+    ui.copy_color(false);
+    ui.select(2); finish();
+    auto target=ui.photo.edits;
+    target.geometry={2,2,.11,.11,.6,.8};
+    ui.edit(target);
+    ui.copy_color(true);
+    edits.geometry=target.geometry;
+    require(ui.photo.edits==edits && ui.pos==2,"paste color without transferring geometry");
+    ui.select(3); finish();
+    require(ui.current==2 && ui.photo.edits==edits && ui.photo.source==b,"failed import recovery");
+    ui.step(-1);
+    require(ui.photo.edits==target,"undo paste");
+    ui.select(1); finish();
+    require(ui.pos==1 && ui.photo.edits.saturation==71 && ui.photo.edits.geometry.turns==1,"restore A");
+    ui.toggle_crop(true);
+    ui.rotate(1);
+    gboolean prevented=FALSE;
+    g_signal_emit_by_name(ui.window,"close-request",&prevented);
+    require(prevented && ui.view.cropping,"protect pending crop");
+    ui.toggle_crop(false);
+    require(ui.photo.edits.geometry.turns==1,"cancel crop");
+    ui.step(-1);
+    require(ui.photo.edits==ui.photo.baseline,"undo applies to A");
+    ui.step(1);
+    ui.toggle_crop(true);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.ratio),2);
+    gtk_range_set_value(GTK_RANGE(ui.angle),3.);
+    ui.toggle_crop(true);
+    ui.write(dir/"edited.jpg",dd::Format::jpeg); finish();
+    auto result=dd::load_jpeg(dir/"edited.jpg");
+    require(result.width==result.height && result.width>0,"square export after straightening");
+    gtk_window_destroy(GTK_WINDOW(ui.window));
+    g_object_unref(app);
+    fs::remove_all(dir);
+}

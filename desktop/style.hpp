@@ -1,43 +1,132 @@
 #pragma once
 
 constexpr auto theme = R"css(
-window.darkroom { background: #121416; color: #e9edef; font-family: "Noto Sans CJK TC", sans-serif; font-size: 14px; }
-.darkroom .bar { background: #202326; border-bottom: 1px solid #303438; padding: 12px 19px; }
+window.darkroom { background: #121416; color: #edf0f2; font: 14px "Noto Sans CJK TC", sans-serif; }
+.darkroom .bar { background: linear-gradient(to bottom, #282c30, #202327); border-bottom: 1px solid #383e42; padding: 10px 15px; }
 .darkroom .brand { font-size: 17px; font-weight: 700; letter-spacing: 1px; }
-.darkroom .muted { color: #a4adb5; font-size: 12px; }
-.darkroom .file { color: #d4dadd; font-size: 13px; font-weight: 500; }
-.darkroom .foot { padding: 7px 16px; background: #1c1f22; border-top: 1px solid #2d3236; }
-.darkroom button { color: #e6eaee; background: #30353a; border: 1px solid transparent; border-radius: 7px; padding: 6px 13px; min-height: 22px; min-width: 14px; box-shadow: none; text-shadow: none; font-weight: 500; }
-.darkroom button.flat { background: transparent; padding: 5px 9px; }
-.darkroom button:hover { background: #3b4247; }
-.darkroom button:checked { background: #2a4943; color: #a2f1d9; border-color: #3e7566; }
-.darkroom button:disabled { opacity: 0.38; }
-.darkroom .export > button { background: #a6eed3; color: #10382e; font-weight: 700; padding: 6px 16px; }
-.darkroom .export > button:hover { background: #c4f7e4; }
-.darkroom button.primary { background: #a6eed3; color: #10382e; font-weight: 700; padding: 6px 18px; }
-.darkroom button.primary:hover { background: #c4f7e4; }
-.darkroom .side { background: #202326; border-left: 1px solid #313538; }
-.darkroom .heading { font-size: 15px; font-weight: 700; color: #f4f6f7; }
+.darkroom .muted { color: #adb7be; font-size: 12px; }
+.darkroom .file { color: #e0e5e8; font-size: 13px; font-weight: 500; }
+.darkroom .foot { padding: 5px 16px; background: #1b1e21; border-top: 1px solid #33383c; }
+.darkroom button {
+  color: #f0f4f6; background: linear-gradient(to bottom, rgba(255,255,255,.115), rgba(255,255,255,.06));
+  border: 1px solid rgba(255,255,255,.12); border-top-color: rgba(255,255,255,.23);
+  border-radius: 22px; padding: 6px 13px; min-height: 22px; min-width: 14px;
+  box-shadow: inset 0 -1px rgba(255,255,255,.03), 0 2px 4px rgba(0,0,0,.13);
+  text-shadow: none; font-weight: 500; transition: background-color 120ms, box-shadow 120ms;
+}
+.darkroom button.flat, .darkroom windowcontrols button {
+  background: transparent; padding: 5px 8px; border-color: transparent; box-shadow: none;
+}
+.darkroom windowcontrols button { min-width: 22px; padding: 4px; }
+.darkroom button:hover { background-color: rgba(255,255,255,.1); }
+.darkroom button:active { background-color: rgba(255,255,255,.2); }
+.darkroom button:checked {
+  color: #bbffe7; background: rgba(122,231,196,.15); border-color: rgba(142,237,203,.42);
+  box-shadow: inset 0 1px rgba(255,255,255,.12);
+}
+.darkroom button:focus-visible, .darkroom scale:focus-visible {
+  outline: 2px solid #bcfce6; outline-offset: 1px;
+}
+.darkroom button:disabled { opacity: .42; }
+.darkroom .export > button, .darkroom button.primary {
+  background: linear-gradient(to bottom, #bdf8e2, #89dfc1); color: #102f26; font-weight: 700;
+  padding: 6px 16px; border-color: #acf2da; border-top-color: #ebfff8;
+  box-shadow: 0 2px 5px rgba(0,0,0,.22), inset 0 -1px rgba(35,118,94,.22);
+}
+.darkroom .export > button:hover, .darkroom button.primary:hover { background: #c4f7e4; }
+.darkroom .export > button:active, .darkroom button.primary:active { background: #87d8bc; }
+.darkroom .side { background: #202326; border-left: 1px solid #34393c; }
+.darkroom .heading { font-size: 14px; font-weight: 700; color: #f4f6f7; }
 .darkroom .accent { color: #a6eed3; }
-.darkroom .smallcaps { font-size: 11px; font-weight: 600; color: #9ba6ae; letter-spacing: 1.3px; }
-.darkroom .group { padding: 16px 21px 13px; border-bottom: 1px solid #353a3f; }
-.darkroom .number { padding: 1px 5px; min-height: 19px; min-width: 43px; font-size: 12px; font-weight: 500; color: #ccd5dc; background: #2b3035; border-radius: 4px; }
-.darkroom .changed { color: #a6eed3; background: #26453f; }
-.darkroom .caption { font-size: 13px; color: #d6dce0; }
-.darkroom .slider { margin: 1px 0 5px; padding: 5px 6px; }
-.darkroom scale trough { min-height: 3px; background: #545c63; border: none; border-radius: 2px; box-shadow: none; }
+.darkroom .smallcaps { font-size: 11px; font-weight: 600; color: #b1bac0; letter-spacing: 1.1px; }
+.darkroom .group { padding: 12px 19px 10px; border-bottom: 1px solid #353a3f; }
+.darkroom button.number {
+  padding: 1px 5px; min-height: 19px; min-width: 43px; font-size: 12px;
+  font-weight: 500; color: #d9e1e6; background: #2c3136; border-color: transparent;
+  border-radius: 6px; box-shadow: none; font-feature-settings: "tnum";
+}
+.darkroom button.number.changed { color: #baf9e4; background: #25443d; }
+.darkroom button.number:hover { border-color: #6a807a; }
+.darkroom .caption { font-size: 13px; color: #dce2e6; }
+.darkroom .slider { margin: 0 0 3px; padding: 5px 6px; }
+.darkroom scale trough { min-height: 3px; background: #616970; border: none; border-radius: 2px; box-shadow: none; }
+.darkroom scale highlight { margin: 0; min-height: 3px; background: transparent; border: none; box-shadow: none; }
 .darkroom scale.exposure trough, .darkroom scale.contrast trough,
-.darkroom scale.highlights trough, .darkroom scale.shadows trough { background: linear-gradient(to right, #394048, #8e979e, #e0e5e7); }
+.darkroom scale.highlights trough, .darkroom scale.shadows trough { background: linear-gradient(to right, #454c54, #929aa0, #e0e5e7); }
 .darkroom scale.temperature trough { background: linear-gradient(to right,#499fe6,#c4d1d4,#ffbe4d); }
 .darkroom scale.tint trough { background: linear-gradient(to right,#54ba82,#b0b9bd,#d583c9); }
 .darkroom scale.vibrance trough { background: linear-gradient(to right,#797c87,#96ae9d,#71debb); }
 .darkroom scale.saturation trough { background: linear-gradient(to right,#81888e,#df8f89,#e3bb63,#5ac88b,#51b1d6,#b182d1); }
-.darkroom scale slider { min-width: 12px; min-height: 12px; margin: -6px; background: #f2f5f6; border: 1px solid #1b1e21; border-radius: 50%; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
-.darkroom scale slider:hover { background: #abf1d7; }
-.darkroom .chart { background: #191c1f; border-radius: 5px; }
-.darkroom .notice { background: #2d3939; color: #dcf7ee; padding: 8px 17px; border-radius: 8px; margin: 15px; }
-.darkroom .error { background: #643730; color: #fff2ed; }
+.darkroom scale slider {
+  min-width: 12px; min-height: 12px; margin: -6px; background: #eef2f4; border: 1px solid #1b1e21;
+  border-radius: 50%; box-shadow: 0 1px 3px rgba(0,0,0,.4); transition: box-shadow 110ms;
+}
+.darkroom scale slider:hover, .darkroom scale slider:active { background: #b2f5dd; box-shadow: 0 0 0 4px rgba(166,238,211,.18); }
+.darkroom .chart { background: #171a1d; border-radius: 6px; }
+.darkroom .notice, .darkroom .glass-tools {
+  background: linear-gradient(165deg, rgba(62,70,76,.87), rgba(25,30,35,.78) 55%, rgba(44,52,57,.82));
+  border: 1px solid rgba(255,255,255,.24); border-top-color: rgba(255,255,255,.48);
+  border-bottom-color: rgba(255,255,255,.32); border-radius: 22px;
+  box-shadow: inset 0 1px 2px rgba(255,255,255,.12), inset 0 -1px 2px rgba(255,255,255,.075),
+              0 3px 9px rgba(0,0,0,.27);
+}
+.darkroom .notice { color: #f1fff9; padding: 8px 17px; margin: 12px; border-radius: 16px; }
+.darkroom .notice.error { background: #643730; color: #fff2ed; }
+.darkroom .glass-tools {
+  padding: 4px; margin-bottom: 12px;
+  background: linear-gradient(162deg, rgba(120,133,145,.56), rgba(48,57,66,.48) 21%,
+              rgba(18,24,29,.43) 52%, rgba(44,52,61,.49) 84%, rgba(103,115,127,.53));
+  border-top-color: rgba(255,255,255,.62); border-bottom-color: rgba(255,255,255,.4);
+  box-shadow: inset 1px 1px 2px rgba(255,255,255,.18), inset -1px -1px 2px rgba(255,255,255,.11),
+              0 2px 5px rgba(0,0,0,.32), 0 5px 12px rgba(0,0,0,.16);
+}
+.darkroom .glass-tools button, .darkroom .segments button {
+  padding: 4px 11px; min-height: 22px; font-size: 13px; color: #e4e9ed;
+  border-radius: 18px; border-color: transparent; background: transparent; box-shadow: none;
+}
+.darkroom .glass-tools button {
+  color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.52); -gtk-icon-shadow: 0 1px 2px rgba(0,0,0,.45);
+}
+.darkroom .glass-tools separator { margin: 6px 0; background: rgba(255,255,255,.25); }
+.darkroom .glass-tools button:hover, .darkroom .segments button:hover { background: rgba(255,255,255,.12); }
+.darkroom .glass-tools button:checked, .darkroom .segments button:checked {
+  font-weight: 700; color: white; border-color: rgba(255,255,255,.17); border-top-color: rgba(255,255,255,.33);
+  background: linear-gradient(to bottom, rgba(255,255,255,.2), rgba(255,255,255,.11));
+  box-shadow: 0 1px 4px rgba(0,0,0,.18), inset 0 -1px rgba(255,255,255,.08);
+}
+.darkroom .glass-tools button:active, .darkroom .segments button:active { background: rgba(255,255,255,.25); }
+.darkroom .glass-tools button.primary { color: #142e26; background: #a6eed3; }
+.darkroom .glass-tools button.primary:hover { background: #c4f7e4; }
+.darkroom .segments {
+  background: #171a1d; border: 1px solid rgba(255,255,255,.075); border-radius: 20px;
+  padding: 3px; box-shadow: inset 0 1px 3px rgba(0,0,0,.25);
+}
+.darkroom .segments button { min-height: 19px; padding: 4px 9px; font-size: 13px; }
+.darkroom .swatch {
+  min-height: 16px; min-width: 16px; padding: 1px; border: 1px solid rgba(255,255,255,.17);
+  box-shadow: none; border-radius: 50%;
+}
+.darkroom .swatch.hue0 { background: #ea635f; }
+.darkroom .swatch.hue1 { background: #ed984d; }
+.darkroom .swatch.hue2 { background: #e8d25b; }
+.darkroom .swatch.hue3 { background: #73c37f; }
+.darkroom .swatch.hue4 { background: #4ec9c4; }
+.darkroom .swatch.hue5 { background: #5f96e6; }
+.darkroom .swatch.hue6 { background: #ae81ea; }
+.darkroom .swatch.hue7 { background: #e27eb2; }
+.darkroom .swatch:hover { box-shadow: 0 0 0 2px rgba(255,255,255,.32); }
+.darkroom .swatch:checked { box-shadow: 0 0 0 2px #202326, 0 0 0 4px #fff; }
+.darkroom .filmstrip { background: #181a1d; border-top: 1px solid #34393c; padding: 7px 12px; }
+.darkroom button.thumb {
+  background: #121416; border-radius: 6px; border: 2px solid transparent; padding: 2px;
+  box-shadow: none; color: #c4ced4; font-size: 11px;
+}
+.darkroom button.thumb:hover { border-color: #737d83; }
+.darkroom button.thumb:checked, .darkroom button.thumb.selected {
+  color: #cdffef; background: #243c36; border-color: #a6eed3; box-shadow: inset 0 0 0 2px #121416;
+}
+.darkroom .edited { padding: 2px; background: rgba(14,18,22,.94); color: #fff; border: 1px solid rgba(255,255,255,.52); border-radius: 5px; }
 .darkroom .welcome { font-size: 20px; font-weight: 600; }
-.darkroom separator { background: #40474d; }
+.darkroom separator { background: #4a5157; }
 .darkroom .foot button { min-height: 19px; padding: 4px 9px; font-size: 12px; }
 )css";

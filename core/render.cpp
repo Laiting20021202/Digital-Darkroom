@@ -58,31 +58,164 @@ Image preview(const Image& im, int longest_edge) {
     return out;
 }
 
-void render_row(const Image& im, const Edits& e, int y, std::uint16_t* out) {
-    check(im);
-    if (y < 0 || y >= im.height || !out) throw std::invalid_argument("無效的影像列");
+float auto_exposure(const Image& image) {
+    check(image);
+    // Meter in 1/16-stop buckets. A few specular pixels shouldn't darken the frame.
+    constexpr int steps = 16, stops = 16;
+    using Histogram = std::array<int, steps * stops + 1>;
+    Histogram mids{}, peaks{};
+    auto bin = [](float value) {
+        return int(std::clamp(std::log2(std::max(value, 1.f/16384)) + 14.f, 0.f, 16.f) * steps + .5f);
+    };
+    const int stride = std::max(1, std::max(image.width, image.height)/360);
+    int samples = 0;
+    for (int y=0; y<image.height; y+=stride) {
+        for (int x=0; x<image.width; x+=stride) {
+            const float* p=&image.rgb[(size_t(y)*image.width+x)*3];
+            float luma=.2126f*p[0]+.7152f*p[1]+.0722f*p[2];
+            if (!(luma > 0) || !std::isfinite(luma)) continue;
+            ++mids[bin(luma)];
+            ++peaks[bin(std::max({p[0],p[1],p[2]}))];
+            ++samples;
+        }
+    }
+    if (!samples) return 0;
+    auto stop = [](const Histogram& hist, int rank) {
+        int i = 0;
+        while (i < steps*stops && rank > hist[i]) rank -= hist[i++];
+        return float(i)/steps-14;
+    };
+    float middle = stop(mids,(samples+1)/2);
+    float bright = stop(peaks,samples-samples/200);
+    float ev = std::clamp(.72f*(std::log2(.18f)-middle),-1.f,2.f);
+    ev = std::min(ev,std::max(0.f,std::log2(.92f)-bright));
+    return std::round(ev*100)*.01f;
+}
+
+namespace {
+// Shape-preserving Hermite interpolation through five equally spaced control points.
+// A sign change or flat segment gets a horizontal tangent to avoid overshoot.
+struct Spline {
+    const Curve& y;
+    Curve slope{};
+    bool active;
+    explicit Spline(const Curve& c): y(c), active(c!=identity_curve) {
+        if (!active) return;
+        slope[0]=y[1]-y[0];
+        slope[4]=y[4]-y[3];
+        for (int i=1; i<4; ++i) {
+            float a=y[i]-y[i-1], b=y[i+1]-y[i];
+            if (a*b>0) slope[i]=2*a*b/(a+b);
+        }
+    }
+    float operator()(float x) const {
+        if (!active) return x;
+        if (!(x>0)) return y.front();
+        if (x>=1) return y.back();
+        float pos = x*4;
+        int i = int(pos);
+        float t=pos-i, d=y[i+1]-y[i];
+        return y[i]+t*(slope[i]+t*(3*d-2*slope[i]-slope[i+1]+t*(slope[i]+slope[i+1]-2*d)));
+    }
+};
+
+// Work in display-referred RGB for the color mixer. Each hue has two adjacent
+// controls, including magenta to red at the 360-degree boundary.
+void mix(float& r, float& g, float& b, const std::array<Hsl,8>& bands) {
+    float hi = std::max({r,g,b}), lo = std::min({r,g,b}), c=hi-lo;
+    if (c < 1.f/65535) return;
+    float hue = hi==r ? (g-b)/c : hi==g ? (b-r)/c+2 : (r-g)/c+4;
+    if (hue<0) hue+=6;
+    hue*=60;
+    constexpr float centers[]{0,30,60,120,180,240,270,320,360};
+    int i=0;
+    while (i<7 && hue>centers[i+1]) ++i;
+    auto& a=bands[i];
+    auto& z=bands[(i+1)%8];
+    if (a==Hsl{} && z==Hsl{}) return;
+    float t=(hue-centers[i])/(centers[i+1]-centers[i]);
+    t=t*t*(3-2*t);
+    float dh=std::lerp(a.hue,z.hue,t), ds=std::lerp(a.saturation,z.saturation,t);
+    float dl=std::lerp(a.luminance,z.luminance,t);
+    if (dh==0 && ds==0 && dl==0) return;
+    float light=(hi+lo)*.5f;
+    float saturation = c/(1-std::abs(2*light-1));
+    saturation=std::min(1.f,saturation*(1+ds*.01f));
+    // Fade luminance changes near gray to avoid coloring noise and neutral edges.
+    float lift = dl*.005f*std::min(1.f,c*12);
+    light += lift * (lift>0 ? 1-light : light);
+    float chroma = saturation*(1-std::abs(2*light-1));
+    float h=(hue+dh*.3f)/60;
+    if(h<0) h+=6;
+    if(h>=6) h-=6;
+    float base=light-.5f*chroma;
+    r=base+chroma*std::clamp(std::abs(h-3)-1,0.f,1.f);
+    g=base+chroma*std::clamp(2-std::abs(h-2),0.f,1.f);
+    b=base+chroma*std::clamp(2-std::abs(h-4),0.f,1.f);
+}
+} // namespace
+
+float sample_curve(const Curve& curve, float x) {
+    return Spline(curve)(std::clamp(x,0.f,1.f));
+}
+
+void develop_span(const float* src, int width, const Edits& e, std::uint16_t* out) {
+    if (width<1 || !src || !out) throw std::invalid_argument("無效的顯影區域");
     const float gain = std::exp2(e.exposure);
     const float red = gain * std::exp2(e.temperature*.006f + e.tint*.002f);
     const float blue = gain * std::exp2(-e.temperature*.006f + e.tint*.002f);
     const float green = gain * std::exp2(-e.tint*.004f);
     const float high = std::exp2(e.highlights*.012f)-1.f;
     const float low = std::exp2(e.shadows*.016f)-1.f;
+    const bool tone = low!=0 || e.contrast!=0 || high>0;
     const float saturation = 1.f + e.saturation*.01f;
-    const float* src = im.rgb.data()+size_t(y)*im.width*3;
-    for (int x=0; x<im.width; ++x, src+=3, out+=3) {
+    const bool mixer=e.hsl != std::array<Hsl,8>{};
+    const Spline master(e.curves[0]), rc(e.curves[1]), gc(e.curves[2]), bc(e.curves[3]);
+    const bool curves=master.active||rc.active||gc.active||bc.active;
+    for (int x=0; x<width; ++x, src+=3, out+=3) {
         float r=src[0]*red, g=src[1]*green, b=src[2]*blue;
         float luma = .2126f*r + .7152f*g + .0722f*b;
         float l = std::max(luma, 0.f);
-        // Smooth luminance masks preserve RGB ratios and avoid hard shadow boundaries.
-        float scale = (1 + low * (.095f/(l+.095f))) *
-                      (1 + high * (l/(l+.32f))) *
-                      (1 + e.contrast*.008f * ((l-.18f)/(l+.18f)));
-        float maxc = std::max({r,g,b});
-        float chroma = std::clamp((maxc-std::min({r,g,b})) / std::max(maxc,.001f),0.f,1.f);
-        float sat = saturation * (1+e.vibrance*.01f*(1-chroma));
-        out[0] = encode((luma + (r-luma)*sat)*scale);
-        out[1] = encode((luma + (g-luma)*sat)*scale);
-        out[2] = encode((luma + (b-luma)*sat)*scale);
+        float scale=1;
+        if (!e.modern) {
+            // Keep the v1 operation order, including original floating-point rounding.
+            scale = (1 + low * (.095f/(l+.095f))) *
+                    (1 + high * (l/(l+.32f))) *
+                    (1 + e.contrast*.008f * ((l-.18f)/(l+.18f)));
+        } else if (tone) {
+            float shadow=.14f/(l+.14f);
+            scale=(1+low*shadow*shadow)*(1+e.contrast*.008f*((l-.18f)/(l+.18f)));
+            if (high>0) scale *= 1+high*std::max(0.f,(l-.18f)/(l+.18f));
+        }
+        float sat = saturation;
+        if (e.vibrance!=0) {
+            float maxc = std::max({r,g,b});
+            float chroma = std::clamp((maxc-std::min({r,g,b})) / std::max(maxc,.001f),0.f,1.f);
+            sat *= 1+e.vibrance*.01f*(1-chroma);
+        }
+        r=(luma+(r-luma)*sat)*scale;
+        g=(luma+(g-luma)*sat)*scale;
+        b=(luma+(b-luma)*sat)*scale;
+        if(e.modern && e.highlights<0) {
+            // Compress over-range values smoothly before display clipping. The same
+            // multiplier on all channels preserves the ratios of saturated colors.
+            float peak=std::max({r,g,b});
+            constexpr float knee=.35f;
+            if (peak>knee) {
+                float excess=peak-knee;
+                float mapped=knee+excess/(1-e.highlights*.01f*excess/(1-knee));
+                float ratio=mapped/peak;
+                r*=ratio; g*=ratio; b*=ratio;
+            }
+        }
+        out[0]=encode(r); out[1]=encode(g); out[2]=encode(b);
+        if (!mixer && !curves) continue;
+        r=out[0]/65535.f; g=out[1]/65535.f; b=out[2]/65535.f;
+        if (mixer) mix(r,g,b,e.hsl);
+        auto quantize=[](float v) { return std::uint16_t(std::clamp(v,0.f,1.f)*65535+.5f); };
+        out[0]=quantize(rc(master(r)));
+        out[1]=quantize(gc(master(g)));
+        out[2]=quantize(bc(master(b)));
     }
 }
 } // namespace dd

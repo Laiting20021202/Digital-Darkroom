@@ -75,6 +75,28 @@ int main() {
         check(TIFFReadScanline(tif.get(), actual.data(), y) == 1 && actual == expected, "TIFF row");
     }
 
+    // Rotate and crop both axes. The red transition must now run down the image.
+    dd::Edits crop;
+    crop.geometry = {1,0,.25,.25,.75,.75};
+    const auto cropped_jpg = dir / "crop.jpg", cropped_tif = dir / "crop.tif";
+    dd::export_image(input, crop, cropped_jpg, dd::Format::jpeg);
+    auto cropped = dd::load_jpeg(cropped_jpg);
+    check(cropped.width == 8 && cropped.height == 16 && cropped.rgb.front() < .2f &&
+          cropped.rgb[3*8*15] > .6f, "cropped JPEG dimensions or orientation");
+    dd::export_image(input, crop, cropped_tif, dd::Format::tiff16);
+    tif.reset(TIFFOpen(cropped_tif.c_str(), "r"));
+    std::uint32_t width = 0, height = 0;
+    check(tif && TIFFGetField(tif.get(), TIFFTAG_IMAGEWIDTH, &width) && width == 8 &&
+          TIFFGetField(tif.get(), TIFFTAG_IMAGELENGTH, &height) && height == 16,
+          "cropped TIFF dimensions");
+    expected.resize(8*3);
+    actual.resize(8*3);
+    for (int y = 0; y < 16; ++y) {
+        dd::render_row(input, crop, y, expected.data());
+        check(TIFFReadScanline(tif.get(), actual.data(), y) == 1 && actual == expected,
+              "cropped TIFF row");
+    }
+
     expect_error([&] { dd::export_image(input, edits, jpeg, dd::Format::jpeg); });
     check(read(jpeg) == data, "existing image changed");
     fs::create_symlink(dir / "missing", dir / "dangling");
