@@ -1,6 +1,6 @@
 #pragma once
 
-#include "detail.hpp"
+#include "effects.hpp"
 
 namespace dd::local {
 using detail::RGB;
@@ -20,9 +20,9 @@ inline float distance2(Point p,Point a,Point b) {
 
 // All distances are in upright source pixels, including on portrait crops.
 // Brush segments use the nearest distance, so a crossing never deposits twice.
-class Mask {
-    const LocalEdit& edit;
-    float width,height,radius;
+class Shape {
+    const MaskPart& edit;
+    float width,height,radius,cosine,sine;
     Point a,d;
     struct Box {
         float left,top,right,bottom;
@@ -65,16 +65,18 @@ class Mask {
     }
 
 public:
-    Mask(const LocalEdit& e,int w,int h): edit(e),width(w),height(h),
-        radius(e.radius*std::min(w,h)),a(px(e.a)),d{(e.b.x-e.a.x)*w,(e.b.y-e.a.y)*h} {
-        if(w<=0 || h<=0 || e.path.size()>512 || !(e.opacity>=0 && e.opacity<=1) ||
+    Shape(const MaskPart& e,int w,int h): edit(e),width(w),height(h),
+        radius(e.radius*std::min(w,h)),cosine(std::cos(e.angle*.01745329252f)),sine(std::sin(e.angle*.01745329252f)),
+        a(px(e.a)),d{(e.b.x-e.a.x)*w,(e.b.y-e.a.y)*h} {
+        if(w<=0 || h<=0 || e.path.size()>512 || !(e.flow>=0 && e.flow<=1) ||
+           !(e.range>0 && e.range<=1) || !std::isfinite(e.angle) ||
            !(e.feather>=0 && e.feather<=1)) throw std::invalid_argument("遮色片範圍無效");
     }
 
     // Cull long strokes in groups without storing a full-resolution mask.
     void index_stroke() {
         const auto& path=edit.path;
-        if(edit.kind!=LocalKind::brush || path.size()<3) return;
+        if(path.size()<3) return;
         for(size_t i=0;i+1<path.size();i+=group) {
             Point p=px(path[i]);
             auto& b=boxes[i/group];
@@ -97,8 +99,7 @@ public:
         indexed=true;
     }
 
-    float weight(Point uv) const {
-        if(!edit.enabled || edit.opacity==0) return 0;
+    float weight(Point uv,RGB sample) const {
         Point p=px(uv);
         float x=p.x-a.x,y=p.y-a.y;
         float value=0;
@@ -106,15 +107,35 @@ public:
             case LocalKind::linear: {
                 float length=d.x*d.x+d.y*d.y;
                 if(length<=0) return 0;
-                float t=(x*d.x+y*d.y)/length;
+                float t=((x*cosine+y*sine)*d.x+(y*cosine-x*sine)*d.y)/length;
                 value=edit.feather>0 ? smooth(.5f+(.5f-t)/edit.feather) : float(t<.5f);
                 break;
             }
-            case LocalKind::radial:
+            case LocalKind::radial: {
                 if(d.x==0 || d.y==0) return 0;
-                x/=d.x; y/=d.y;
-                value=edge(x*x+y*y);
+                float u=(x*cosine+y*sine)/d.x, v=(y*cosine-x*sine)/d.y;
+                value=edge(u*u+v*v);
                 break;
+            }
+            case LocalKind::color:
+            case LocalKind::luminance: {
+                auto level=[](RGB c){return std::sqrt(std::clamp(effects::luma(c),0.f,1.f));};
+                float diff=0;
+                if(edit.kind==LocalKind::luminance) {
+                    float delta=level(sample)-level(edit.sample);
+                    diff=delta*delta;
+                } else {
+                    // Compare chromaticity, so changing brightness alone does not move the range.
+                    auto norm=[](RGB c){return 1.f/std::max(.02f,c[0]+c[1]+c[2]);};
+                    float a=norm(sample),b=norm(edit.sample);
+                    for(int i=0;i<3;++i) {
+                        float delta=sample[i]*a-edit.sample[i]*b;
+                        diff+=delta*delta*.5f;
+                    }
+                }
+                value=edge(diff/(edit.range*edit.range));
+                break;
+            }
             case LocalKind::brush:
                 if(!(radius>0)) return 0;
                 value=brush(p);
@@ -122,16 +143,57 @@ public:
             case LocalKind::clone:
             case LocalKind::heal:
                 if(!(radius>0)) return 0;
-                return edit.opacity*edge((x*x+y*y)/(radius*radius));
+                value=!edit.path.empty() && edit.path.front()==edit.a ?
+                    brush(p) : edge((x*x+y*y)/(radius*radius));
+                break;
         }
-        return edit.opacity*(edit.invert ? 1-value:value);
+        return edit.flow*value;
+    }
+};
+
+inline bool range_tool(LocalKind k) { return k==LocalKind::color || k==LocalKind::luminance; }
+inline bool is_patch(LocalKind k) { return k==LocalKind::clone || k==LocalKind::heal; }
+
+class Mask {
+    const LocalEdit& layer;
+    Shape root;
+    std::vector<Shape> shapes;
+public:
+    bool needs_sample;
+    Mask(const LocalEdit& e,int w,int h):layer(e),root(e,w,h),needs_sample(range_tool(e.kind)) {
+        if(e.parts.size()>LocalEdit::part_limit || !(e.opacity>=0 && e.opacity<=1))
+            throw std::invalid_argument("遮色片元件或不透明度無效");
+        shapes.reserve(e.parts.size());
+        for(const auto& p:e.parts) {
+            shapes.emplace_back(p,w,h);
+            needs_sample|=range_tool(p.kind);
+        }
+    }
+    void index_stroke() {
+        root.index_stroke();
+        for(auto& shape:shapes) shape.index_stroke();
+    }
+    float weight(Point uv,RGB sample={}) const {
+        if(!layer.enabled || layer.opacity==0) return 0;
+        float value=root.weight(uv,sample);
+        if(is_patch(layer.kind)) return value*layer.opacity;
+        if(shapes.empty() && ((layer.kind==LocalKind::radial && (layer.a.x==layer.b.x || layer.a.y==layer.b.y)) ||
+           (layer.kind==LocalKind::linear && layer.a==layer.b))) return 0;
+        for(size_t i=0;i<shapes.size();++i) {
+            float alpha=shapes[i].weight(uv,sample);
+            value=layer.parts[i].subtract ? value*(1-alpha) : value+(1-value)*alpha;
+        }
+        return layer.opacity*(layer.invert?1-value:value);
     }
 };
 
 struct Adjustment {
-    float red,green,blue,sat,contrast;
-    explicit Adjustment(const LocalEdit& e) {
+    const LocalEdit& layer;
+    float red,green,blue,sat,contrast,cosine,sine;
+    explicit Adjustment(const LocalEdit& e) : layer(e),cosine(std::cos(e.hue*.01745329252f)),sine(std::sin(e.hue*.01745329252f)) {
         float r=std::exp2(e.temperature*.006f), b=1/r;
+        float magenta=std::exp2(e.tint*.005f);
+        r*=magenta; b*=magenta;
         green=std::exp2(e.exposure)/(.2126f*r+.7152f+.0722f*b);
         red=r*green; blue=b*green;
         sat=e.saturation*.01f;
@@ -142,6 +204,23 @@ struct Adjustment {
         float y=.2126f*target[0]+.7152f*target[1]+.0722f*target[2];
         float l=std::max(0.f,y);
         float scale=1+contrast*(l-.18f)/(l+.18f);
+        const auto& e=layer;
+        if(e.highlights || e.shadows || e.whites || e.blacks) {
+            float zone=std::sqrt(std::min(l,1.f));
+            float ev=e.highlights*smooth((zone-.4f)/.55f)+e.shadows*smooth((.65f-zone)/.55f)
+                   + e.whites*smooth((zone-.72f)/.28f)+e.blacks*smooth((.3f-zone)/.3f);
+            scale*=std::exp2(ev*.01f);
+        }
+        if(e.hue) {
+            float u=target[0]-y,v=target[2]-y;
+            target[0]=y+u*cosine+v*sine;
+            target[2]=y+v*cosine-u*sine;
+            target[1]=(y-.2126f*target[0]-.0722f*target[2])/.7152f;
+        }
+        if(e.color_amount) {
+            float gain=l/std::max(.12f,effects::luma(e.color));
+            for(int k=0;k<3;++k) target[k]+=e.color_amount*.01f*(e.color[k]*gain-target[k]);
+        }
         for(int k=0;k<3;++k) {
             float v=(target[k]+sat*(target[k]-y))*scale;
             base[k]+=amount*(v-base[k]);
@@ -193,9 +272,9 @@ RGB ring_offset(const LocalEdit& e,int w,int h,Pixel pixel) {
     return result;
 }
 
-template<class Map,class Pixel>
+template<class Map,class Pixel,class Base>
 void apply(const Image& image,const std::vector<LocalEdit>& layers,float* line,int count,
-           Map source,Pixel pixel) {
+           Map source,Pixel pixel,Base reference) {
     if(layers.size()>32) throw std::invalid_argument("局部調整最多 32 層");
     int w=image.width,h=image.height;
     // For stacks, evaluate lens/geometry coordinates only once per output pixel.
@@ -207,7 +286,13 @@ void apply(const Image& image,const std::vector<LocalEdit>& layers,float* line,i
     for(const auto& e:layers) {
         if(!e.enabled || !e.opacity) continue;
         bool patch=e.kind==LocalKind::clone || e.kind==LocalKind::heal;
-        if(!patch && !e.exposure && !e.contrast && !e.saturation && !e.temperature) continue;
+        bool spatial=e.texture || e.clarity || e.dehaze || e.fringe;
+        bool detail=e.sharpness || e.noise || e.moire;
+        if(!patch && !e.exposure && !e.contrast && !e.saturation && !e.temperature && !e.tint && !e.hue &&
+           !e.highlights && !e.shadows && !e.whites && !e.blacks && !e.color_amount && !spatial && !detail) continue;
+        Edits local;
+        local.texture=e.texture; local.clarity=e.clarity; local.dehaze=e.dehaze; local.defringe=e.fringe;
+        effects::Filter filter(local,w,h);
         Mask mask(e,w,h);
         mask.index_stroke();
         Adjustment adjustment(e);
@@ -216,7 +301,9 @@ void apply(const Image& image,const std::vector<LocalEdit>& layers,float* line,i
         double dx=double(e.source.x-e.a.x)*w, dy=double(e.source.y-e.a.y)*h;
         for(int i=0;i<count;++i) {
             auto [u,v]=layers.size()>1 ? coords[i] : source(i);
-            float weight=mask.weight({float((u+.5)/w),float((v+.5)/h)});
+            int sx=int(u+.5), sy=int(v+.5);
+            float weight=mask.weight({float((u+.5)/w),float((v+.5)/h)},
+                                      mask.needs_sample?reference(sx,sy):RGB{});
             if(weight<=0) continue;
             float* p=line+i*3;
             RGB value{p[0],p[1],p[2]};
@@ -228,6 +315,26 @@ void apply(const Image& image,const std::vector<LocalEdit>& layers,float* line,i
                 value=bilinear(std::clamp(sx,0.,double(w-1)),std::clamp(sy,0.,double(h-1)),w,h,pixel);
                 if(need_ring) { correction=ring_offset(e,w,h,pixel); need_ring=false; }
                 for(int k=0;k<3;++k) value[k]+=correction[k];
+            }
+            if(spatial) value=filter.apply(sx,sy,value,pixel);
+            if(detail) {
+                // Source-neighborhood filtering cannot feed a changed row back into itself.
+                RGB mean{};
+                float weight_sum=0;
+                const float center=effects::luma(value);
+                for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx) {
+                    RGB q=pixel(std::clamp(sx+dx,0,w-1),std::clamp(sy+dy,0,h-1));
+                    float delta=effects::luma(q)-center;
+                    float f=1/(1+delta*delta*160.f);
+                    for(int k=0;k<3;++k) mean[k]+=f*q[k];
+                    weight_sum+=f;
+                }
+                for(auto& c:mean) c/=weight_sum;
+                float dl=center-effects::luma(mean);
+                for(int k=0;k<3;++k) {
+                    float dc=value[k]-mean[k]-dl;
+                    value[k]+=.01f*((e.sharpness-e.noise)*dl-e.moire*dc);
+                }
             }
             adjustment.blend(p,value,weight);
         }

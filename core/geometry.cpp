@@ -178,7 +178,7 @@ void render(const Image& image, const Edits& edits, const Layout& l,
             std::copy_n(p.data(),3,line.data()+3*i);
         }
     }
-    if(!edits.locals.empty()) local::apply(image,edits.locals,line.data(),count,source,pixel);
+    if(!edits.locals.empty()) local::apply(image,edits.locals,line.data(),count,source,pixel,base);
     if(edits.vignette) effects::vignette(line.data(),count,x,y,l.crop,edits.vignette);
     if(scene) std::copy_n(line.data(),3*count,scene);
     finish(line.data());

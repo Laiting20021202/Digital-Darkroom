@@ -303,7 +303,7 @@ struct Editor {
         size_t total=states.capacity()*sizeof(dd::Edits);
         for(const auto& s:states) {
             total+=s.locals.capacity()*sizeof(dd::LocalEdit);
-            for(const auto& m:s.locals) total+=m.path.capacity()*sizeof(dd::Point);
+            for(const auto& m:s.locals) total+=m.dynamic_bytes();
             for(const auto& points:s.points) total+=points.capacity()*sizeof(dd::Point);
         }
         return total;
@@ -323,7 +323,7 @@ struct Editor {
         // Old photos retain settings, never pixel buffers or locks.
         if(history.size()>1) recent.push_front({photo.recipe,std::move(history),pos});
         clear_hold(); wb_draft.reset(); stop_preview(); cancel_mask(); picker=picked=-1;
-        photo=std::move(incoming);
+        photo=std::move(incoming); local.reset_selection();
         library.select(photo.source);
         pos=0; history={photo.edits};
         auto it=std::find_if(recent.begin(),recent.end(),[&](const Recent& r){ return r.recipe==photo.recipe; });
@@ -908,6 +908,7 @@ struct Editor {
         gtk_stack_add_named(GTK_STACK(pages),color.grading(),"grading");
         auto* detail=box(nullptr,0,true);
         gtk_stack_add_named(GTK_STACK(pages),detail,"detail");
+        local.sampling=&photo.small;
         local.edit=[this](dd::Edits params,int index){edit(std::move(params),index);};
         local.redraw=[this]{gtk_widget_queue_draw(canvas);};
         gtk_stack_add_named(GTK_STACK(pages),local.build(),"local");

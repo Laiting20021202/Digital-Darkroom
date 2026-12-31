@@ -30,6 +30,12 @@ int main() {
         dd::LocalEdit mask{};
         mask.kind=dd::LocalKind::brush; mask.exposure=-1; mask.radius=.002f;
         mask.path={{.2f,.4f},{.6f,.2f}};
+        mask.name="天空與樹梢";
+        mask.flow=.38f; mask.texture=12; mask.hue=18;
+        dd::MaskPart tree;
+        tree.kind=dd::LocalKind::color; tree.sample={.05f,.6f,.1f}; tree.subtract=true;
+        tree.range=.13f;
+        mask.parts.push_back(tree);
         first.edits.locals.push_back(mask);
         first.edits.whites=44;
         first.edits.texture=-55; first.edits.dehaze=12; first.edits.clarity=45;
@@ -76,6 +82,12 @@ int main() {
         try { open_photo(copy); return 1; } catch(const std::runtime_error&) {}
         auto same=open_photo(copy,&first);
         require(same.edits==first.edits);
+        same.edits.locals[0].parts[0].flow=1.01f;
+        require(!save_edits(same));
+        same.edits=first.edits;
+        same.edits.locals[0].name=std::string(97,'a');
+        require(!save_edits(same));
+        same.edits=first.edits;
         same.edits.locals[0].path.resize(513);
         require(!save_edits(same));
         same.edits=first.edits;
@@ -93,6 +105,7 @@ int main() {
         std::ofstream(first.recipe,std::ios::app)<<"version=7\n";
         auto v7=open_photo(copy,&first);
         require(v7.edits.process==7 && v7.edits.look==dd::Look::neutral && v7.legacy);
+        require(v7.edits.locals.front().parts.empty() && v7.edits.locals.front().flow==1);
         require(v7.baseline.process==7 && v7.edits.hdr && v7.edits.exposure==1.5f);
         std::ofstream(first.recipe,std::ios::app)<<"version=5\n";
         auto v5=open_photo(copy,&first);

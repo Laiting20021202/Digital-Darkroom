@@ -56,12 +56,31 @@ struct Point {
 };
 using Points=std::vector<Point>;
 
-enum class LocalKind { linear, radial, brush, clone, heal };
-struct LocalEdit {
+enum class LocalKind { linear, radial, brush, clone, heal, color, luminance };
+// Geometry and samples are stored in the upright, uncropped source frame.
+struct MaskPart {
     LocalKind kind=LocalKind::linear;
     Point a{}, b{}, source{};
     Points path;
-    float radius=.06f,feather=.5f,opacity=1,exposure=0,contrast=0,saturation=0,temperature=0;
+    float radius=.06f,feather=.5f,flow=1,angle=0,range=.18f;
+    bool subtract=false;
+    std::array<float,3> sample{};
+    bool operator==(const MaskPart&) const = default;
+};
+struct LocalEdit : MaskPart {
+    static constexpr size_t part_limit=128;
+    std::vector<MaskPart> parts{};
+    std::string name;
+    float opacity=1,exposure=0,contrast=0,saturation=0,temperature=0;
+    float highlights=0,shadows=0,whites=0,blacks=0,tint=0,hue=0;
+    float texture=0,clarity=0,dehaze=0,sharpness=0,noise=0,moire=0,fringe=0;
+    std::array<float,3> color{1,.5f,0};
+    float color_amount=0;
+    size_t dynamic_bytes() const {
+        size_t bytes=path.capacity()*sizeof(Point)+parts.capacity()*sizeof(MaskPart)+name.capacity();
+        for(const auto& part:parts) bytes+=part.path.capacity()*sizeof(Point);
+        return bytes;
+    }
     bool invert=false,enabled=true;
     bool operator==(const LocalEdit&) const = default;
 };

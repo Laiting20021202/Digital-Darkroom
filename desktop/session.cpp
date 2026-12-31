@@ -30,7 +30,8 @@ struct RecipeLock {
 };
 
 namespace {
-constexpr int recipe_version=11;
+constexpr int recipe_version=12;
+constexpr int default_process=11;
 // Keep the read and write schemas together. Unknown and incomplete records are
 // rejected before the editor can replace them with a partially restored recipe.
 void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
@@ -102,16 +103,30 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
     for(int i=0;i<layers;++i) {
         auto& m=e.locals[i];
         auto k="mask"+std::to_string(i)+"_";
-        auto point=[&](std::string key,dd::Point& p) {
-            field(k+key+"x",p.x,0,1);
-            field(k+key+"y",p.y,0,1);
+        auto shape=[&](const std::string& prefix,dd::MaskPart& part,bool child) {
+            auto point=[&](std::string key,dd::Point& p) {
+                field(prefix+key+"x",p.x,0,1);
+                field(prefix+key+"y",p.y,0,1);
+            };
+            int kind=int(part.kind);
+            field(prefix+"kind",kind,0,version>=12?6:4);
+            if(child && (kind==3 || kind==4)) throw std::runtime_error("移除區域無法當作遮色片元件");
+            part.kind=dd::LocalKind(kind);
+            point("a",part.a); point("b",part.b); point("src",part.source);
+            field(prefix+"radius",part.radius,.002f,.5);
+            field(prefix+"feather",part.feather,0,1);
+            int count=int(part.path.size());
+            field(prefix+"size",count,0,512);
+            if(reading) part.path.resize(count);
+            for(int j=0;j<count;++j) point("p"+std::to_string(j),part.path[j]);
+            if(version<12) return;
+            field(prefix+"flow",part.flow,0,1);
+            field(prefix+"range",part.range,.001f,1);
+            field(prefix+"angle",part.angle,-180,180);
+            field(prefix+"subtract",part.subtract,0,child?1:0);
+            for(int c=0;c<3;++c) field(prefix+"sample"+std::to_string(c),part.sample[c],-65536,65536);
         };
-        int kind=int(m.kind);
-        field(k+"kind",kind,0,4);
-        m.kind=dd::LocalKind(kind);
-        point("a",m.a); point("b",m.b); point("src",m.source);
-        field(k+"radius",m.radius,.002f,.5);
-        field(k+"feather",m.feather,0,1);
+        shape(k,m,false);
         field(k+"opacity",m.opacity,0,1);
         field(k+"exposure",m.exposure,-5,5);
         field(k+"contrast",m.contrast,-100,100);
@@ -119,10 +134,37 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
         field(k+"temperature",m.temperature,-100,100);
         field(k+"invert",m.invert,0,1);
         field(k+"enabled",m.enabled,0,1);
-        int count=int(m.path.size());
-        field(k+"size",count,0,512);
-        if(reading) m.path.resize(count);
-        for(int j=0;j<count;++j) point("p"+std::to_string(j),m.path[j]);
+        if(version<12) continue;
+        int n=int(m.parts.size());
+        bool patch=m.kind==dd::LocalKind::clone || m.kind==dd::LocalKind::heal;
+        field(k+"parts",n,0,patch?0:dd::LocalEdit::part_limit);
+        if(reading) m.parts.resize(n);
+        for(int j=0;j<n;++j) shape(k+"part"+std::to_string(j)+"_",m.parts[j],true);
+        if(reading) {
+            auto* name=g_key_file_get_string(file,"edit",(k+"name").c_str(),nullptr);
+            if(!name) throw std::runtime_error("無法讀取遮色片名稱");
+            m.name=name;
+            g_free(name);
+        }
+        if(m.name.size()>96 || !g_utf8_validate(m.name.data(),m.name.size(),nullptr) ||
+           m.name.find_first_of("\r\n\t")!=std::string::npos)
+            throw std::runtime_error("遮色片名稱無效");
+        if(!reading) g_key_file_set_string(file,"edit",(k+"name").c_str(),m.name.c_str());
+        field(k+"highlights",m.highlights,-100,100);
+        field(k+"shadows",m.shadows,-100,100);
+        field(k+"whites",m.whites,-100,100);
+        field(k+"blacks",m.blacks,-100,100);
+        field(k+"tint",m.tint,-100,100);
+        field(k+"hue",m.hue,-180,180);
+        field(k+"texture",m.texture,-100,100);
+        field(k+"clarity",m.clarity,-100,100);
+        field(k+"dehaze",m.dehaze,-100,100);
+        field(k+"sharpness",m.sharpness,-100,100);
+        field(k+"noise",m.noise,0,100);
+        field(k+"moire",m.moire,0,100);
+        field(k+"fringe",m.fringe,0,100);
+        field(k+"color_amount",m.color_amount,0,100);
+        for(int c=0;c<3;++c) field(k+"color"+std::to_string(c),m.color[c],0,1);
     }
     if(version<5) return;
     for(int i=0;i<int(std::size(effect_controls));++i) {
@@ -138,7 +180,7 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
     field("headroom",e.headroom,1,4);
     if(e.hdr && (!e.modern || !e.v3)) throw std::runtime_error("HDR 需要新版顯影");
     if(version<10) return;
-    field("process",e.process,7,version);
+    field("process",e.process,7,std::min(11,version));
     if(e.process!=7 && (e.process<10 || !e.v3 || !e.modern))
         throw std::runtime_error("不支援的顯影流程");
     int look=int(e.look);
@@ -205,8 +247,8 @@ Session open_photo(const fs::path& path, const Session* current) {
              std::make_shared<RecipeLock>(s.recipe);
     const bool saved=fs::exists(s.recipe);
     if(saved) s.edits=read_settings(s.recipe);
-    else s.edits.process=recipe_version;
-    s.legacy=saved && s.edits.process<recipe_version;
+    else s.edits.process=default_process;
+    s.legacy=saved && s.edits.process<default_process;
     s.original=s.jpeg ? dd::load_jpeg(path,s.edits.process>=11) : dd::open_raw(path);
     prepare_preview(s,s.edits);
     if(!saved && !s.original.camera.model.empty()) {

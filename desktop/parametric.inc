@@ -72,4 +72,3 @@ void refresh_zones() {
     for(int i=0;i<7;++i) zones[i].set(i<4?e.parametric[i]:e.splits[i-4],i<4?0:25*(i-3));
     gtk_widget_queue_draw(zone_graph);
 }
-

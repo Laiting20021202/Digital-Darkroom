@@ -128,7 +128,59 @@ static void repairs() {
     require(at(im,e,7,24)==at(im,{},8,8),"rotated clone");
 }
 
+static void grouped_masks() {
+    dd::LocalEdit brush;
+    brush.kind=dd::LocalKind::brush;
+    brush.radius=.12f; brush.flow=.5f; brush.feather=0;
+    brush.path={{.2f,.5f},{.8f,.5f}};
+    brush.parts.push_back(brush);
+    auto weight=[&](dd::Point p){return dd::mask_weight(brush,p,100,100);};
+    require(weight({.5f,.5f})==.75f,"flow accumulates only across independent strokes");
+    auto eraser=brush.parts.back();
+    eraser.flow=1; eraser.subtract=true; eraser.path={{.5f,.5f}};
+    brush.parts.push_back(eraser);
+    require(!weight({.5f,.5f}) && weight({.35f,.5f})==.75f,"subtract a stroke");
+    brush.invert=true;
+    require(weight({.5f,.5f})==1 && weight({.35f,.5f})==.25f,"invert composed result");
+    brush.parts.resize(dd::LocalEdit::part_limit+1);
+    try { weight({0,0}); require(false,"too many components"); } catch(const std::invalid_argument&) {}
+
+    dd::LocalEdit ellipse; ellipse.kind=dd::LocalKind::radial;
+    ellipse.a={.5f,.5f}; ellipse.b={.8f,.6f}; ellipse.feather=0; ellipse.angle=90;
+    require(dd::mask_weight(ellipse,{.5f,.7f},100,100)==1 &&
+            dd::mask_weight(ellipse,{.7f,.5f},100,100)==0,"radial rotation");
+    dd::Image im{36,24,std::vector<float>(36*24*3,.18f)};
+    for(int y=0;y<24;++y) for(int x=18;x<36;++x) im.rgb[(y*36+x)*3]=.66f;
+    dd::LocalEdit range;
+    range.kind=dd::LocalKind::color; range.sample={.18f,.18f,.18f}; range.range=.06f; range.exposure=1;
+    dd::Edits e; e.locals={range,range};
+    require(at(im,e,6,8)==at(im,{.exposure=2},6,8) && at(im,e,25,8)==at(im,{},25,8),"color selection");
+    range.kind=dd::LocalKind::luminance; e.locals={range,range};
+    require(at(im,e,6,8)==at(im,{.exposure=2},6,8) && at(im,e,25,8)==at(im,{},25,8),"luminance selection does not feed back");
+    dd::LocalEdit patch;
+    patch.kind=dd::LocalKind::clone; patch.radius=.1f;
+    patch.source=center(5,4,36,24); patch.a=center(24,4,36,24);
+    patch.path={patch.a,center(24,19,36,24)};
+    e.locals={patch};
+    require(at(im,e,24,14)==at(im,{},5,14),"clone covers arbitrary path");
+    e.geometry.turns=1; e.geometry.horizontal=31; e.geometry.vertical=-27;
+    e.geometry.angle=4; e.geometry.left=.13; e.geometry.top=.17;
+    range.texture=34; range.clarity=-20; range.hue=42; range.highlights=18;
+    range.whites=-45;range.noise=30; range.moire=22; range.fringe=10; range.sharpness=35;
+    e.locals.push_back(range);
+    auto size=dd::output_size(im,e.geometry);
+    std::vector<std::uint16_t> pixels(size.width*3);
+    for(int y=0;y<size.height;++y) {
+        dd::render_row(im,e,y,pixels.data());
+        for(int x=0;x<size.width;++x) {
+            auto sample=at(im,e,x,y);
+            require(std::equal(sample.begin(),sample.end(),pixels.begin()+x*3),"local edits span continuity");
+        }
+    }
+}
+
 int main() {
+    grouped_masks();
     weights();
     render_masks();
     repairs();
