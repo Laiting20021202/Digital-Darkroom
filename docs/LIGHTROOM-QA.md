@@ -2,6 +2,13 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。本輪依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.7.0 · 2026-12-31
+
+- 測試者在 Canon CR2 套用 +2.37 EV、HDR 餘量 3 EV 和垂直 +40、水平 −31、伸縮 +13。指定長邊 1200 的浮點 TIFF 實際 1200×799，內嵌 Linear Display P3，最大值 6.032，15.955% 通道樣本大於 1，無非有限值。
+- 全尺寸 Sony 浮點 P3 檔讀回 6024×4024，最大值 3.369，約 352 萬個通道樣本大於 1。Canon 與 Nikon 縮至長邊 1024 的最大值為 2.618、7.129。另驗 JPEG 品質 89、Adobe RGB 相容、長邊 913，檔案 913×608。螢幕 ICC 啟用前後兩次 JPEG 解碼像素完全相同，重設後預覽一致。
+- Sony 連調三次對比，1360×860 畫面內相片邊界固定在 x=29 與 990，260 個特徵點 P95 位移皆低於 0.004 像素。另核對 850×520 的裁切、透視與輸出控制可見。
+- Ubuntu 顯示 SDR 色調映射。未驗證實體 HDR 顯示、校色器或 Lightroom 同圖盲評。相機 RAW 採線性 sRGB 工作空間，SDR 色域轉換無法復原已在 sRGB 顯影中裁掉的顏色。尚無自動鏡頭資料庫、AI 遮罩、AI 降噪或雲端功能。
+
 ## 0.6.0 · 2026-12-31
 
 - 複驗前版的 14 像素偏移。原先第一次切入效果頁側欄分隔由 1016 移至 1043，修正後 Canon 在 100% 由基本切效果、預設及儲存預設，分隔維持 1015，抽查相片區位移及像素差均為零。

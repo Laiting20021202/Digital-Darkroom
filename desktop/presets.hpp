@@ -103,14 +103,14 @@ struct Presets {
         target=label(queue,"","caption");
         const char* modes[]={"保留每張的編輯","統一套用目前照片的調色",nullptr};
         style=add(queue,gtk_drop_down_new_from_strings(modes),"color-control");
-        const char* formats[]={"JPEG","TIFF · 16 位元",nullptr};
+        const char* formats[]={"JPEG","TIFF · 16 位元","HDR TIFF · 32 位元",nullptr};
         output=add(queue,gtk_drop_down_new_from_strings(formats),"color-control");
         run=button(queue,nullptr,"選擇資料夾並匯出","依照膠卷的篩選結果逐張匯出",
             G_CALLBACK(+[](GtkButton*,Presets* p){
-                p->batch(gtk_drop_down_get_selected(GTK_DROP_DOWN(p->output))?dd::Format::tiff16:dd::Format::jpeg,
+                p->batch(dd::Format(gtk_drop_down_get_selected(GTK_DROP_DOWN(p->output))),
                          gtk_drop_down_get_selected(GTK_DROP_DOWN(p->style))==1);
             }),this,"primary");
-        note(queue,"用「相簿」篩選照片。只建立新檔，不會改寫原圖、其他照片的編輯或已存在的成品。");
+        note(queue,"用「相簿」篩選照片。色域、長邊與壓縮沿用「匯出」設定。浮點 TIFF 自動採用 HDR 顯影。只建立新檔。");
         reload();
         return page;
     }

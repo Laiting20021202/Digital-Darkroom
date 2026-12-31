@@ -30,6 +30,7 @@ struct Geometry {
     float angle=0;
     double left=0, top=0, right=1, bottom=1;
     float distortion=0;
+    float vertical=0,horizontal=0,aspect=0;
     bool operator==(const Geometry&) const = default;
 };
 struct Size { int width, height; };
@@ -69,10 +70,20 @@ struct Edits {
     float color_noise=0, denoise=0, sharpening=0, radius=1, masking=0;
     std::vector<LocalEdit> locals{};
     float texture=0,clarity=0,dehaze=0,vignette=0,grain=0,defringe=0,shading=0;
+    bool hdr=false;
+    float headroom=2;
     bool operator==(const Edits&) const = default;
 };
 
-enum class Format { jpeg, tiff16 };
+enum class Format { jpeg, tiff16, tiff32 };
+enum class Space { srgb, p3, adobe };
+struct ExportOptions {
+    Format format = Format::jpeg;
+    Space space = Space::srgb;
+    int quality = 95;
+    int max_edge = 0;
+    bool compress = true;
+};
 
 Image load_raw(const std::filesystem::path& path);
 Image open_raw(const std::filesystem::path& path);
@@ -97,7 +108,12 @@ void render_span(const Image& image, const Edits& edits, int x, int y, int count
 // Writes output_size(image, edits.geometry).width * 3 unsigned 16-bit sRGB samples to a caller-owned row.
 void render_row(const Image& image, const Edits& edits, int y, std::uint16_t* out);
 
+// Linear sRGB D65, including values above diffuse white.
+void render_hdr_row(const Image& image, const Edits& edits, int y, float* rgb);
+
 // The destination must not exist.
+void export_image(const Image& image, const Edits& edits,
+                  const std::filesystem::path& path, const ExportOptions& options);
 void export_image(const Image& image, const Edits& edits,
                   const std::filesystem::path& path, Format format);
 

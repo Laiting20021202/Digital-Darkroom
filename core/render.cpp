@@ -1,5 +1,6 @@
 #include "image.hpp"
 #include "tone.hpp"
+#include "effects.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -185,7 +186,68 @@ tone::RGB display(tone::RGB c) {
     return {code(c.r)/65535.f,code(c.g)/65535.f,code(c.b)/65535.f};
 }
 
-void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out) {
+// Use a reversible shoulder for display-referred tools. The maximum channel
+// drives a common scale, preserving linear channel ratios. Midtones below 0.6
+// are identical to SDR. Only the final preview is quantized.
+struct Hdr {
+    static constexpr float knee=.60f;
+    float ceiling,coefficient;
+
+    explicit Hdr(float stops) {
+        if(!(stops>=1 && stops<=4)) throw std::invalid_argument("HDR 亮部範圍須為 1 至 4 EV");
+        ceiling=std::exp2(stops);
+        coefficient=1/(1-knee)-1/(ceiling-knee);
+    }
+
+    tone::RGB limit(tone::RGB c) const {
+        if(!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b))
+            throw std::invalid_argument("非有限的 HDR 像素");
+        float m=c.high();
+        // Normalize first so the brightest sample reaches the exact ceiling
+        // even when the reciprocal of m cannot be represented exactly.
+        if(m>ceiling) return {tone::unit(c.r/m)*ceiling,tone::unit(c.g/m)*ceiling,
+                              tone::unit(c.b/m)*ceiling};
+        return {std::max(c.r,0.f),std::max(c.g,0.f),std::max(c.b,0.f)};
+    }
+
+    tone::RGB map(tone::RGB c,bool inverse=false) const {
+        float peak=c.high();
+        if(peak<=knee) return c;
+        float d=peak-knee;
+        float f=(knee+d/(1+(inverse ? -coefficient:coefficient)*d))/peak;
+        return {c.r*f,c.g*f,c.b*f};
+    }
+
+    static float decode(float x) {
+        return x<=.04045f ? x/12.92f : std::pow((x+.055f)/1.055f,2.4f);
+    }
+
+    // Reuse the same coordinate-based grain as the SDR path. Add only its
+    // displacement so a zero grain sample never rounds the underlying signal.
+    static void grain(tone::RGB& c,int x,int y,float amount) {
+        auto quantize=[](float v){return std::uint16_t(tone::unit(v)*65535+.5f);};
+        std::array<std::uint16_t,3> original{quantize(c.r),quantize(c.g),quantize(c.b)};
+        auto adjusted=original;
+        effects::grain(adjusted.data(),1,x,y,amount);
+        c.r=tone::unit(c.r+(adjusted[0]-original[0])/65535.f);
+        c.g=tone::unit(c.g+(adjusted[1]-original[1])/65535.f);
+        c.b=tone::unit(c.b+(adjusted[2]-original[2])/65535.f);
+    }
+
+    void emit(tone::RGB c,int i,float* linear,std::uint16_t* out) const {
+        if(linear) {
+            linear[3*i]=c.r; linear[3*i+1]=c.g; linear[3*i+2]=c.b;
+        } else {
+            c=map(c);
+            out[3*i]=encode(c.r); out[3*i+1]=encode(c.g); out[3*i+2]=encode(c.b);
+        }
+    }
+};
+
+template<bool extended=false>
+void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
+                float* scene=nullptr,int ox=0,int oy=0) {
+    const Hdr hdr(extended ? e.headroom:2.f);
     const tone::Basic basic(e);
     const bool mixer=e.hsl!=std::array<Hsl,8>{};
     const bool grading=std::any_of(e.grades.begin(),e.grades.end(),[](const Grade& g) {
@@ -197,10 +259,13 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out) {
         free[i].prepare(e.points[i]);
         curves |= free[i].count>0 || (i<4 && e.curves[i]!=identity_curve);
     }
-    if(!mixer && !grading && !curves && !e.monochrome) {
-        for(int x=0;x<width;++x,src+=3,out+=3) {
-            auto c=basic.apply(src);
-            out[0]=encode(c.r); out[1]=encode(c.g); out[2]=encode(c.b);
+    if(!mixer && !grading && !curves && !e.monochrome && !(extended && e.grain)) {
+        for(int x=0;x<width;++x,src+=3) {
+            if constexpr(extended) hdr.emit(hdr.limit(basic.apply(src,hdr.ceiling)),x,scene,out);
+            else {
+                auto c=basic.apply(src);
+                out[3*x]=encode(c.r); out[3*x+1]=encode(c.g); out[3*x+2]=encode(c.b);
+            }
         }
         return;
     }
@@ -209,8 +274,9 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out) {
     const Spline fixed[]{Spline(e.curves[0]),Spline(e.curves[1]),Spline(e.curves[2]),Spline(e.curves[3])};
     const auto curve=[&](int i,float v) { return free[i].count ? free[i](v) : fixed[i](v); };
     const auto quantize=[](float x) { return std::uint16_t(tone::unit(x)*65535+.5f); };
-    for(int x=0;x<width;++x,src+=3,out+=3) {
-        auto linear=basic.apply(src);
+    for(int x=0;x<width;++x,src+=3) {
+        auto linear=basic.apply(src,extended ? hdr.ceiling:1.f);
+        if constexpr(extended) linear=hdr.map(hdr.limit(linear));
         auto c=display(linear);
         if(mixer || e.monochrome) {
             float gray=e.monochrome ? code(linear.luma())/65535.f : 0;
@@ -224,13 +290,26 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out) {
             c={curve(1,curve(0,c.r)),curve(2,curve(0,c.g)),curve(3,curve(0,c.b))};
         }
         if(grading) c=grade.apply(c);
-        out[0]=quantize(c.r); out[1]=quantize(c.g); out[2]=quantize(c.b);
+        if constexpr(extended) {
+            if(e.grain) Hdr::grain(c,ox+x,oy,e.grain);
+            auto scene_color=hdr.map({Hdr::decode(c.r),Hdr::decode(c.g),Hdr::decode(c.b)},true);
+            hdr.emit(hdr.limit(scene_color),x,scene,out);
+        } else {
+            out[3*x]=quantize(c.r); out[3*x+1]=quantize(c.g); out[3*x+2]=quantize(c.b);
+        }
     }
 }
 } // namespace
 
+void tone::hdr_span(const float* src,int count,const Edits& e,int x,int y,
+                    float* linear,std::uint16_t* out) {
+    develop_v3<true>(src,count,e,out,linear,x,y);
+}
+
 int hue_band(const std::array<float,3>& rgb,const Edits& e) {
-    auto c=display(tone::Basic(e).apply(rgb.data()));
+    const Hdr hdr(e.hdr ? e.headroom:2.f);
+    auto linear=tone::Basic(e).apply(rgb.data(),e.hdr ? hdr.ceiling:1.f);
+    auto c=display(e.hdr ? hdr.map(hdr.limit(linear)):linear);
     float delta=c.high()-c.low();
     if(!(delta>.01f)) return -1;
     float angle=tone::hue(c,delta);
@@ -240,6 +319,7 @@ int hue_band(const std::array<float,3>& rgb,const Edits& e) {
 
 void develop_span(const float* src, int width, const Edits& e, std::uint16_t* out) {
     if (width<1 || !src || !out) throw std::invalid_argument("無效的顯影區域");
+    if(e.hdr) return tone::hdr_span(src,width,e,0,0,nullptr,out);
     if(e.v3 && e.modern) return develop_v3(src,width,e,out);
     const float gain = std::exp2(e.exposure);
     const float red = gain * std::exp2(e.temperature*.006f + e.tint*.002f);

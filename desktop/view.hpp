@@ -1,6 +1,7 @@
 #pragma once
 
 #include "session.hpp"
+#include "display_profile.hpp"
 #include "crop.hpp"
 #include <gtk/gtk.h>
 #include <algorithm>
@@ -90,6 +91,7 @@ struct Frame {
 
 struct View {
     Frame before, after;
+    const DisplayProfile* monitor=nullptr;
     bool zoom=false, compare=false, dirty=true, cropping=false, clipping=false;
     int origin_x=0,origin_y=0;
     Crop crop;
@@ -117,10 +119,12 @@ struct View {
             }
             origin_x=x0; origin_y=y0;
             after.develop(im,edits,x0,y0,pw,ph,clipping);
+            if(monitor) monitor->convert(after.pixels);
             if(compare) {
                 auto baseline=s.baseline;
                 baseline.geometry=edits.geometry;
                 before.develop(im,baseline,x0,y0,pw,ph);
+                if(monitor) monitor->convert(before.pixels);
             }
             if(histogram) gtk_widget_queue_draw(histogram);
             dirty=false; previous_w=w; previous_h=h;

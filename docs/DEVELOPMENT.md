@@ -1,6 +1,6 @@
 # 開發紀錄與跨機交接
 
-更新於 2026-12-31。基準版本為 0.6.0，主分支為 `main`。先在 Ubuntu 實用驗收，得到使用者確認之後，才以 Mac 建立 iPad 版本。優先讓兩個平台共用演算法與驗收樣本。
+更新於 2026-12-31。基準版本為 0.7.0，主分支為 `main`。先在 Ubuntu 實用驗收，得到使用者確認之後，才以 Mac 建立 iPad 版本。優先讓兩個平台共用演算法與驗收樣本。
 
 ## 接手時先做的事
 
@@ -33,11 +33,19 @@ ctest --test-dir build-core --output-on-failure
 | [core/raw.cpp](../core/raw.cpp) | LibRaw 解包感光資料及讀取相機參數。自行處理黑白電平、白平衡、Bayer 內插、顏色矩陣與方向 |
 | [core/render.cpp](../core/render.cpp) | 線性縮圖、曝光估計、亮暗部與色彩調整、sRGB 編碼、八色混色和四條曲線 |
 | [core/geometry.cpp](../core/geometry.cpp) | 依有效影像方向計算旋轉、拉直和裁切。render_span 只取可見部分，render_row 輸出整列，兩者共用 develop_span |
-| [core/codecs.cpp](../core/codecs.cpp) | JPEG 輸入、ICC、EXIF 方向、JPEG / TIFF 逐列輸出。暫存檔和目標同一目錄，發布成品時禁止覆蓋 |
+| [core/codecs.cpp](../core/codecs.cpp) | JPEG 輸入、ICC、EXIF 方向、JPEG / 16-bit、32-bit TIFF 逐列輸出、ICC 轉換與降尺寸。暫存檔和目標同一目錄，發布成品時禁止覆蓋 |
 | [desktop](../desktop) | GTK 操作、預覽及前後比較、直方圖、非同步讀寫、使用者目錄與檔案鎖。iPad 不應連結本模組 |
 | [tests](../tests) | RAW、色彩與預覽、編解碼、編輯儲存及原像素顯示測試 |
 
 0.2.0 的相片在記憶體中佔用約 12 bytes/像素，另有解碼器、快取與畫布開銷。逐列輸出只控制輸出暫存，沒有解決整張 RAW 解碼與完整浮點影像所需的記憶體。大檔及不同 RAM 壓力的量測仍是下一個技術關卡。
+
+## 0.7.0 開發紀錄
+
+接續 `45f07b9`。透視與伸縮走同一個正反向投影，依畸變及裁切計算可見範圍。浮點 TIFF 直接接線性掃描列，參考白 1.0，最高值為 2 的亮部餘量次方。顯示工具用可逆亮部壓縮，SDR 預覽及輸出再量化。Little CMS 處理輸出色域與選用的顯示器轉換，兩者分離。降尺寸採線性光面積平均，保留一列跨界樣本。HDR 不需要 GPU。版本 6 未分配相片檔案格式，讀到未知版本拒絕覆寫。
+
+Ubuntu 22.04.5 Release 十三套測試及 DEB 通過。Linux Clang 14 搭配 libstdc++ 11 另建共用核心，八套測試通過。透視極值、旋轉與裁切組合 864 組，零透視與舊版輸出逐位元相同。三代舊 SDR 流程抽測 524,288 像素逐值相同。顯影與 HDR 路徑分別做過 ASan、UBSan。測試涵蓋 RGB 顯示器 ICC 拒絕錯誤輸入、還原、輸出 ICC、P3 浮點批次縮放與避免覆寫。
+
+實拍的 Sony 6024×4024 在無 GTK 行程讀入、加 1 EV、開 HDR 與透視後，逐列匯出全尺寸線性 P3 TIFF 的峰值約 100 MiB。另開九張混合膠卷測試 Xvfb 1360×860，經 850×520、切頁、調色與 Sony 換 Canon，GTK 峰值約 366 MiB。重新執行 quality_probe，Sony 開片／換片 100／166 MiB，三張飽和度新增觸底率與 v0.3.0 紀錄一致。
 
 ## 0.6.0 開發紀錄
 

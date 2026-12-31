@@ -1,5 +1,6 @@
 #include "session.hpp"
 #include "batch.hpp"
+#include <tiffio.h>
 #include <glib.h>
 #include <fstream>
 #include <stdexcept>
@@ -32,6 +33,8 @@ int main() {
         first.edits.points[4]={{0,0},{.3f,.7f},{1,1}};
         first.edits.geometry={1,3.5f,.01,.1,.89,.7};
         first.edits.geometry.distortion=-23;
+        first.edits.geometry.vertical=34; first.edits.geometry.horizontal=-22; first.edits.geometry.aspect=43;
+        first.edits.hdr=true; first.edits.headroom=3.5f;
         first.edits.curves[2][3]=.55f;
         first.edits.hsl[7]={10,-33,23};
         require(save_edits(first));
@@ -48,13 +51,21 @@ int main() {
         delete_preset("山景",{});
         require(preset_names().empty());
         Batch batch;
-        auto r=batch.run({source,dir/"bad.jpg",copy},first,dir,dd::Format::jpeg,true);
+        auto r=batch.run({source,dir/"bad.jpg",copy},first,dir,{dd::Format::jpeg},true);
         require(r.done==2 && r.failed==1 && batch.completed==3);
         require(fs::exists(dir/"0001-local.jpg") && fs::exists(dir/"0003-other.jpg"));
-        r=batch.run({source},first,dir,dd::Format::jpeg,false);
+        r=batch.run({source},first,dir,{dd::Format::jpeg},false);
         require(!r.done && r.failed==1);
+        r=batch.run({source},first,dir,{dd::Format::tiff32,dd::Space::p3,95,3,true},false);
+        require(r.done==1 && !r.failed);
+        auto* tiff=TIFFOpen((dir/"0001-local.tif").c_str(),"r");
+        uint32_t width=0,height=0; uint16_t bits=0;
+        require(tiff && TIFFGetField(tiff,TIFFTAG_IMAGEWIDTH,&width) &&
+                TIFFGetField(tiff,TIFFTAG_IMAGELENGTH,&height) && std::max(width,height)==3 &&
+                TIFFGetField(tiff,TIFFTAG_BITSPERSAMPLE,&bits) && bits==32);
+        TIFFClose(tiff);
         batch.cancel=true;
-        r=batch.run({source},first,dir,dd::Format::tiff16,false);
+        r=batch.run({source},first,dir,{dd::Format::tiff16},false);
         require(!r.done && !r.failed);
         try { open_photo(copy); return 1; } catch(const std::runtime_error&) {}
         auto same=open_photo(copy,&first);
@@ -70,6 +81,9 @@ int main() {
         std::ofstream(first.recipe,std::ios::app)<<"path4_1x=1e-7\n";
         try { open_photo(copy,&first); return 1; } catch(const std::runtime_error&) {}
         require(save_edits(first));
+        std::ofstream(first.recipe,std::ios::app)<<"version=5\n";
+        auto v5=open_photo(copy,&first);
+        require(!v5.edits.hdr && v5.edits.geometry.vertical==0 && v5.edits.geometry.distortion==-23);
         std::ofstream(first.recipe,std::ios::app)<<"version=3\n";
         auto v3=open_photo(copy,&first);
         require(v3.edits.v3 && v3.edits.locals.empty() && v3.edits.grades==first.edits.grades);
@@ -91,7 +105,7 @@ int main() {
         require(save_edits(old));
         auto restored=open_photo(copy,&old);
         require(restored.edits==old.edits);
-        for(auto invalid:{"distortion=-101","defringe=-1","grain=101","layers=33","path0_count=50","grade1_s=101","radius=0","turns=0.5","bottom=0","color7_hue=101","curve3_3=nan","version=999"}) {
+        for(auto invalid:{"hdr=1","headroom=4.1","perspective_v=-101","version=6","distortion=-101","defringe=-1","grain=101","layers=33","path0_count=50","grade1_s=101","radius=0","turns=0.5","bottom=0","color7_hue=101","curve3_3=nan","version=999"}) {
             require(save_edits(old));
             std::ofstream(old.recipe,std::ios::app)<<invalid<<"\n";
             try { open_photo(source,&old); return 1; } catch(const std::runtime_error&) {}

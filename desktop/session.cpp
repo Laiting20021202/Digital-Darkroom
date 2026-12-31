@@ -30,7 +30,7 @@ struct RecipeLock {
 };
 
 namespace {
-constexpr int recipe_version=5;
+constexpr int recipe_version=7;
 // Keep the read and write schemas together. Unknown and incomplete records are
 // rejected before the editor can replace them with a partially restored recipe.
 void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
@@ -130,13 +130,20 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
         field(c.key,e.*c.field,effect_min(i),100);
     }
     field("distortion",e.geometry.distortion,-100,100);
+    if(version<7) return;
+    field("perspective_v",g.vertical,-100,100);
+    field("perspective_h",g.horizontal,-100,100);
+    field("aspect",g.aspect,-100,100);
+    field("hdr",e.hdr,0,1);
+    field("headroom",e.headroom,1,4);
+    if(e.hdr && (!e.modern || !e.v3)) throw std::runtime_error("HDR 需要新版顯影");
 }
 dd::Edits read_settings(const fs::path& path) {
     dd::Edits edits;
     KeyFile data(g_key_file_new(), g_key_file_unref);
     const bool loaded=g_key_file_load_from_file(data.get(),path.c_str(),G_KEY_FILE_NONE,nullptr);
     const int version=g_key_file_get_integer(data.get(),"edit","version",nullptr);
-    if(!loaded || version<1 || version>recipe_version)
+    if(!loaded || version<1 || version==6 || version>recipe_version)
         throw std::runtime_error("無法讀取此相片的編輯版本，已保留原有紀錄");
     try { recipe_fields(data.get(),edits,version,true); }
     catch(const std::invalid_argument& err) { throw std::runtime_error(err.what()); }

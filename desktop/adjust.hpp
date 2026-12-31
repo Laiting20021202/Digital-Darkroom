@@ -55,7 +55,7 @@ inline bool auto_white(const dd::Image& im,dd::Edits& e) {
 
 struct Transfer {
     static constexpr const char* names[]{"曝光","對比","高光","陰影","色溫","色調","自然飽和度","飽和度",
-        "白色","黑色","明度降噪","色彩降噪","銳化","半徑","邊緣遮蔽","色調曲線","混色與黑白","色彩分級","效果","鏡頭校正"};
+        "白色","黑色","明度降噪","色彩降噪","銳化","半徑","邊緣遮蔽","色調曲線","混色與黑白","色彩分級","效果","鏡頭校正","HDR"};
     std::array<GtkWidget*,std::size(names)> checks{};
     GtkWidget* paste{};
 
@@ -73,6 +73,7 @@ struct Transfer {
             dst.*f=src.*f;
         }
         if(selected(19)) dst.geometry.distortion=src.geometry.distortion;
+        if(selected(20)) { dst.hdr=src.hdr; dst.headroom=src.headroom; }
         return dst;
     }
 

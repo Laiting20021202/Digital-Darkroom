@@ -17,7 +17,7 @@ struct Batch {
     // One image at a time. No GTK objects cross the thread boundary.
     // The current photo is held read-only by the editor for this entire job.
     Result run(const std::vector<std::filesystem::path>& files,const Session& current,
-               const std::filesystem::path& dir,dd::Format format,bool match) {
+               const std::filesystem::path& dir,const dd::ExportOptions& options,bool match) {
         Result result;
         for(size_t i=0;i<files.size() && !cancel.load();++i) {
             try {
@@ -30,8 +30,10 @@ struct Batch {
                 auto edits=match?apply_look(current.edits,photo.edits):photo.edits;
                 std::ostringstream name;
                 name<<std::setfill('0')<<std::setw(4)<<i+1<<'-'<<path.stem().string()
-                    <<(format==dd::Format::jpeg?".jpg":".tif");
-                dd::export_image(photo.original,edits,dir/name.str(),format);
+                    <<(options.format==dd::Format::jpeg?".jpg":".tif");
+                if(options.format==dd::Format::tiff32 && (!edits.modern || !edits.v3))
+                    throw std::runtime_error("請先升級此照片的顯影版本");
+                dd::export_image(photo.original,edits,dir/name.str(),options);
                 ++result.done;
             } catch(const std::exception& err) {
                 ++result.failed;

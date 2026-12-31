@@ -100,7 +100,7 @@ struct Basic {
         chroma=saturation || vibrance;
     }
 
-    float tone(float x) const {
+    float tone(float x,float ceiling) const {
         if(blacks) {
             const float mask=.055f/(x+.055f);
             x=std::max(0.f,x+blacks*mask*mask);
@@ -113,6 +113,15 @@ struct Basic {
         if(whites && x>.28f) {
             float t=x-.28f;
             x+=whites*t*t/(x+.1f);
+        }
+        if(ceiling>1) {
+            // Reserve the SDR shoulder for display. In scene light the upper
+            // slope remains positive, even with Highlights at its minimum.
+            if(highlights && x>.18f) {
+                float d=x-.18f;
+                x+=.8f*highlights*d*(d/(d+.82f));
+            }
+            return x;
         }
         // Both directions work on the same luminance range. The shoulder
         // below also separates over-white levels when lowering highlights.
@@ -128,7 +137,7 @@ struct Basic {
         return x;
     }
 
-    RGB apply(const float* src) const {
+    RGB apply(const float* src,float ceiling=1) const {
         RGB c{src[0]*gain.r,src[1]*gain.g,src[2]*gain.b};
         if(!shaping && !chroma) return c;
         float y=c.luma();
@@ -144,7 +153,7 @@ struct Basic {
             }
         }
         if(shaping) {
-            float adjusted=tone(y);
+            float adjusted=tone(y,ceiling);
             if(y<=1e-10f) return {adjusted,adjusted,adjusted};
             float f=adjusted/y;
             c={c.r*f,c.g*f,c.b*f};
@@ -160,8 +169,8 @@ struct Basic {
                 float weight=(1-.84f*relative)*(1-.60f*warm);
                 amount=(1+amount)*(1+vibrance*weight)-1;
             }
-            if(amount>0 && y>0 && y<1) {
-                float used=unit(std::max((c.high()-y)/(1-y),(y-c.low())/y));
+            if(amount>0 && y>0 && y<ceiling) {
+                float used=unit(std::max((c.high()-y)/(ceiling-y),(y-c.low())/y));
                 // Preserve full slider strength in the interior. A rational
                 // shoulder joins the linear part with matching slope and
                 // maps the gamut boundary to itself without a hard stop.
@@ -174,7 +183,7 @@ struct Basic {
             }
             c=c.around(y,1+amount);
         }
-        if(c.high()>1 || c.low()<0) return compress(c,y,.995f);
+        if(ceiling==1 && (c.high()>1 || c.low()<0)) return compress(c,y,.995f);
         return c;
     }
 };
@@ -277,5 +286,9 @@ struct Grading {
         return compress(c,unit(y+delta),.95f);
     }
 };
+
+// Both full-float export and the display rendition consume the same edited row.
+void hdr_span(const float* src,int count,const Edits& e,int x,int y,
+              float* linear,std::uint16_t* display);
 
 } // namespace dd::tone

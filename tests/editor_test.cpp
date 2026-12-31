@@ -94,7 +94,13 @@ int main() {
     ui.toggle_crop(true);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.ratio),2);
     gtk_range_set_value(GTK_RANGE(ui.angle),3.);
+    gtk_range_set_value(GTK_RANGE(ui.perspective[0].scale),25);
+    gtk_range_set_value(GTK_RANGE(ui.perspective[1].scale),-19);
     ui.toggle_crop(true);
+    require(ui.photo.edits.geometry.vertical==25 && ui.photo.edits.geometry.horizontal==-19,"apply perspective");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.hdr),TRUE);
+    gtk_range_set_value(GTK_RANGE(ui.headroom.scale),3.);
+    require(ui.photo.edits.hdr && ui.photo.edits.headroom==3,"HDR headroom");
     const auto initial=ui.photo.edits;
     ui.local.draft.kind=dd::LocalKind::brush;
     ui.local.draft.exposure=.5f;

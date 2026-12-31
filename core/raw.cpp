@@ -191,8 +191,9 @@ void read_raw_block(const Image& image,bool v3,int left,int top,int w,int h,floa
     const bool transpose=src.flip&4;
     if(image.width!=(transpose?src.h:src.w) || image.height!=(transpose?src.w:src.h))
         throw std::invalid_argument("RAW 尺寸不一致");
-    auto [x0,y0]=src.sensor(left,top);
-    auto [x1,y1]=src.sensor(left+w-1,top+h-1);
+    // Older Clang releases cannot capture structured bindings in lambdas.
+    const auto first=src.sensor(left,top), last=src.sensor(left+w-1,top+h-1);
+    int x0=first.first,y0=first.second,x1=last.first,y1=last.second;
     if(x0>x1) std::swap(x0,x1);
     if(y0>y1) std::swap(y0,y1);
     auto store=[&](int x,int y,float r,float g,float b) {

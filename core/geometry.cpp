@@ -1,4 +1,5 @@
 #include "local.hpp"
+#include "tone.hpp"
 #include "effects.hpp"
 
 #include <algorithm>
@@ -12,15 +13,21 @@ namespace dd {
 namespace {
 void validate(const Geometry& g) {
     if (g.turns < 0 || g.turns > 3 || !(std::abs(g.angle) <= 45) || !(std::abs(g.distortion)<=100) ||
+        !(std::abs(g.vertical)<=100 && std::abs(g.horizontal)<=100 && std::abs(g.aspect)<=100) ||
         !(0 <= g.left && g.left < g.right && g.right <= 1 &&
           0 <= g.top && g.top < g.bottom && g.bottom <= 1))
         throw std::invalid_argument("裁切或旋轉範圍無效");
 }
 
+struct Perspective {
+    double x, y, bias, stretch_x, stretch_y;
+};
+
 struct Layout {
     Size frame, crop;
     int left, top;
     double cosine, sine, radial, zoom;
+    Perspective project;
 };
 
 // Round in the original axis direction so half-pixel boundaries and very
@@ -65,12 +72,35 @@ Layout layout(const Image& image, const Geometry& g) {
     double frame2=.25*(double(w-1)*(w-1)+double(h-1)*(h-1));
     double radius2=.25*(double(image.width-1)*(image.width-1)+double(image.height-1)*(image.height-1));
     double radial=d/std::max(1.,radius2);
+    Perspective project{};
+    if (g.horizontal || g.vertical || g.aspect) {
+        // Inverse homography in centered image coordinates. Add the maximum
+        // possible denominator loss so even the widest corner stays in frame.
+        double rx = .5*(w-1), ry = .5*(h-1);
+        double kx = .0028*g.horizontal, ky = .0028*g.vertical;
+        // A rounded inscribed rectangle can extend a fraction of a pixel past
+        // the outermost center. Keep the mapping invertible at the edges.
+        double fit = 1;
+        double ex = std::abs(c)*rx + std::abs(s)*ry;
+        double ey = std::abs(s)*rx + std::abs(c)*ry;
+        if (ex && image.width > 1) fit = std::min(fit,.5*(image.width-1)/ex);
+        if (ey && image.height > 1) fit = std::min(fit,.5*(image.height-1)/ey);
+        project = {rx ? kx/rx : 0, ry ? ky/ry : 0, 1+std::abs(kx)+std::abs(ky),
+                   fit*std::exp2(-.005*std::max(0.f,g.aspect)),
+                   fit*std::exp2(.005*std::min(0.f,g.aspect))};
+    }
     return {{w,h}, {right-left,bottom-top}, left, top, c, s,
-            radial,1/(1+std::max(0.,-radial*frame2))};
+            radial,1/(1+std::max(0.,-radial*frame2)),project};
 }
 
 std::array<double,2> inverse(const Image& image,const Layout& l,double x,double y) {
     double dx=x+l.left-(l.frame.width-1)*.5, dy=y+l.top-(l.frame.height-1)*.5;
+    const auto& p = l.project;
+    if (p.bias) {
+        double d = p.bias + p.x*dx + p.y*dy;
+        dx *= p.stretch_x/d;
+        dy *= p.stretch_y/d;
+    }
     if(l.radial) {
         double scale=l.zoom*(1-l.radial*(dx*dx+dy*dy));
         dx*=scale; dy*=scale;
@@ -80,17 +110,24 @@ std::array<double,2> inverse(const Image& image,const Layout& l,double x,double 
 }
 
 void render(const Image& image, const Edits& edits, const Layout& l,
-            int x, int y, int count, std::uint16_t* out) {
+            int x, int y, int count, std::uint16_t* out, float* linear=nullptr) {
     const int w = image.width, h = image.height;
-    if (!out || (!image.raw && std::size_t(w)*h*3 != image.rgb.size()) ||
+    if ((!out && !linear) || (!image.raw && std::size_t(w)*h*3 != image.rgb.size()) ||
         x < 0 || y < 0 || y >= l.crop.height || count < 1 || x > l.crop.width - count)
         throw std::invalid_argument("無效的影像資料或輸出範圍");
+    auto finish=[&](const float* row) {
+        if(linear || edits.hdr) tone::hdr_span(row,count,edits,x,y,linear,out);
+        else {
+            develop_span(row,count,edits,out);
+            if(edits.grain) effects::grain(out,count,x,y,edits.grain);
+        }
+    };
     detail::Filter filter(edits);
     effects::Filter effects(edits,w,h);
-    const bool resample=edits.geometry.angle || l.radial;
+    const bool resample=edits.geometry.angle || l.radial || l.project.bias;
     if (!resample && !edits.geometry.turns && !image.raw && !filter.active() && edits.locals.empty() &&
         !effects.active() && !edits.vignette && !edits.grain) {
-        develop_span(image.rgb.data()+((y+l.top)*w+x+l.left)*3,count,edits,out);
+        finish(image.rgb.data()+((y+l.top)*w+x+l.left)*3);
         return;
     }
     thread_local detail::RawTiles tiles;
@@ -136,8 +173,7 @@ void render(const Image& image, const Edits& edits, const Layout& l,
     }
     if(!edits.locals.empty()) local::apply(image,edits.locals,line.data(),count,source,pixel);
     if(edits.vignette) effects::vignette(line.data(),count,x,y,l.crop,edits.vignette);
-    develop_span(line.data(), count, edits, out);
-    if(edits.grain) effects::grain(out,count,x,y,edits.grain);
+    finish(line.data());
 }
 } // namespace
 
@@ -171,8 +207,17 @@ std::array<double,2> output_xy(const Image& image,const Geometry& geometry,doubl
             r-=(r*(1-k*r*r)-target)/(1-3*k*r*r);
         u*=r/source; v*=r/source;
     }
-    return {l.cosine*u-l.sine*v+.5*(l.frame.width-1)-l.left,
-            l.sine*u+l.cosine*v+.5*(l.frame.height-1)-l.top};
+    double dx=l.cosine*u-l.sine*v, dy=l.sine*u+l.cosine*v;
+    const auto& p = l.project;
+    if (p.bias) {
+        dx /= p.stretch_x;
+        dy /= p.stretch_y;
+        // Off-frame mask handles beyond the vanishing line stay offscreen.
+        double d = p.bias/std::max(1e-6,1-p.x*dx-p.y*dy);
+        dx *= d;
+        dy *= d;
+    }
+    return {dx+.5*(l.frame.width-1)-l.left, dy+.5*(l.frame.height-1)-l.top};
 }
 
 Geometry rotate(Geometry g, int quarter_turns) {
@@ -180,6 +225,9 @@ Geometry rotate(Geometry g, int quarter_turns) {
     for (int i = (quarter_turns % 4 + 4) % 4; i > 0; --i) {
         auto previous=g;
         g.turns=(g.turns+1)%4;
+        g.horizontal=-previous.vertical;
+        g.vertical=previous.horizontal;
+        g.aspect=-previous.aspect;
         g.left=1-previous.bottom;
         g.top=previous.left;
         g.right=1-previous.top;
@@ -196,5 +244,10 @@ void render_span(const Image& image, const Edits& edits, int x, int y, int count
 void render_row(const Image& image, const Edits& edits, int y, std::uint16_t* out) {
     const auto l = layout(image, edits.geometry);
     render(image, edits, l, 0, y, l.crop.width, out);
+}
+
+void render_hdr_row(const Image& image,const Edits& edits,int y,float* rgb) {
+    const auto l=layout(image,edits.geometry);
+    render(image,edits,l,0,y,l.crop.width,nullptr,rgb);
 }
 } // namespace dd

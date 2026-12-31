@@ -9,6 +9,7 @@
 #include "library.hpp"
 #include "batch.hpp"
 #include "presets.hpp"
+#include "export_panel.hpp"
 
 #include <array>
 #include <cstdio>
@@ -77,7 +78,13 @@ struct Editor {
     GtkWidget *catalog{}, *stop_batch{};
     Batch queue;
     size_t batch_total=0;
-    dd::Format batch_format=dd::Format::jpeg;
+    ExportPanel output;
+    dd::ExportOptions batch_settings;
+    std::array<ColorSlider,3> perspective;
+    static constexpr float dd::Geometry::*transform_fields[]={&dd::Geometry::vertical,
+        &dd::Geometry::horizontal,&dd::Geometry::aspect};
+    ColorSlider headroom;
+    GtkWidget* hdr{};
     bool batch_match=false;
     size_t current=size_t(-1), requested=0;
     Session photo;
@@ -171,7 +178,7 @@ struct Editor {
         const auto& geometry=view.cropping ? crop_result():photo.edits.geometry;
         auto size=dd::output_size(photo.original,geometry);
         text(info,std::string(photo.jpeg?"JPEG":"RAW")+"    "+std::to_string(size.width)+
-                   " × "+std::to_string(size.height)+"    ·    sRGB");
+                   " × "+std::to_string(size.height)+(photo.edits.hdr?"    ·    HDR → SDR":"    ·    sRGB"));
     }
 
     // At most one render in flight and one coalesced request. The source
@@ -204,6 +211,7 @@ struct Editor {
                     auto now=g_get_monotonic_time();
                     if(!e.again || (e.dragging && now-e.last_preview>=80000)) {
                         e.last_preview=now;
+                        e.output.monitor.convert(frame.pixels);
                         e.view.after=std::move(frame);
                         gtk_widget_queue_draw(e.chart);
                         gtk_widget_queue_draw(e.canvas);
@@ -227,6 +235,9 @@ struct Editor {
         }
         for(int i=0;i<7;++i) effects[i].set(photo.edits.*effect_controls[i].field);
         effects[7].set(photo.edits.geometry.distortion);
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(hdr),photo.edits.hdr);
+        headroom.set(photo.edits.headroom,2);
+        gtk_widget_set_sensitive(headroom.row,photo.edits.hdr);
         color.refresh(photo.edits);
         local.refresh(photo.edits);
         updating=false;
@@ -248,7 +259,7 @@ struct Editor {
 
     void edit(dd::Edits edits, int index=-1) {
         if (busy || view.cropping || !photo.original.width || updating || edits==photo.edits) return;
-        if(!edits.v3 && ((index>=800 && index<=807) || (index>=8 && index<15) || edits.points!=photo.edits.points || edits.grades!=photo.edits.grades ||
+        if(!edits.v3 && (edits.hdr || (index>=800 && index<=808) || (index>=8 && index<15) || edits.points!=photo.edits.points || edits.grades!=photo.edits.grades ||
              edits.locals!=photo.edits.locals || edits.monochrome!=photo.edits.monochrome)) {
             notify("保留舊版顯影中。請先選「升級顯影」，可復原。");
             refresh(); return;
@@ -327,6 +338,7 @@ struct Editor {
         recent.resize(keep);
         current=requested;
         view=View{};
+        view.monitor=&output.monitor;
     }
 
     void copy_color(bool paste) {
@@ -391,7 +403,7 @@ struct Editor {
     void start(bool reading) {
         busy=true;
         sync_buttons();
-        notify(reading?"正在讀取相片…":"正在匯出全尺寸相片…");
+        notify(reading?"正在讀取相片…":"正在匯出相片…");
         g_timeout_add(32,[](gpointer p)->gboolean {
             auto& e=*static_cast<Editor*>(p);
             return e.finish();
@@ -407,7 +419,7 @@ struct Editor {
 
     void choose_batch(dd::Format out,bool match) {
         if(busy || film.visible.empty() || view.cropping || !persist()) return;
-        batch_format=out; batch_match=match;
+        batch_settings=output.settings(out); batch_match=match;
         auto* chooser=gtk_file_chooser_native_new("批次匯出至資料夾",GTK_WINDOW(window),
             GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,"匯出","取消");
         gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(chooser),TRUE);
@@ -435,7 +447,7 @@ struct Editor {
         busy=true;
         stop_preview();
         batch_job=std::async(std::launch::async,[this,files=std::move(files),dir]{
-            return queue.run(files,photo,dir,batch_format,batch_match);
+            return queue.run(files,photo,dir,batch_settings,batch_match);
         });
         sync_buttons();
         notify("批次匯出準備中…");
@@ -485,8 +497,9 @@ struct Editor {
     void write(const fs::path& path, dd::Format f) {
         if(busy || !photo.original.width) return;
         destination=path;
-        writing=std::async(std::launch::async,[this,path,f,edits=photo.edits] {
-            dd::export_image(photo.original,edits,path,f);
+        const auto settings=output.settings(f);
+        writing=std::async(std::launch::async,[this,path,settings,edits=photo.edits] {
+            dd::export_image(photo.original,edits,path,settings);
         });
         start(false);
     }
@@ -519,16 +532,45 @@ struct Editor {
         return G_SOURCE_REMOVE;
     }
 
+    void choose_monitor() {
+        auto* chooser=gtk_file_chooser_native_new("選擇 RGB 顯示器 ICC",GTK_WINDOW(window),
+            GTK_FILE_CHOOSER_ACTION_OPEN,"套用","取消");
+        gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(chooser),TRUE);
+        auto* filter=gtk_file_filter_new();
+        gtk_file_filter_set_name(filter,"顯示器 ICC / ICM");
+        gtk_file_filter_add_suffix(filter,"icc");
+        gtk_file_filter_add_suffix(filter,"icm");
+        gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(chooser),filter);
+        g_signal_connect(chooser,"response",G_CALLBACK(+[](GtkNativeDialog* d,int result,Editor* e){
+            if(result==GTK_RESPONSE_ACCEPT) {
+                auto* f=gtk_file_chooser_get_file(GTK_FILE_CHOOSER(d));
+                auto* path=f?g_file_get_path(f):nullptr;
+                try {
+                    if(!path) throw std::runtime_error("請選擇本機 ICC 描述檔");
+                    e->output.monitor.load(path);
+                    e->output.profile_label(); e->redraw();
+                    e->notify("已轉換螢幕預覽，輸出色域另行設定");
+                } catch(const std::exception& err) { e->notify(err.what(),true); }
+                g_free(path); if(f) g_object_unref(f);
+            }
+            g_object_unref(d);
+        }),this);
+        gtk_native_dialog_show(GTK_NATIVE_DIALOG(chooser));
+    }
+
     void choose(std::optional<dd::Format> out={}) {
         if(busy || view.cropping || (out && !photo.original.width)) return;
+        if(out==dd::Format::tiff32 && !photo.edits.v3) {
+            notify("請先升級顯影，再匯出 HDR",true); return;
+        }
         format=out;
         const bool jpeg=out==dd::Format::jpeg;
-        auto* chooser=gtk_file_chooser_native_new(!out?"開啟 RAW 或 JPEG 相片":jpeg?"匯出 JPEG · sRGB":"匯出 16 位元 TIFF · sRGB",
+        auto* chooser=gtk_file_chooser_native_new(!out?"開啟 RAW 或 JPEG 相片":jpeg?"匯出 JPEG":out==dd::Format::tiff32?"匯出 HDR 浮點 TIFF":"匯出 16 位元 TIFF",
             GTK_WINDOW(window),out?GTK_FILE_CHOOSER_ACTION_SAVE:GTK_FILE_CHOOSER_ACTION_OPEN,
             out?"匯出":"開啟","取消");
         gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(chooser),TRUE);
         if(out) {
-            std::string filename=photo.source.stem().string()+"-edited"+(jpeg?".jpg":".tif");
+            std::string filename=photo.source.stem().string()+(out==dd::Format::tiff32?"-hdr":"-edited")+(jpeg?".jpg":".tif");
             gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(chooser),filename.c_str());
         } else {
             gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(chooser),TRUE);
@@ -613,21 +655,11 @@ struct Editor {
         label(line,"匯出",nullptr);
         add(line,gtk_image_new_from_icon_name("pan-down-symbolic"));
         gtk_menu_button_set_child(GTK_MENU_BUTTON(export_btn),line);
-        gtk_widget_set_tooltip_text(export_btn,"匯出全尺寸相片  Ctrl+E");
-        auto* pop=gtk_popover_new();
-        auto* choices=box(nullptr,5,true);
-        gtk_popover_set_child(GTK_POPOVER(pop),choices);
-        gtk_menu_button_set_popover(GTK_MENU_BUTTON(export_btn),pop);
-        button(choices,nullptr,"JPEG    ·    sRGB  95%","匯出 JPEG",
-               G_CALLBACK(+[](GtkButton*,Editor* e){
-                   gtk_menu_button_popdown(GTK_MENU_BUTTON(e->export_btn));
-                   e->choose(dd::Format::jpeg);
-               }),this,"flat");
-        button(choices,nullptr,"TIFF    ·    16 位元","匯出 TIFF",
-               G_CALLBACK(+[](GtkButton*,Editor* e){
-                   gtk_menu_button_popdown(GTK_MENU_BUTTON(e->export_btn));
-                   e->choose(dd::Format::tiff16);
-               }),this,"flat");
+        gtk_widget_set_tooltip_text(export_btn,"匯出設定與螢幕色彩  Ctrl+E");
+        output.choose=[this](dd::Format f){choose(f);};
+        output.reset_display=[this]{output.monitor.reset(); output.profile_label(); redraw();};
+        output.load_display=[this]{choose_monitor();};
+        output.build(export_btn);
         add(bar,gtk_window_controls_new(GTK_PACK_END));
     }
 
@@ -695,6 +727,7 @@ struct Editor {
 
     void crop_refresh(bool fast=false) {
         updating=true;
+        for(int i=0;i<3;++i) perspective[i].set(view.crop.bounds.*transform_fields[i]);
         auto degrees=view.crop.bounds.angle;
         gtk_range_set_value(GTK_RANGE(angle),degrees);
         char buf[32]; std::snprintf(buf,sizeof(buf),"%.1f°",degrees);
@@ -707,7 +740,7 @@ struct Editor {
     GtkWidget* crop_page() {
         auto* page=box(nullptr,10,true);
         gtk_widget_add_css_class(page,"group");
-        label(page,"裁切與拉直","heading");
+        label(page,"裁切、拉直與透視","heading");
         label(page,"長寬比例","caption");
         const char* ratios[]={"自由","原始比例","1 ∶ 1","3 ∶ 2","2 ∶ 3","4 ∶ 5","5 ∶ 4","16 ∶ 9","9 ∶ 16",nullptr};
         ratio=add(page,gtk_drop_down_new_from_strings(ratios));
@@ -730,12 +763,21 @@ struct Editor {
             e->view.crop.bounds.angle=float(gtk_range_get_value(range));
             e->crop_refresh(true);
         }),this);
+        label(page,"透視校正","heading");
+        const char* names[]={"垂直","水平","長寬伸縮"};
+        for(int i=0;i<3;++i) perspective[i].build(page,names[i],-100,100,1,nullptr,[this,i](float v){
+            if(updating || !view.cropping) return;
+            view.crop.bounds.*transform_fields[i]=v;
+            crop_refresh();
+        });
         auto* actions=box(page,10);
         gtk_box_set_homogeneous(GTK_BOX(actions),TRUE);
         button(actions,nullptr,"取消","取消  Esc",G_CALLBACK(+[](GtkButton*,Editor* e){e->toggle_crop(false);}),this);
         button(actions,nullptr,"完成","套用裁切  Enter",G_CALLBACK(+[](GtkButton*,Editor* e){e->toggle_crop(true);}),this,"primary");
         button(page,nullptr,"重設裁切與旋轉","清除取景調整",G_CALLBACK(+[](GtkButton*,Editor* e){
+            auto lens=e->view.crop.bounds.distortion;
             e->view.crop=Crop{};
+            e->view.crop.bounds.distortion=lens;
             gtk_drop_down_set_selected(GTK_DROP_DOWN(e->ratio),0);
             e->crop_refresh();
         }),this,"flat");
@@ -869,6 +911,17 @@ struct Editor {
             e->target(e->picker==3?-1:3);
         }),this,"flat",true);
         for(int i:{4,5,6,7}) control(col,i);
+        auto* dynamic=group(detail);
+        hdr=add(dynamic,gtk_check_button_new_with_label("HDR 顯影"));
+        g_signal_connect(hdr,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Editor* e){
+            if(e->updating) return;
+            auto params=e->photo.edits; params.hdr=gtk_check_button_get_active(b);
+            e->edit(params);
+        }),this);
+        headroom.build(dynamic,"亮部餘量 EV",1,4,.1,nullptr,[this](float v){
+            auto e=photo.edits; e.headroom=v; edit(e,808);
+        });
+        Presets::note(dynamic,"以 SDR 色調映射預覽。匯出 32 位元浮點 TIFF 才保留高於參考白的亮度。");
         auto* noise=group(detail);
         label(noise,"降噪","heading");
         for(int i:{11,10}) control(noise,i);

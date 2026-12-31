@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
+#include <type_traits>
 #include <csetjmp>
 #include <cstdio>
 #include <cstdlib>
@@ -65,26 +67,54 @@ Profile srgb() {
     return result;
 }
 
-std::vector<unsigned char> srgb_bytes() {
-    auto profile = srgb();
+// All three spaces have D65 media white. Display P3 shares the sRGB transfer
+// function. Adobe RGB (1998) uses the exact 563/256 exponent.
+Profile make_profile(Space space, bool linear) {
+    if (space == Space::srgb && !linear) return srgb();
+    const cmsCIExyY white{0.3127, 0.3290, 1};
+    cmsCIExyYTRIPLE primaries{{0.64, 0.33, 1}, {0.30, 0.60, 1}, {0.15, 0.06, 1}};
+    const char* name = "sRGB";
+    if (space == Space::p3) {
+        primaries.Red = {0.68, 0.32, 1};
+        primaries.Green = {0.265, 0.69, 1};
+        name = "Display P3";
+    } else if (space == Space::adobe) {
+        primaries.Green = {0.21, 0.71, 1};
+        name = "Adobe RGB (1998) compatible";
+    } else if (space != Space::srgb) {
+        throw std::runtime_error("不支援此輸出色彩空間");
+    }
+    std::unique_ptr<cmsToneCurve, decltype(&cmsFreeToneCurve)> curve(nullptr, cmsFreeToneCurve);
+    if (!linear && space == Space::p3) {
+        auto ref = srgb();
+        auto* trc = static_cast<cmsToneCurve*>(cmsReadTag(ref.get(), cmsSigRedTRCTag));
+        if (trc) curve.reset(cmsDupToneCurve(trc));
+    } else {
+        curve.reset(cmsBuildGamma(nullptr, linear ? 1.0 : 563.0 / 256.0));
+    }
+    if (!curve) throw std::runtime_error("無法建立色彩曲線");
+    cmsToneCurve* curves[]{curve.get(), curve.get(), curve.get()};
+    Profile profile(cmsCreateRGBProfile(&white, &primaries, curves), cmsCloseProfile);
+    std::unique_ptr<cmsMLU, decltype(&cmsMLUfree)> description(cmsMLUalloc(nullptr, 1), cmsMLUfree);
+    auto label = std::string(linear ? "Linear " : "") + name;
+    if (!profile || !description || !cmsMLUsetASCII(description.get(), "en", "US", label.c_str()) ||
+        !cmsWriteTag(profile.get(), cmsSigProfileDescriptionTag, description.get()))
+        throw std::runtime_error("無法建立輸出色彩描述檔");
+    return profile;
+}
+
+std::vector<unsigned char> profile_bytes(cmsHPROFILE profile) {
     cmsUInt32Number size = 0;
-    if (!cmsSaveProfileToMem(profile.get(), nullptr, &size) || !size)
-        throw std::runtime_error("無法取得 sRGB 描述檔大小");
+    if (!cmsSaveProfileToMem(profile, nullptr, &size) || !size)
+        throw std::runtime_error("無法取得色彩描述檔大小");
     std::vector<unsigned char> data(size);
-    if (!cmsSaveProfileToMem(profile.get(), data.data(), &size))
-        throw std::runtime_error("無法儲存 sRGB 描述檔");
+    if (!cmsSaveProfileToMem(profile, data.data(), &size))
+        throw std::runtime_error("無法儲存色彩描述檔");
     return data;
 }
 
 Transform to_linear(cmsHPROFILE input, bool gray) {
-    const cmsCIExyY white{0.3127, 0.3290, 1};
-    const cmsCIExyYTRIPLE primaries{{0.64, 0.33, 1}, {0.30, 0.60, 1}, {0.15, 0.06, 1}};
-    std::unique_ptr<cmsToneCurve, decltype(&cmsFreeToneCurve)> linear(
-        cmsBuildGamma(nullptr, 1.0), cmsFreeToneCurve);
-    if (!linear) throw std::runtime_error("無法建立線性色彩曲線");
-    cmsToneCurve* curves[]{linear.get(), linear.get(), linear.get()};
-    Profile output(cmsCreateRGBProfile(&white, &primaries, curves), cmsCloseProfile);
-    if (!output) throw std::runtime_error("無法建立線性 sRGB 描述檔");
+    auto output = make_profile(Space::srgb, true);
     Transform transform(cmsCreateTransform(input, gray ? TYPE_GRAY_8 : TYPE_RGB_8,
         output.get(), TYPE_RGB_FLT, INTENT_RELATIVE_COLORIMETRIC, 0), cmsDeleteTransform);
     if (!transform) throw std::runtime_error("JPEG 的 ICC 色彩空間不受支援");
@@ -118,9 +148,123 @@ int orientation(jpeg_saved_marker_ptr marker) {
     return 1;
 }
 
-void write_jpeg(FILE* file, const Image& image, const Edits& edits,
-                const std::vector<unsigned char>& profile) {
-    const auto size = output_size(image, edits.geometry);
+// The output cell covers [i*src/dst, (i+1)*src/dst). Intersect it with
+// source pixels in integer units, so odd sizes include both boundaries.
+template<class Fn>
+void box(int i, int src, int dst, Fn consume) {
+    const auto a = std::int64_t(i) * src, b = a + src;
+    for (auto j = a / dst; j * dst < b; ++j) {
+        auto coverage = std::min(b, (j + 1) * dst) - std::max(a, j * dst);
+        consume(int(j), double(coverage) / src);
+    }
+}
+
+double inverse_srgb(std::uint16_t sample) {
+    static const auto lut = [] {
+        std::array<float, 65536> table{};
+        for (std::size_t i = 0; i < table.size(); ++i) {
+            double s = i / 65535.;
+            table[i] = float(s <= .04045 ? s / 12.92 : std::pow((s + .055) / 1.055, 2.4));
+        }
+        return table;
+    }();
+    return lut[sample];
+}
+
+std::uint16_t encode_srgb(double v) {
+    double s = v <= .0031308 ? 12.92*v : 1.055*std::pow(v, 1./2.4) - .055;
+    return std::uint16_t(std::clamp(s, 0., 1.) * 65535 + .5);
+}
+
+struct Export {
+    const Image& image;
+    const Edits& edits;
+    const ExportOptions& options;
+    Size source, size;
+    std::vector<unsigned char> profile;
+    Transform transform{nullptr, cmsDeleteTransform};
+
+    Export(const Image& image, const Edits& edits, const ExportOptions& options)
+        : image(image), edits(edits), options(options), source(output_size(image, edits.geometry)), size(source) {
+        if (options.quality < 1 || options.quality > 100 || options.max_edge < 0 || options.max_edge > 65535)
+            throw std::runtime_error("JPEG 品質應為 1–100，最長邊應為 0–65535");
+        const bool linear = options.format == Format::tiff32;
+        if (!linear && options.format != Format::jpeg && options.format != Format::tiff16)
+            throw std::runtime_error("不支援此輸出格式");
+        const int longest = std::max(source.width, source.height);
+        if (options.max_edge && options.max_edge < longest) {
+            auto scale = [&](int n) {
+                return std::max(1, int((std::int64_t(n) * options.max_edge + longest / 2) / longest));
+            };
+            size = {scale(source.width), scale(source.height)};
+        }
+        auto dest = make_profile(options.space, linear);
+        profile = profile_bytes(dest.get());
+        if (options.space != Space::srgb) {
+            auto input = make_profile(Space::srgb, linear);
+            auto format = linear ? TYPE_RGB_FLT : TYPE_RGB_16;
+            transform.reset(cmsCreateTransform(input.get(), format, dest.get(), format,
+                INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOOPTIMIZE));
+            if (!transform) throw std::runtime_error("無法建立輸出色域轉換");
+        }
+    }
+
+    template<class T, class Emit>
+    void rows(Emit emit) const {
+        constexpr bool hdr = std::is_same_v<T, float>;
+        std::vector<T> row(source.width * 3u);
+        auto render = [&](int y) {
+            if constexpr (hdr) render_hdr_row(image, edits, y, row.data());
+            else render_row(image, edits, y, row.data());
+        };
+        auto write = [&](int y, T* pixels) {
+            if (transform) cmsDoTransform(transform.get(), pixels, pixels, size.width);
+            emit(y, pixels);
+        };
+        if (size.width == source.width && size.height == source.height) {
+            for (int y = 0; y < size.height; ++y) {
+                render(y);
+                write(y, row.data());
+            }
+            return;
+        }
+
+        // Average in linear light. Cache one horizontally reduced row when
+        // a source row straddles two output rows, rendering each source row once.
+        std::vector<double> line(size.width * 3u), sum(line.size());
+        std::vector<T> result(line.size());
+        int last = -1;
+        for (int y = 0; y < size.height; ++y) {
+            std::fill(sum.begin(), sum.end(), 0.);
+            box(y, source.height, size.height, [&](int sy, double wy) {
+                if (sy != last) {
+                    render(sy);
+                    std::fill(line.begin(), line.end(), 0.);
+                    for (int x = 0; x < size.width; ++x) {
+                        box(x, source.width, size.width, [&](int sx, double wx) {
+                            for (int k = 0; k < 3; ++k) {
+                                auto v = row[3*sx+k];
+                                if constexpr (hdr) line[3*x+k] += wx * v;
+                                else line[3*x+k] += wx * inverse_srgb(v);
+                            }
+                        });
+                    }
+                    last = sy;
+                }
+                for (std::size_t i = 0; i < sum.size(); ++i) sum[i] += wy * line[i];
+            });
+            for (std::size_t i = 0; i < sum.size(); ++i) {
+                if constexpr (hdr) result[i] = float(sum[i]);
+                else result[i] = encode_srgb(sum[i]);
+            }
+            write(y, result.data());
+        }
+    }
+};
+
+void write_jpeg(FILE* file, const Export& job) {
+    const auto& profile = job.profile;
+    const auto size = job.size;
     Jpeg<jpeg_compress_struct> enc;
     auto& c = enc.info;
     enc.error.call([&] { jpeg_create_compress(&c); });
@@ -130,24 +274,23 @@ void write_jpeg(FILE* file, const Image& image, const Edits& edits,
     c.input_components = 3;
     c.in_color_space = JCS_RGB;
     enc.error.call([&] { jpeg_set_defaults(&c); });
-    enc.error.call([&] { jpeg_set_quality(&c, 95, TRUE); });
+    enc.error.call([&] { jpeg_set_quality(&c, job.options.quality, TRUE); });
     c.comp_info[0].h_samp_factor = c.comp_info[0].v_samp_factor = 1;
     enc.error.call([&] { jpeg_start_compress(&c, TRUE); });
     enc.error.call([&] { jpeg_write_icc_profile(&c, profile.data(), static_cast<unsigned>(profile.size())); });
-    std::vector<std::uint16_t> row(size.width * 3u);
-    std::vector<JSAMPLE> bytes(row.size());
+    std::vector<JSAMPLE> bytes(size.width * 3u);
     JSAMPROW pixels = bytes.data();
-    for (int y = 0; y < size.height; ++y) {
-        render_row(image, edits, y, row.data());
-        std::transform(row.begin(), row.end(), bytes.begin(), [](auto v) { return (v + 128) / 257; });
+    job.rows<std::uint16_t>([&](int, const std::uint16_t* row) {
+        std::transform(row, row + bytes.size(), bytes.begin(), [](auto v) { return (v + 128) / 257; });
         enc.error.call([&] { jpeg_write_scanlines(&c, &pixels, 1); });
-    }
+    });
     enc.error.call([&] { jpeg_finish_compress(&c); });
 }
 
-void write_tiff(int fd, const Image& image, const Edits& edits,
-                const std::vector<unsigned char>& profile) {
-    const auto size = output_size(image, edits.geometry);
+void write_tiff(int fd, const Export& job) {
+    const auto& profile = job.profile;
+    const auto size = job.size;
+    const bool hdr = job.options.format == Format::tiff32;
     // TIFFCleanup releases the encoder but leaves the descriptor with the caller.
     std::unique_ptr<TIFF, decltype(&TIFFCleanup)> t(TIFFFdOpen(fd, "export", "w"), TIFFCleanup);
     if (!t) throw std::runtime_error("無法建立 TIFF");
@@ -156,18 +299,23 @@ void write_tiff(int fd, const Image& image, const Edits& edits,
     };
     set(TIFFTAG_IMAGEWIDTH, static_cast<std::uint32_t>(size.width));
     set(TIFFTAG_IMAGELENGTH, static_cast<std::uint32_t>(size.height));
-    set(TIFFTAG_BITSPERSAMPLE, 16);
+    set(TIFFTAG_BITSPERSAMPLE, hdr ? 32 : 16);
+    set(TIFFTAG_SAMPLEFORMAT, hdr ? SAMPLEFORMAT_IEEEFP : SAMPLEFORMAT_UINT);
+    if (job.options.compress) {
+        set(TIFFTAG_COMPRESSION, COMPRESSION_ADOBE_DEFLATE);
+        set(TIFFTAG_PREDICTOR, hdr ? PREDICTOR_FLOATINGPOINT : PREDICTOR_HORIZONTAL);
+    }
     set(TIFFTAG_SAMPLESPERPIXEL, 3);
     set(TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_RGB);
     set(TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
     set(TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(t.get(), 0));
     set(TIFFTAG_ICCPROFILE, static_cast<std::uint32_t>(profile.size()), profile.data());
-    std::vector<std::uint16_t> row(size.width * 3u);
-    for (int y = 0; y < size.height; ++y) {
-        render_row(image, edits, y, row.data());
-        if (TIFFWriteScanline(t.get(), row.data(), y) < 0)
+    auto write = [&](int y, auto* row) {
+        if (TIFFWriteScanline(t.get(), row, y) < 0)
             throw std::runtime_error("TIFF 像素寫入失敗");
-    }
+    };
+    if (hdr) job.rows<float>(write);
+    else job.rows<std::uint16_t>(write);
     if (!TIFFWriteDirectory(t.get()) || !TIFFFlush(t.get()))
         throw std::runtime_error("TIFF 檔案寫入失敗");
 }
@@ -221,11 +369,16 @@ Image load_jpeg(const std::filesystem::path& path) {
 
 void export_image(const Image& image, const Edits& edits,
                   const std::filesystem::path& path, Format format) {
+    export_image(image, edits, path, ExportOptions{.format = format, .compress = false});
+}
+
+void export_image(const Image& image, const Edits& edits,
+                  const std::filesystem::path& path, const ExportOptions& options) {
     if (image.width <= 0 || image.height <= 0 ||
         (!image.raw && std::uint64_t(image.width) * image.height * 3 != image.rgb.size()))
         throw std::runtime_error("影像資料不完整");
     if (std::filesystem::exists(path)) throw std::runtime_error("檔案已存在，請另選檔名");
-    const auto profile = srgb_bytes();
+    const Export job(image, edits, options);
     auto temp = (path.parent_path() / ".dd-export-XXXXXX").string();
     const int fd = mkstemp(temp.data());
     if (fd < 0) io_error("無法建立暫存檔");
@@ -238,8 +391,8 @@ void export_image(const Image& image, const Edits& edits,
         close(fd);
         io_error("無法開啟暫存檔");
     }
-    if (format == Format::jpeg) write_jpeg(file.get(), image, edits, profile);
-    else write_tiff(fd, image, edits, profile);
+    if (options.format == Format::jpeg) write_jpeg(file.get(), job);
+    else write_tiff(fd, job);
     if (std::fflush(file.get()) || fsync(fd) || std::fclose(file.release()))
         io_error("無法完整儲存檔案");
     // Enforce no-replace at publication time, including concurrent exports and dangling links.
