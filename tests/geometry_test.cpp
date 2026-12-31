@@ -38,6 +38,12 @@ int main() {
     dd::Image im{3,2,{}};
     for (int i = 1; i <= 6; ++i) im.rgb.insert(im.rgb.end(), {i*.1f,i*.07f,i*.02f});
     const auto ref = render(im,{});
+    check(dd::source_xy(im,{1},0,0)==std::array<double,2>{0.,1.},"clockwise coordinate");
+    check(dd::source_xy(im,{1},1,2)==std::array<double,2>{2.,0.},"last rotated coordinate");
+    invalid([&]{ dd::source_xy(im,{},NAN,0); });
+    invalid([&]{ dd::sample_linear(im,3,0,true); });
+    auto sample=dd::sample_linear(im,1,1,true);
+    check(sample[0]==im.rgb[12],"RGB source sample");
     auto pick = [&](std::initializer_list<int> order) {
         Pixels result;
         for (int i : order) result.insert(result.end(),ref.begin()+3*(i-1),ref.begin()+3*i);
@@ -48,6 +54,7 @@ int main() {
     check(render(im,dd::rotate({},-1)) == pick({3,6,2,5,1,4}), "counterclockwise");
     dd::Geometry crop{0,0,.25,0,1,.5};
     check(render(im,crop) == pick({2,3}), "crop");
+    check(dd::source_xy(im,crop,0,0)==std::array<double,2>{1.,0.},"crop coordinate");
     auto turned = dd::rotate(crop,1);
     check(turned == dd::Geometry{1,0,.5,.25,1,1}, "rotate bounds");
     check(render(im,turned) == pick({2,3}), "crop after rotation");
@@ -82,6 +89,38 @@ int main() {
                   "straightening introduced empty borders");
         }
 
+    // Isolate each filter on a neutral patch with deterministic chroma/luma noise.
+    dd::Image patch{36,36,{}};
+    for(int y=0;y<36;++y) for(int x=0;x<36;++x) {
+        float l=.18f+((3*x+2*y)%7-3)*.002f;
+        float c=((5*x+9*y)%11-5)*.002f;
+        patch.rgb.insert(patch.rgb.end(),{l+c,l,l-c});
+    }
+    auto deviation=[&](const dd::Edits& e) {
+        std::uint16_t row[108];
+        double chroma=0,variation=0;
+        for(int y=0;y<36;++y) {
+            dd::render_row(patch,e,y,row);
+            for(int x=1;x<36;++x) {
+                chroma+=std::abs(int(row[3*x])-row[3*x+2]);
+                variation+=std::abs(int(row[3*x+1])-row[3*x-2]);
+            }
+        }
+        return std::array{chroma,variation};
+    };
+    auto base=deviation({});
+    dd::Edits levels;
+    levels.color_noise=65;
+    check(deviation(levels)[0] < .75*base[0],"chroma denoise");
+    levels={}; levels.denoise=65;
+    check(deviation(levels)[1] < .75*base[1],"luminance denoise");
+    levels={}; levels.sharpening=60;
+    auto enhanced=deviation(levels);
+    check(enhanced[1]>base[1],"sharpening");
+    levels.masking=85;
+    check(deviation(levels)[1]<enhanced[1],"sharpen masking");
+    levels.radius=NAN;
+    invalid([&]{ deviation(levels); });
     invalid([&]{ dd::output_size(im, {4}); });
     invalid([&]{ dd::output_size(im, {0,-45.1f}); });
     invalid([&]{ dd::output_size(im, {0,std::numeric_limits<float>::quiet_NaN()}); });

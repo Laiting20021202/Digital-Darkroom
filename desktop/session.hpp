@@ -9,9 +9,9 @@ struct RecipeLock;
 struct Session {
     std::filesystem::path source;
     std::filesystem::path recipe;
-    dd::Image original, small, draft;
+    dd::Image original, small;
     dd::Edits edits, baseline;
-    bool jpeg = false;
+    bool jpeg=false, legacy=false;
     std::shared_ptr<RecipeLock> lock;
 };
 
@@ -28,5 +28,12 @@ inline constexpr Control controls[] = {
     {"vibrance", "自然飽和度", &dd::Edits::vibrance}, {"saturation", "飽和度", &dd::Edits::saturation}
 };
 
+inline constexpr Control extra_controls[] = {
+    {"whites","白色",&dd::Edits::whites}, {"blacks","黑色",&dd::Edits::blacks},
+    {"denoise","明度降噪",&dd::Edits::denoise}, {"color_noise","色彩降噪",&dd::Edits::color_noise},
+    {"sharpening","銳化量",&dd::Edits::sharpening}, {"radius","半徑",&dd::Edits::radius},
+    {"masking","邊緣遮蔽",&dd::Edits::masking}
+};
+void prepare_preview(Session& photo, bool v3);
 Session open_photo(const std::filesystem::path& path, const Session* current=nullptr);
 bool save_edits(const Session& photo);

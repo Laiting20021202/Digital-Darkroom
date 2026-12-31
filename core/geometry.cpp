@@ -1,4 +1,4 @@
-#include "image.hpp"
+#include "detail.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -60,29 +60,40 @@ Layout layout(const Image& image, const Geometry& g) {
     return {{w,h}, {right-left,bottom-top}, left, top, c, s};
 }
 
+std::array<double,2> inverse(const Image& image,const Layout& l,double x,double y) {
+    double dx=x+l.left-(l.frame.width-1)*.5, dy=y+l.top-(l.frame.height-1)*.5;
+    return {l.cosine*dx + l.sine*dy + (image.width-1)*.5,
+            l.cosine*dy - l.sine*dx + (image.height-1)*.5};
+}
+
 void render(const Image& image, const Edits& edits, const Layout& l,
             int x, int y, int count, std::uint16_t* out) {
     const int w = image.width, h = image.height;
-    if (!out || std::size_t(w)*h*3 != image.rgb.size() ||
+    if (!out || (!image.raw && std::size_t(w)*h*3 != image.rgb.size()) ||
         x < 0 || y < 0 || y >= l.crop.height || count < 1 || x > l.crop.width - count)
         throw std::invalid_argument("無效的影像資料或輸出範圍");
-    x += l.left;
-    y += l.top;
-    auto pixel = [&](int u, int v) { return image.rgb.data() + (v*w + u)*3; };
-    if (edits.geometry.angle == 0 && !edits.geometry.turns) {
-        develop_span(pixel(x, y), count, edits, out);
+    detail::Filter filter(edits);
+    if (!image.raw && !filter.active() && edits.geometry.angle == 0 && !edits.geometry.turns) {
+        develop_span(image.rgb.data()+((y+l.top)*w+x+l.left)*3,count,edits,out);
         return;
     }
+    thread_local detail::RawTiles tiles;
+    if(image.raw) tiles.bind(image,edits.v3,filter);
+    auto pixel=[&](int u,int v) -> detail::RGB {
+        if(image.raw) return tiles.pixel(image,u,v);
+        if(filter.active()) return filter.apply(image.rgb.data(),w,h,u,v);
+        const auto* p=image.rgb.data()+(v*w+u)*3;
+        return {p[0],p[1],p[2]};
+    };
     // Only gather the visible scanline. Interpolate in scene-linear RGB before tone mapping.
     thread_local std::vector<float> line;
     line.resize(3*count);
-    const double dx = x - (l.frame.width-1)*.5, dy = y - (l.frame.height-1)*.5;
-    const double u0 = l.cosine*dx + l.sine*dy + (w-1)*.5;
-    const double v0 = l.cosine*dy - l.sine*dx + (h-1)*.5;
+    auto [u0,v0]=inverse(image,l,x,y);
     if (edits.geometry.angle == 0) {
         int u = int(u0), v = int(v0);
         for (int i = 0; i < count; ++i) {
-            std::copy_n(pixel(u, v), 3, line.data() + 3*i);
+            auto p=pixel(u,v);
+            std::copy_n(p.data(),3,line.data()+3*i);
             u += int(l.cosine);
             v -= int(l.sine);
         }
@@ -92,7 +103,7 @@ void render(const Image& image, const Edits& edits, const Layout& l,
             const double v = std::clamp(v0-i*l.sine, 0., double(h-1));
             const int x0 = int(u), y0 = int(v), x1 = std::min(x0+1,w-1), y1 = std::min(y0+1,h-1);
             const float fx = float(u-x0), fy = float(v-y0);
-            const auto *a = pixel(x0,y0), *b = pixel(x1,y0), *c = pixel(x0,y1), *d = pixel(x1,y1);
+            const auto a=pixel(x0,y0),b=pixel(x1,y0),c=pixel(x0,y1),d=pixel(x1,y1);
             for (int k = 0; k < 3; ++k) {
                 float top = a[k] + fx*(b[k]-a[k]), bottom = c[k] + fx*(d[k]-c[k]);
                 line[3*i+k] = top + fy*(bottom-top);
@@ -105,6 +116,12 @@ void render(const Image& image, const Edits& edits, const Layout& l,
 
 Size output_size(const Image& image, const Geometry& g) {
     return layout(image, g).crop;
+}
+
+std::array<double,2> source_xy(const Image& image,const Geometry& geometry,double x,double y) {
+    if(!std::isfinite(x) || !std::isfinite(y)) throw std::invalid_argument("座標無效");
+    auto [u,v]=inverse(image,layout(image,geometry),x,y);
+    return {std::clamp(u,0.,double(image.width-1)),std::clamp(v,0.,double(image.height-1))};
 }
 
 Geometry rotate(Geometry g, int quarter_turns) {

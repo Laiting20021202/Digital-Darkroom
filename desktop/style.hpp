@@ -24,7 +24,7 @@ window.darkroom { background: #121416; color: #edf0f2; font: 14px "Noto Sans CJK
   color: #bbffe7; background: rgba(122,231,196,.15); border-color: rgba(142,237,203,.42);
   box-shadow: inset 0 1px rgba(255,255,255,.12);
 }
-.darkroom button:focus-visible, .darkroom scale:focus-visible {
+.darkroom button:focus-visible, .darkroom scale:focus-visible, .darkroom .color-control:focus-visible {
   outline: 2px solid #bcfce6; outline-offset: 1px;
 }
 .darkroom button:disabled { opacity: .42; }
@@ -47,16 +47,46 @@ window.darkroom { background: #121416; color: #edf0f2; font: 14px "Noto Sans CJK
 }
 .darkroom button.number.changed { color: #baf9e4; background: #25443d; }
 .darkroom button.number:hover { border-color: #6a807a; }
+.darkroom entry.value-entry {
+  padding: 0 4px; min-height: 21px; min-width: 44px; font-size: 12px;
+  color: #e0e7eb; background: #2c3136; border: 1px solid transparent;
+  border-radius: 6px; box-shadow: none; font-feature-settings: "tnum";
+}
+.darkroom entry.value-entry.changed { color: #baf9e4; background: #25443d; }
+.darkroom entry.value-entry:hover { border-color: #6a807a; }
+.darkroom entry.value-entry:focus-within { border-color: #a6eed3; background: #16191c; }
+.darkroom entry.value-entry.invalid { border-color: #ff897c; background: #472525; }
+.darkroom button.compact { font-size: 13px; padding: 3px 8px; min-height: 20px; }
 .darkroom .caption { font-size: 13px; color: #dce2e6; }
-.darkroom .slider { margin: 0 0 3px; padding: 5px 6px; }
+.darkroom .slider { margin: 0; padding: 7px 6px; }
+.darkroom scale.slider:focus-visible { outline-offset: -1px; border-radius: 5px; }
+.darkroom scale.fine-tune slider { background: #a6eed3; box-shadow: 0 0 0 4px rgba(166,238,211,.24); }
 .darkroom scale trough { min-height: 3px; background: #616970; border: none; border-radius: 2px; box-shadow: none; }
 .darkroom scale highlight { margin: 0; min-height: 3px; background: transparent; border: none; box-shadow: none; }
 .darkroom scale.exposure trough, .darkroom scale.contrast trough,
-.darkroom scale.highlights trough, .darkroom scale.shadows trough { background: linear-gradient(to right, #454c54, #929aa0, #e0e5e7); }
+.darkroom scale.highlights trough, .darkroom scale.shadows trough,
+.darkroom scale.whites trough, .darkroom scale.blacks trough { background: linear-gradient(to right, #454c54, #929aa0, #e0e5e7); }
 .darkroom scale.temperature trough { background: linear-gradient(to right,#499fe6,#c4d1d4,#ffbe4d); }
 .darkroom scale.tint trough { background: linear-gradient(to right,#54ba82,#b0b9bd,#d583c9); }
 .darkroom scale.vibrance trough { background: linear-gradient(to right,#797c87,#96ae9d,#71debb); }
 .darkroom scale.saturation trough { background: linear-gradient(to right,#81888e,#df8f89,#e3bb63,#5ac88b,#51b1d6,#b182d1); }
+.darkroom scale.spectrum trough { background: linear-gradient(to right,#ef625f,#e8d25b,#73c37f,#4ec9c4,#5f96e6,#e27eb2,#ef625f); }
+.darkroom scale.hue-shift.band0 trough { background: linear-gradient(to right,#e27eb2,#ea635f,#ed984d); }
+.darkroom scale.hue-shift.band1 trough { background: linear-gradient(to right,#ea635f,#ed984d,#e8d25b); }
+.darkroom scale.hue-shift.band2 trough { background: linear-gradient(to right,#ed984d,#e8d25b,#b3d566); }
+.darkroom scale.hue-shift.band3 trough { background: linear-gradient(to right,#b3d566,#73c37f,#4ec99f); }
+.darkroom scale.hue-shift.band4 trough { background: linear-gradient(to right,#4ec99f,#4ec9c4,#58afe8); }
+.darkroom scale.hue-shift.band5 trough { background: linear-gradient(to right,#58afe8,#5f96e6,#ae81ea); }
+.darkroom scale.hue-shift.band6 trough { background: linear-gradient(to right,#5f96e6,#ae81ea,#cf72d3); }
+.darkroom scale.hue-shift.band7 trough { background: linear-gradient(to right,#cf72d3,#e27eb2,#ea635f); }
+.darkroom scale.chroma.band0 trough { background: linear-gradient(to right,#81888e,#ea635f); }
+.darkroom scale.chroma.band1 trough { background: linear-gradient(to right,#81888e,#ed984d); }
+.darkroom scale.chroma.band2 trough { background: linear-gradient(to right,#81888e,#e8d25b); }
+.darkroom scale.chroma.band3 trough { background: linear-gradient(to right,#81888e,#73c37f); }
+.darkroom scale.chroma.band4 trough { background: linear-gradient(to right,#81888e,#4ec9c4); }
+.darkroom scale.chroma.band5 trough { background: linear-gradient(to right,#81888e,#5f96e6); }
+.darkroom scale.chroma.band6 trough { background: linear-gradient(to right,#81888e,#ae81ea); }
+.darkroom scale.chroma.band7 trough { background: linear-gradient(to right,#81888e,#e27eb2); }
 .darkroom scale slider {
   min-width: 12px; min-height: 12px; margin: -6px; background: #eef2f4; border: 1px solid #1b1e21;
   border-radius: 50%; box-shadow: 0 1px 3px rgba(0,0,0,.4); transition: box-shadow 110ms;
@@ -102,6 +132,20 @@ window.darkroom { background: #121416; color: #edf0f2; font: 14px "Noto Sans CJK
   padding: 3px; box-shadow: inset 0 1px 3px rgba(0,0,0,.25);
 }
 .darkroom .segments button { min-height: 19px; padding: 4px 9px; font-size: 13px; }
+.darkroom .segments.channels button { padding: 3px 2px; border-width: 2px; }
+.darkroom .segments.channels button:checked { background: #34393e; }
+.darkroom .segments button.adjusted { box-shadow: inset 0 -2px #b2d2c5; }
+.darkroom .channel-dot { min-width: 10px; min-height: 10px; border-radius: 5px; }
+.darkroom .channel0 .channel-dot { background: #e0edf2; }
+.darkroom .channel1 .channel-dot { background: #ff6b63; }
+.darkroom .channel2 .channel-dot { background: #5ee69c; }
+.darkroom .channel3 .channel-dot { background: #63b3ff; }
+.darkroom .channel4 .channel-dot { background: linear-gradient(to right,#f1f4f6 50%,#747e86 50%); }
+.darkroom .segments button.channel0:checked { border-color: #e0edf2; }
+.darkroom .segments button.channel1:checked { border-color: #ff6b63; }
+.darkroom .segments button.channel2:checked { border-color: #5ee69c; }
+.darkroom .segments button.channel3:checked { border-color: #63b3ff; }
+.darkroom .segments button.channel4:checked { border-color: #fff; }
 .darkroom .swatch {
   min-height: 16px; min-width: 16px; padding: 1px; border: 1px solid rgba(255,255,255,.17);
   box-shadow: none; border-radius: 50%;

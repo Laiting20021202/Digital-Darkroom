@@ -1,4 +1,5 @@
 #include "image.hpp"
+#include "tone.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +15,7 @@ void check(const Image& im) {
 }
 
 // Interpolation avoids quantizing near-black linear values to an 8-bit preview.
-std::uint16_t encode(float value) {
+float code(float value) {
     static const auto table = [] {
         std::array<float, 32769> t{};
         for (size_t i = 0; i < t.size(); ++i) {
@@ -27,7 +28,11 @@ std::uint16_t encode(float value) {
     if (value >= 1) return 65535;
     float u = value * (table.size()-1);
     auto index = static_cast<size_t>(u);
-    return static_cast<std::uint16_t>(std::lerp(table[index], table[index+1], u-index)+.5f);
+    return std::lerp(table[index], table[index+1], u-index);
+}
+
+std::uint16_t encode(float value) {
+    return static_cast<std::uint16_t>(code(value)+.5f);
 }
 } // namespace
 
@@ -159,8 +164,83 @@ float sample_curve(const Curve& curve, float x) {
     return Spline(curve)(std::clamp(x,0.f,1.f));
 }
 
+float sample_points(const Points& points,float x) {
+    tone::PointCurve c;
+    c.prepare(points);
+    return c(std::clamp(x,0.f,1.f));
+}
+
+bool white_balance(const std::array<float,3>& rgb,Edits& e) {
+    for(float v:rgb) if(!(v>.001f && v<.999f)) return false;
+    // Solve the two log-channel ratios. The common exposure normalization cancels.
+    float rg=std::log2(rgb[1]/rgb[0]), bg=std::log2(rgb[1]/rgb[2]);
+    float temp=(rg-bg)/.012f, tint=(rg+bg)/.012f;
+    if(std::abs(temp)>100 || std::abs(tint)>100) return false;
+    e.temperature=temp; e.tint=tint;
+    return true;
+}
+
+namespace {
+tone::RGB display(tone::RGB c) {
+    return {code(c.r)/65535.f,code(c.g)/65535.f,code(c.b)/65535.f};
+}
+
+void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out) {
+    const tone::Basic basic(e);
+    const bool mixer=e.hsl!=std::array<Hsl,8>{};
+    const bool grading=std::any_of(e.grades.begin(),e.grades.end(),[](const Grade& g) {
+        return g.saturation!=0 || g.luminance!=0;
+    });
+    bool curves=false;
+    std::array<tone::PointCurve,5> free;
+    for(size_t i=0;i<free.size();++i) {
+        free[i].prepare(e.points[i]);
+        curves |= free[i].count>0 || (i<4 && e.curves[i]!=identity_curve);
+    }
+    if(!mixer && !grading && !curves && !e.monochrome) {
+        for(int x=0;x<width;++x,src+=3,out+=3) {
+            auto c=basic.apply(src);
+            out[0]=encode(c.r); out[1]=encode(c.g); out[2]=encode(c.b);
+        }
+        return;
+    }
+    const tone::Mixer mix(e.hsl);
+    const tone::Grading grade(e);
+    const Spline fixed[]{Spline(e.curves[0]),Spline(e.curves[1]),Spline(e.curves[2]),Spline(e.curves[3])};
+    const auto curve=[&](int i,float v) { return free[i].count ? free[i](v) : fixed[i](v); };
+    const auto quantize=[](float x) { return std::uint16_t(tone::unit(x)*65535+.5f); };
+    for(int x=0;x<width;++x,src+=3,out+=3) {
+        auto linear=basic.apply(src);
+        auto c=display(linear);
+        if(mixer || e.monochrome) {
+            float gray=e.monochrome ? code(linear.luma())/65535.f : 0;
+            c=mix.apply(c,e.monochrome,gray);
+        }
+        if(curves) {
+            if(free[4].count) {
+                float y=c.luma(), mapped=free[4](y), delta=mapped-y;
+                c=tone::compress({c.r+delta,c.g+delta,c.b+delta},mapped,1.f);
+            }
+            c={curve(1,curve(0,c.r)),curve(2,curve(0,c.g)),curve(3,curve(0,c.b))};
+        }
+        if(grading) c=grade.apply(c);
+        out[0]=quantize(c.r); out[1]=quantize(c.g); out[2]=quantize(c.b);
+    }
+}
+} // namespace
+
+int hue_band(const std::array<float,3>& rgb,const Edits& e) {
+    auto c=display(tone::Basic(e).apply(rgb.data()));
+    float delta=c.high()-c.low();
+    if(!(delta>.01f)) return -1;
+    float angle=tone::hue(c,delta);
+    int i=tone::band(angle);
+    return angle-tone::centers[i] <= tone::centers[i+1]-angle ? i : (i+1)%8;
+}
+
 void develop_span(const float* src, int width, const Edits& e, std::uint16_t* out) {
     if (width<1 || !src || !out) throw std::invalid_argument("無效的顯影區域");
+    if(e.v3 && e.modern) return develop_v3(src,width,e,out);
     const float gain = std::exp2(e.exposure);
     const float red = gain * std::exp2(e.temperature*.006f + e.tint*.002f);
     const float blue = gain * std::exp2(-e.temperature*.006f + e.tint*.002f);

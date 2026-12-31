@@ -1,4 +1,4 @@
-#include "image.hpp"
+#include "source.hpp"
 
 #include <libraw/libraw.h>
 
@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace dd {
 namespace {
@@ -26,10 +27,14 @@ void check_size(const libraw_image_sizes_t& s) {
 }
 
 struct Calibration {
-    const libraw_colordata_t& c;
+    // Copy just calibration values. No LibRaw allocation survives open_raw().
+    unsigned white, rows, cols;
+    float black[4]{}, matrix[3][3]{};
+    std::vector<unsigned> offsets;
     float gain[4]{};
 
-    explicit Calibration(const libraw_colordata_t& color) : c(color) {
+    explicit Calibration(const libraw_colordata_t& c)
+        : white(c.maximum), rows(c.cblack[4]), cols(c.cblack[5]) {
         const auto valid = [](const float* m) {
             return m[0] > 0 && m[1] > 0 && m[2] > 0;
         };
@@ -37,6 +42,7 @@ struct Calibration {
         if (!valid(wb) && !c.as_shot_wb_applied)
             throw std::runtime_error("無法讀取 RAW 白平衡資料");
         for (int i = 0; i < 4; ++i) {
+            black[i] = float(c.black) + c.cblack[i];
             gain[i] = c.as_shot_wb_applied ? 1.f : wb[i == 3 && wb[3] <= 0 ? 1 : i] / wb[1];
             if (!std::isfinite(gain[i]) || gain[i] <= 0 || gain[i] > 128)
                 throw std::runtime_error("RAW 白平衡資料異常");
@@ -45,32 +51,34 @@ struct Calibration {
         bool identity = true;
         for (int i = 0; i < 3; ++i) {
             const auto& row = c.rgb_cam[i];
-            for (int j = 0; j < 3; ++j)
+            for (int j = 0; j < 3; ++j) {
+                matrix[i][j] = row[j];
                 identity &= row[j] == (i == j ? 1.f : 0.f);
+            }
             float strength = std::abs(row[0]) + std::abs(row[1]) + std::abs(row[2]);
             if (!std::isfinite(strength) || strength < 0.01f || strength > 128)
                 throw std::runtime_error("無法取得有效的相機色彩矩陣");
         }
         if (identity && !c.cam_xyz[0][0] && !c.cmatrix[0][0])
             throw std::runtime_error("缺少相機色彩矩陣");
-        auto rows = c.cblack[4], cols = c.cblack[5];
         if ((rows == 0) != (cols == 0) ||
             std::uint64_t(rows) * cols > std::size(c.cblack) - 6)
             throw std::runtime_error("RAW 黑電平校正區域無效");
+        offsets.assign(c.cblack+6,c.cblack+6+rows*cols);
     }
 
     float normalize(unsigned sample, int channel, int x, int y) const {
-        auto rows = c.cblack[4], cols = c.cblack[5];
-        float black = float(c.black) + c.cblack[channel];
-        if (rows) black += c.cblack[6 + (y % rows) * cols + x % cols];
-        if (c.maximum <= black) throw std::runtime_error("RAW 黑白電平資料無效");
-        return std::max(0.f, sample - black) * gain[channel] / (c.maximum - black);
+        float floor=black[channel];
+        if (rows) floor+=offsets[(y%rows)*cols + x%cols];
+        if (white <= floor) throw std::runtime_error("RAW 黑白電平資料無效");
+        return std::max(0.f, sample-floor) * gain[channel] / (white-floor);
     }
 };
 
 struct Bayer {
     // LibRaw numbers the two green sites separately for split black levels.
-    int site[2][2];
+    int site[2][2]{};
+    Bayer()=default;
     int channel(int x, int y) const { return site[y & 1][x & 1]; }
     int color(int x, int y) const {
         const int index = channel(x, y);
@@ -98,7 +106,25 @@ struct Bayer {
 
 } // namespace
 
-Image load_raw(const std::filesystem::path& path) {
+struct RawSource {
+    int w, h, flip;
+    bool linear;
+    Calibration cal;
+    Bayer bayer;
+    std::vector<std::uint16_t> samples;
+
+    RawSource(LibRaw& raw, bool linear)
+        : w(raw.imgdata.sizes.width), h(raw.imgdata.sizes.height), flip(raw.imgdata.sizes.flip),
+          linear(linear), cal(raw.imgdata.color), bayer(linear ? Bayer{} : Bayer(raw)),
+          samples(std::size_t(w)*h*(linear ? 3:1)) {}
+
+    std::pair<int,int> sensor(int x,int y) const {
+        if (flip&4) std::swap(x,y);
+        return {flip&1 ? w-1-x:x, flip&2 ? h-1-y:y};
+    }
+};
+
+Image open_raw(const std::filesystem::path& path) {
     // The decoder alone can exceed the stack size of a mobile worker thread.
     auto raw = std::make_unique<LibRaw>();
     check(raw->open_file(path.string().c_str()));
@@ -122,67 +148,183 @@ Image load_raw(const std::filesystem::path& path) {
         s.raw_pitch % (channels * sizeof(std::uint16_t)))
         throw std::runtime_error("不支援此 RAW 像素格式");
 
-    const Calibration cal(d.color);
-    const int w = s.width, h = s.height;
-    const bool transpose = s.flip & 4;
-    Image result{transpose ? h : w, transpose ? w : h, {}};
-    result.rgb.resize(std::size_t(w) * h * 3);
-    const auto store = [&](int x, int y, float r, float g, float b) {
-        if (s.flip & 1) x = w - 1 - x;
-        if (s.flip & 2) y = h - 1 - y;
-        if (transpose) std::swap(x, y);
-        float* dst = result.rgb.data() + (std::size_t(y) * result.width + x) * 3;
-        for (const auto& row : d.color.rgb_cam)
-            *dst++ = row[0] * r + row[1] * g + row[2] * b;
-    };
-    const std::size_t stride = s.raw_pitch / (channels * sizeof(std::uint16_t));
-    if (linear) {
-        for (int y = 0; y < h; ++y) {
-            const auto base = (s.top_margin + y) * stride + s.left_margin;
-            for (int x = 0; x < w; ++x) {
-                const auto* p = data.color3_image ? data.color3_image[base + x]
-                                                  : data.color4_image[base + x];
-                store(x, y, cal.normalize(p[0], 0, x, y), cal.normalize(p[1], 1, x, y),
-                      cal.normalize(p[2], 2, x, y));
-            }
+    auto source=std::make_shared<RawSource>(*raw,linear);
+    const int w=s.width,h=s.height;
+    const std::size_t stride=s.raw_pitch/(channels*sizeof(std::uint16_t));
+    for (int y=0;y<h;++y) {
+        auto base=(s.top_margin+y)*stride + s.left_margin;
+        auto* dst=source->samples.data()+std::size_t(y)*w*(linear?3:1);
+        if(!linear) std::copy_n(data.raw_image+base,w,dst);
+        else for(int x=0;x<w;++x) {
+            const auto* src=data.color3_image ? data.color3_image[base+x] : data.color4_image[base+x];
+            std::copy_n(src,3,dst+x*3);
         }
-        return result;
+    }
+    return {s.flip&4 ? h:w,s.flip&4 ? w:h,{},std::move(source)};
+}
+
+namespace {
+int reflect(int x,int limit) {
+    // The 2*(n-1) period preserves the CFA phase even for a two-pixel sensor.
+    while(x<0 || x>=limit) x=x<0 ? -x:2*(limit-1)-x;
+    return x;
+}
+
+// Interpolate green first. Prefer the direction with the smaller same-color
+// curvature and green gradient, but avoid a hard direction switch at a tie.
+float edge_green(const float* p,int stride) {
+    const float c=2*p[0];
+    float hx=c-p[-2]-p[2], hy=c-p[-2*stride]-p[2*stride];
+    float dx=std::abs(p[-1]-p[1])+std::abs(hx)+.0005f;
+    float dy=std::abs(p[-stride]-p[stride])+std::abs(hy)+.0005f;
+    float gh=(p[-1]+p[1])*.5f+hx*.25f;
+    float gv=(p[-stride]+p[stride])*.5f+hy*.25f;
+    return std::max(0.f,(gh*dy*dy+gv*dx*dx)/(dx*dx+dy*dy));
+}
+} // namespace
+
+void read_raw_block(const Image& image,bool v3,int left,int top,int w,int h,float* out) {
+    if(!image.raw || !out || left<0 || top<0 || w<1 || h<1 ||
+       w>image.width-left || h>image.height-top)
+        throw std::invalid_argument("RAW 區域無效");
+    const auto& src=*image.raw;
+    const bool transpose=src.flip&4;
+    if(image.width!=(transpose?src.h:src.w) || image.height!=(transpose?src.w:src.h))
+        throw std::invalid_argument("RAW 尺寸不一致");
+    auto [x0,y0]=src.sensor(left,top);
+    auto [x1,y1]=src.sensor(left+w-1,top+h-1);
+    if(x0>x1) std::swap(x0,x1);
+    if(y0>y1) std::swap(y0,y1);
+    auto store=[&](int x,int y,float r,float g,float b) {
+        int i=src.flip&1 ? x1-x:x-x0;
+        int j=src.flip&2 ? y1-y:y-y0;
+        if(transpose) std::swap(i,j);
+        auto* dst=out+3*(std::size_t(j)*w+i);
+        for(const auto& m:src.cal.matrix) *dst++=m[0]*r+m[1]*g+m[2]*b;
+    };
+    if(src.linear) {
+        for(int y=y0;y<=y1;++y) for(int x=x0;x<=x1;++x) {
+            auto* p=src.samples.data()+3*(std::size_t(y)*src.w+x);
+            store(x,y,src.cal.normalize(p[0],0,x,y),src.cal.normalize(p[1],1,x,y),
+                  src.cal.normalize(p[2],2,x,y));
+        }
+        return;
     }
 
-    const Bayer bayer(*raw);
-    // Only three calibrated rows are needed. Reflect the first and last samples
-    // across the image edge so that the Bayer phase stays intact.
-    std::array<std::vector<float>, 3> rows;
-    for (auto& row : rows) row.resize(w + 2);
-    const auto prepare = [&](int y) {
-        float* row = rows[y % 3].data() + 1;
-        const auto* pixels = data.raw_image + (s.top_margin + y) * stride + s.left_margin;
-        for (int x = 0; x < w; ++x)
-            row[x] = cal.normalize(pixels[x], bayer.channel(x, y), x, y);
-        row[-1] = row[1];
-        row[w] = row[w - 2];
-    };
-    prepare(0);
-    for (int y = 0; y < h; ++y) {
-        if (y + 1 < h) prepare(y + 1);
-        const auto* top = rows[(y == 0 ? 1 : y - 1) % 3].data() + 1;
-        const auto* mid = rows[y % 3].data() + 1;
-        const auto* bot = rows[(y == h - 1 ? h - 2 : y + 1) % 3].data() + 1;
-        const bool red_row = bayer.color(0, y) == 0 || bayer.color(1, y) == 0;
-        for (int x = 0; x < w; ++x) {
-            const float horizontal = (mid[x - 1] + mid[x + 1]) * 0.5f;
-            const float vertical = (top[x] + bot[x]) * 0.5f;
-            if (bayer.color(x, y) == 1) {
-                store(x, y, red_row ? horizontal : vertical, mid[x],
-                      red_row ? vertical : horizontal);
-            } else {
-                const float opposite = (top[x - 1] + top[x + 1] + bot[x - 1] + bot[x + 1]) * 0.25f;
-                const float green = (horizontal + vertical) * 0.5f;
-                store(x, y, red_row ? mid[x] : opposite, green, red_row ? opposite : mid[x]);
-            }
+    const int pad=v3?3:1, stride=x1-x0+1+2*pad;
+    const int size=stride*(y1-y0+1+2*pad);
+    std::vector<float> mosaic(size),green(v3?size:0);
+    const auto& bayer=src.bayer;
+    for(int y=y0-pad;y<=y1+pad;++y) {
+        int sy=reflect(y,src.h);
+        auto* row=src.samples.data()+std::size_t(sy)*src.w;
+        for(int x=x0-pad;x<=x1+pad;++x) {
+            int sx=reflect(x,src.w);
+            mosaic[(y-y0+pad)*stride+x-x0+pad]=src.cal.normalize(row[sx],bayer.channel(sx,sy),sx,sy);
         }
     }
-    return result;
+
+    if(v3) {
+        for(int y=y0-1;y<=y1+1;++y) for(int x=x0-1;x<=x1+1;++x) {
+            int i=(y-y0+pad)*stride+x-x0+pad;
+            green[i]=bayer.color(x,y)==1 ? mosaic[i]:edge_green(mosaic.data()+i,stride);
+        }
+    }
+    for(int y=y0;y<=y1;++y) {
+        const bool red=bayer.color(0,y)==0 || bayer.color(1,y)==0;
+        for(int x=x0;x<=x1;++x) {
+            int i=(y-y0+pad)*stride+x-x0+pad;
+            const float* p=mosaic.data()+i;
+            bool at_green=bayer.color(x,y)==1;
+            float r,g,b;
+            if(!v3) {
+                // Keep the v1/2 operation order in sensor coordinates, including
+                // reflected boundaries and cameras whose EXIF rotates the image.
+                float hor=(p[-1]+p[1])*.5f,vert=(p[-stride]+p[stride])*.5f;
+                g=at_green?p[0]:(hor+vert)*.5f;
+                r=at_green?hor:p[0];
+                b=at_green?vert:(p[-stride-1]+p[-stride+1]+p[stride-1]+p[stride+1])*.25f;
+            } else {
+                g=green[i];
+                // Chroma varies more slowly than luminance at fine edges.
+                auto diff=[&](int offset) {return p[offset]-green[i+offset];};
+                if(at_green) {
+                    r=g+(diff(-1)+diff(1))*.5f;
+                    b=g+(diff(-stride)+diff(stride))*.5f;
+                } else {
+                    r=p[0];
+                    b=g+(diff(-stride-1)+diff(-stride+1)+diff(stride-1)+diff(stride+1))*.25f;
+                }
+                r=std::max(0.f,r); b=std::max(0.f,b);
+            }
+            if(!red) std::swap(r,b);
+            store(x,y,r,g,b);
+        }
+    }
+}
+
+Image raw_preview(const Image& source,int longest_edge,bool v3) {
+    if(!source.raw || source.width<=0 || source.height<=0 || longest_edge<1)
+        throw std::invalid_argument("無效的 RAW 預覽");
+    double scale=std::min(1.,double(longest_edge)/std::max(source.width,source.height));
+    int w=std::max(1,int(std::lround(source.width*scale)));
+    int h=std::max(1,int(std::lround(source.height*scale)));
+    Image out{w,h,std::vector<float>(std::size_t(w)*h*3)};
+    // Align block boundaries with preview bins so sums keep the v2 row order.
+    // Tiny previews still use bounded blocks, even when one bin spans a sensor.
+    std::vector<float> tile(256*256*3);
+    auto end=[](int start,int src,int dst) {
+        int cap=std::min(src,start+256);
+        if(cap==src) return cap;
+        int stop=int((std::int64_t(cap+1)*dst-1)/src);
+        int aligned=int(std::int64_t(stop)*src/dst);
+        return aligned>start ? aligned:cap;
+    };
+    for(int top=0;top<source.height;) {
+        int bottom=end(top,source.height,h);
+        for(int left=0;left<source.width;) {
+            int right=end(left,source.width,w);
+            read_raw_block(source,v3,left,top,right-left,bottom-top,tile.data());
+            const float* p=tile.data();
+            for(int y=top;y<bottom;++y) {
+                auto oy=(std::int64_t(y+1)*h-1)/source.height;
+                float* row=out.rgb.data()+oy*w*3;
+                for(int x=left;x<right;++x) {
+                    auto ox=(std::int64_t(x+1)*w-1)/source.width;
+                    for(int k=0;k<3;++k) row[3*ox+k]+=*p++;
+                }
+            }
+            left=right;
+        }
+        top=bottom;
+    }
+    for(int y=0;y<h;++y) {
+        auto dy=std::int64_t(y+1)*source.height/h-std::int64_t(y)*source.height/h;
+        for(int x=0;x<w;++x) {
+            auto dx=std::int64_t(x+1)*source.width/w-std::int64_t(x)*source.width/w;
+            auto* pixel=out.rgb.data()+3*(std::size_t(y)*w+x);
+            for(int k=0;k<3;++k) pixel[k]/=float(dx*dy);
+        }
+    }
+    return out;
+}
+
+Image load_raw(const std::filesystem::path& path) {
+    auto source=open_raw(path);
+    return raw_preview(source,std::max(source.width,source.height),false);
+}
+
+std::array<float,3> sample_linear(const Image& image,int x,int y,bool v3) {
+    if(x<0 || y<0 || x>=image.width || y>=image.height)
+        throw std::invalid_argument("取樣座標無效");
+    std::array<float,3> sample{};
+    if(image.raw) read_raw_block(image,v3,x,y,1,1,sample.data());
+    else {
+        if(image.rgb.size()!=std::size_t(image.width)*image.height*3)
+            throw std::invalid_argument("影像資料無效");
+        std::copy_n(image.rgb.data()+3*(std::size_t(y)*image.width+x),3,sample.data());
+    }
+    return sample;
 }
 
 } // namespace dd

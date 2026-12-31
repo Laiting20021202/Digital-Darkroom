@@ -2,6 +2,13 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。本輪依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.3.0 · 2026-12-31
+
+- Sony、Canon 在 Xvfb 1360×860 無 GLX 核對。Sony 連調三次對比，左右均在 43、1004，260 個跟蹤點的位移 P95 <0.004 px。Canon 改曝光前、拖動中、鬆開後四邊相同。另測奇數畫布、旋轉裁切、分隔比較與 1×／2×。
+- Canon 在圖上調黃飽和度後重開，100% 的 960×590 區域像素一致，整張 5634×3752 TIFF 比對該區域轉 8-bit 後每通道最大差 1。審查發現過期預覽、黑邊取樣、異常曲線與零強度分級仍壓色，已修正並複驗。
+- 相同滑桿 +20／+40 時，原先非零像素新增任一 16-bit 通道觸底的比例，Canon 30.58%／53.42% 降至 0.0227%／0.0335%，Sony 3.35%／10.15% 降至 0.0001%／0.0003%，Nikon 3.60%／7.45% 降至 0.6494%／0.8934%。八色逐度、相鄰反向極值測試維持色相順序。高光 −60 驗證紅色中間調亮度 0.1803 保持不變。
+- 另跑 24 份系統 JPEG 作解碼及色域冒煙測試，含小圖與插畫。尚未完成多光源膚色盲評、所有機型、實體 HiDPI 與 Adobe 同圖比色。符合視窗的降噪、銳化為縮圖估算，請在 100% 判斷細節。
+
 ## 0.2.0 · 2026-12-31
 
 |風險與操作|結果|

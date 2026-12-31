@@ -30,6 +30,10 @@ struct Filmstrip {
             return TRUE;
         }), this);
         gtk_widget_add_controller(widget, wheel);
+        for(auto signal:{"value-changed","changed"})
+            g_signal_connect(scroll(),signal,G_CALLBACK(+[](GtkAdjustment*,Filmstrip* strip){
+                strip->window_changed();
+            }),this);
     }
 
     size_t append(const std::vector<std::filesystem::path>& files) {
@@ -43,7 +47,7 @@ struct Filmstrip {
             paths.push_back(file);
             add_tile(it->second);
         }
-        if (!loading) load_next();
+        window_changed();
         return first;
     }
 
@@ -58,8 +62,8 @@ struct Filmstrip {
             if (!tick) tick = gtk_widget_add_tick_callback(widget, reveal, this, nullptr);
         }
         gtk_widget_set_visible(tile.badge, photo.edits != photo.baseline);
-        if (photo.draft.rgb.empty()) return;
-        auto small = dd::preview(photo.draft, 128);
+        if (photo.small.rgb.empty()) return;
+        auto small = dd::preview(photo.small, 128);
         auto size = dd::output_size(small, photo.edits.geometry);
         auto* pixels = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, size.width, size.height);
         if (!pixels) return;
@@ -77,6 +81,7 @@ private:
     static constexpr size_t none = size_t(-1);
     struct Tile {
         GtkWidget *button, *number, *picture, *badge;
+        bool attempted=false;
         void show(GdkPixbuf* pixels) {
             gtk_picture_set_pixbuf(GTK_PICTURE(picture), pixels);
             gtk_widget_set_visible(number, FALSE);
@@ -87,7 +92,7 @@ private:
     std::vector<Tile> tiles;
     std::unordered_map<std::filesystem::path, size_t> indices;
     std::function<void(size_t)> on_select;
-    size_t selected = none, next = 0;
+    size_t selected=none, next=0, first=0, last=0, decoding=none;
     guint tick = 0;
     bool loading = false;
 
@@ -184,21 +189,41 @@ private:
         if (!strip) return;
         auto* self = static_cast<Filmstrip*>(data);
         auto* pixels = static_cast<GdkPixbuf*>(g_task_propagate_pointer(task, nullptr));
-        auto& tile = self->tiles[self->next-1];
+        auto& tile = self->tiles[self->decoding];
         if (pixels) {
-            if (!tile.ready()) tile.show(pixels); // Never replace a developed preview.
+            if (!tile.ready() && self->decoding>=self->first && self->decoding<self->last) tile.show(pixels); // Never replace a developed preview.
             g_object_unref(pixels);
         }
         self->load_next();
         g_object_unref(strip);
     }
 
+    // Keep one screen on either side warm. Drop textures, not edit history,
+    // when the strip scrolls past them. Numbered placeholders stay selectable.
+    void window_changed() {
+        auto* a=scroll();
+        const double page=std::max(1.,gtk_adjustment_get_page_size(a));
+        const double pitch=tiles.empty()?92.:std::max(80.,(gtk_adjustment_get_upper(a)-18)/tiles.size());
+        const size_t start=size_t(std::max(0.,gtk_adjustment_get_value(a)-page)/pitch);
+        const size_t end=std::min(tiles.size(),start+std::min<size_t>(192,3*size_t(page/pitch)+8));
+        for(size_t i=first;i<last;++i) if((i<start || i>=end) && i!=selected) {
+            auto& t=tiles[i];
+            gtk_picture_set_paintable(GTK_PICTURE(t.picture),nullptr);
+            gtk_widget_set_visible(t.number,TRUE);
+            t.attempted=false;
+        }
+        next=first=start; last=end;
+        if(!loading) load_next();
+    }
+
     void load_next() {
-        while (next < tiles.size() && tiles[next].ready()) ++next;
-        loading = next < tiles.size();
+        while(next<last && (tiles[next].attempted || tiles[next].ready())) ++next;
+        loading=next<last;
         if (!loading) return;
         auto* task = g_task_new(nullptr, nullptr, completed, this);
-        g_task_set_task_data(task, new Job(paths[next++], widget),
+        decoding=next++;
+        tiles[decoding].attempted=true;
+        g_task_set_task_data(task, new Job(paths[decoding], widget),
                              [](gpointer p) { delete static_cast<Job*>(p); });
         g_task_run_in_thread(task, [](GTask* task, gpointer, gpointer input, GCancellable*) {
             GdkPixbuf* pixels = nullptr;

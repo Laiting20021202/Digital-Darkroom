@@ -222,7 +222,7 @@ Image load_jpeg(const std::filesystem::path& path) {
 void export_image(const Image& image, const Edits& edits,
                   const std::filesystem::path& path, Format format) {
     if (image.width <= 0 || image.height <= 0 ||
-        std::uint64_t(image.width) * image.height * 3 != image.rgb.size())
+        (!image.raw && std::uint64_t(image.width) * image.height * 3 != image.rgb.size()))
         throw std::runtime_error("影像資料不完整");
     if (std::filesystem::exists(path)) throw std::runtime_error("檔案已存在，請另選檔名");
     const auto profile = srgb_bytes();

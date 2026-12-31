@@ -19,6 +19,10 @@ int main() {
     {
         Session first=open_photo(source);
         first.edits.exposure=1.5f;
+        first.edits.whites=44;
+        first.edits.denoise=20;
+        first.edits.grades[1]={245,50,-15};
+        first.edits.points[4]={{0,0},{.3f,.7f},{1,1}};
         first.edits.geometry={1,3.5f,.01,.1,.89,.7};
         first.edits.curves[2][3]=.55f;
         first.edits.hsl[7]={10,-33,23};
@@ -26,6 +30,18 @@ int main() {
         try { open_photo(copy); return 1; } catch(const std::runtime_error&) {}
         auto same=open_photo(copy,&first);
         require(same.edits==first.edits);
+        same.edits.points[4][1].x=1e-7f;
+        require(!save_edits(same));
+        require(open_photo(source,&first).edits==first.edits);
+        same.edits=first.edits; same.edits.contrast=101;
+        require(!save_edits(same));
+        std::ofstream(first.recipe,std::ios::app)<<"path4_1x=1e-7\n";
+        try { open_photo(copy,&first); return 1; } catch(const std::runtime_error&) {}
+        require(save_edits(first));
+        std::ofstream(first.recipe,std::ios::app)<<"version=2\n";
+        auto v2=open_photo(copy,&first);
+        require(!v2.edits.v3 && v2.edits.modern && v2.edits.hsl==first.edits.hsl &&
+                v2.edits.points[4].empty() && v2.edits.geometry==first.edits.geometry);
     }
     {
         auto second=open_photo(copy);
@@ -36,11 +52,11 @@ int main() {
     }
     {
         auto old=open_photo(source);
-        require(!old.edits.modern && old.edits.contrast==1 && old.edits.geometry==dd::Geometry{});
+        require(!old.edits.v3 && !old.edits.modern && old.edits.contrast==1 && old.edits.geometry==dd::Geometry{});
         require(save_edits(old));
         auto restored=open_photo(copy,&old);
         require(restored.edits==old.edits);
-        for(auto invalid:{"turns=0.5","bottom=0","color7_hue=101","curve3_3=nan","version=999"}) {
+        for(auto invalid:{"path0_count=50","grade1_s=101","radius=0","turns=0.5","bottom=0","color7_hue=101","curve3_3=nan","version=999"}) {
             require(save_edits(old));
             std::ofstream(old.recipe,std::ios::app)<<invalid<<"\n";
             try { open_photo(source,&old); return 1; } catch(const std::runtime_error&) {}

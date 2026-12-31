@@ -2,6 +2,7 @@
 
 #include <tiffio.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -16,7 +17,8 @@ static void require(bool ok, const char* message) {
 
 // An uncompressed DNG with no preview: a dark upper half and a brighter lower
 // half. A camera whose ColorMatrix1 maps XYZ to sRGB simplifies the oracle.
-static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_tag = true) {
+static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_tag = true, bool chart=false) {
+    const int width=chart?336:96, height=chart?272:64;
     std::unique_ptr<TIFF, decltype(&TIFFClose)> file(TIFFOpen(path.string().c_str(), "w"), TIFFClose);
     require(bool(file), "could not create test DNG");
     auto set = [&](std::uint32_t tag, auto... args) {
@@ -35,9 +37,9 @@ static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_
     set(TIFFTAG_UNIQUECAMERAMODEL, "Darkroom Test");
     set(TIFFTAG_MAKE, "Darkroom");
     set(TIFFTAG_MODEL, "Test");
-    set(TIFFTAG_IMAGEWIDTH, 96);
-    set(TIFFTAG_IMAGELENGTH, 64);
-    set(TIFFTAG_ROWSPERSTRIP, 64);
+    set(TIFFTAG_IMAGEWIDTH, width);
+    set(TIFFTAG_IMAGELENGTH, height);
+    set(TIFFTAG_ROWSPERSTRIP, height);
     set(TIFFTAG_PHOTOMETRIC, linear ? 34892 : PHOTOMETRIC_CFA);
     set(TIFFTAG_SAMPLESPERPIXEL, linear ? 3 : 1);
     set(TIFFTAG_BITSPERSAMPLE, 16);
@@ -62,16 +64,65 @@ static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_
     if (matrix_tag) set(TIFFTAG_COLORMATRIX1, 9, matrix);
     set(TIFFTAG_CALIBRATIONILLUMINANT1, 21);
     set(TIFFTAG_ASSHOTNEUTRAL, 3, neutral);
-    for (int y = 0; y < 64; ++y) {
-        std::uint16_t row[96 * 3]{};
-        for (int x = 0; x < (linear ? 288 : 96); ++x) {
+    std::vector<std::uint16_t> row(width*(linear?3:1));
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < int(row.size()); ++x) {
             const int site = y % 2 * 2 + x % 2;
             const int ch = linear ? x % 3 : cfa[site];
             const float floor = linear ? 0 : black[site];
-            const float intensity = (y < 32 ? .125f : .25f) * (ch + 1);
+            // A smooth achromatic slanted grating crosses 128- and 256-pixel tile edges.
+            const float intensity = chart ? .32f+.24f*std::cos((x+.26f*y)*.88f)
+                                          : (y < 32 ? .125f : .25f) * (ch + 1);
             row[x] = std::lround(floor + (white - floor) * intensity * neutral[ch]);
         }
-        require(TIFFWriteScanline(file.get(), row, y) == 1, "could not write DNG scanline");
+        require(TIFFWriteScanline(file.get(), row.data(), y) == 1, "could not write DNG scanline");
+    }
+}
+
+static void test_chart(const fs::path& path, int phase) {
+    write_dng(path,phase,false,true,true);
+    auto raw=dd::open_raw(path);
+    require(raw.raw && raw.rgb.empty(),"opened RAW must not own a complete float image");
+    auto old=dd::raw_preview(raw,336,false);
+    auto full=dd::raw_preview(raw,336,true);
+    auto measure=[](const dd::Image& image) {
+        double residual=0,contrast=0;
+        for(int y=4;y<image.height-4;++y) for(int x=4;x<image.width-4;++x) {
+            auto* p=image.rgb.data()+3*(y*image.width+x);
+            residual+=std::abs(p[0]-p[1])+std::abs(p[2]-p[1]);
+            contrast+=std::abs(p[1]-p[1-3*image.width]);
+        }
+        return std::array{residual,contrast};
+    };
+    auto a=measure(old), b=measure(full);
+    require(b[0]<.75*a[0],"v3 false color regression");
+    require(b[1]>=.95*a[1],"v3 edge contrast regression");
+    require(dd::raw_preview(raw,1,true).rgb.size()==3,"single-pixel preview");
+    auto preview=dd::raw_preview(raw,123,false);
+    require(preview.rgb==dd::preview(old,123).rgb,"legacy preview changed");
+    // Raw tiles (including their filter halos) must agree with independently
+    // materialized float input at all phases, after rotation, crop and zoom.
+    for(int mode=0;mode<3;++mode) {
+        dd::Edits e;
+        e.v3=mode!=0;
+        if(mode==2) {
+            e.color_noise=65; e.denoise=35; e.sharpening=47; e.masking=27; e.radius=2.4f;
+            e.geometry={phase,-11.2f,.03,.06,.97,.95};
+        }
+        const auto& reference=e.v3?full:old;
+        auto size=dd::output_size(raw,e.geometry);
+        std::vector<std::uint16_t> actual(size.width*3),expected(size.width*3);
+        for(int y=0;y<size.height;++y) {
+            dd::render_row(raw,e,y,actual.data());
+            dd::render_row(reference,e,y,expected.data());
+            for(std::size_t i=0;i<actual.size();++i)
+                require(std::abs(int(actual[i])-expected[i])<=1,"RAW tile boundary or stale cache");
+        }
+    }
+    for(int x:{0,128,271}) for(int y:{0,127,256,335}) {
+        auto sample=dd::sample_linear(raw,x,y,true);
+        for(int c=0;c<3;++c)
+            require(std::abs(sample[c]-full.rgb[3*(y*full.width+x)+c])<1.e-6f,"RAW sampling alignment");
     }
 }
 
@@ -85,6 +136,9 @@ int main() {
         for (int test = 0; test < 5; ++test) {
             write_dng(path, test % 4, test == 4);
             const auto img = dd::load_raw(path);
+            auto source=dd::open_raw(path);
+            auto v3=dd::raw_preview(source,96,true);
+            require(dd::raw_preview(source,96,false).rgb==img.rgb,"legacy RAW path");
             require(img.width == 64 && img.height == 96, "RAW orientation or size");
             require(img.rgb.size() == 64 * 96 * 3, "RAW pixel count");
             for (int y = 0; y < 96; ++y)
@@ -95,8 +149,11 @@ int main() {
                         if (x == 31 || x == 32) continue; // demosaic across the step
                         const float expected = (x < 32 ? .25f : .125f) * (c + 1);
                         require(std::abs(value - expected) < .001f, "incorrect RAW color");
+                        if(x<28 || x>35)
+                            require(std::abs(v3.rgb[(64*y+x)*3+c]-expected)<.001f,"incorrect v3 color");
                     }
         }
+        for(int phase=0;phase<4;++phase) test_chart(path,phase);
         const auto rejected = [&] {
             try { dd::load_raw(path); }
             catch (const std::runtime_error&) { return true; }

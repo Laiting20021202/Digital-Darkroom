@@ -1,4 +1,5 @@
 #include "image.hpp"
+#include "tone.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -69,13 +70,13 @@ void check_mixer() {
     std::uint16_t base[27], row[27];
     dd::render_row(colors,{},0,base);
     for (int i=0; i<8; ++i) {
-        dd::Edits e;
+        dd::Edits e; e.v3=false;
         e.hsl[i].saturation=-100;
         dd::render_row(colors,e,0,row);
         for (int j=0; j<27; ++j)
             require(std::abs(row[j]-(j/3==i ? 32768 : base[j]))<=1);
     }
-    dd::Edits e;
+    dd::Edits e; e.v3=false;
     e.hsl[0].hue=100;
     dd::render_row(colors,e,0,row);
     require(row[0]==65535 && std::abs(row[1]-32768)<=1 && row[2]==0);
@@ -88,6 +89,166 @@ void check_mixer() {
     e.hsl[0]={-70,0,15};
     dd::render_row(reds,e,0,row);
     for (int i=0; i<3; ++i) require(std::abs(row[i]-row[i+3])<20);
+}
+
+using RGB=std::array<std::uint16_t,3>;
+RGB pixel(std::array<float,3> linear,const dd::Edits& e={}) {
+    RGB out{};
+    dd::develop_span(linear.data(),1,e,out.data());
+    return out;
+}
+
+float linear(float v) {
+    return v<=.04045f ? v/12.92f : std::pow((v+.055f)/1.055f,2.4f);
+}
+
+void check_v3_tone() {
+    // Every slider combination at its endpoints must preserve gray order.
+    for(int i=0;i<32;++i) {
+        dd::Edits e;
+        e.contrast=i&1?100:-100;
+        e.highlights=i&2?100:-100;
+        e.shadows=i&4?100:-100;
+        e.whites=i&8?100:-100;
+        e.blacks=i&16?100:-100;
+        int last=0;
+        for(int k=0;k<=1024;++k) {
+            float x=k/512.f;
+            auto c=pixel({x,x,x},e);
+            require(c[0]>=last && c[0]==c[1] && c[1]==c[2]);
+            last=c[0];
+        }
+    }
+    dd::Edits e;
+    e.highlights=-15;
+    int last=0;
+    for(float x:{.18f,.5f,.75f,1.f,2.f,4.f}) {
+        auto c=pixel({x,x,x},e);
+        require(c[0]>last && c[0]<65535);
+        last=c[0];
+    }
+    require(pixel({-.02f,.001f,.002f},e)[2]>0);
+    e.highlights=100;
+    require(pixel({.75f,.75f,.75f},e)[0]<65535);
+    e={};
+    e.shadows=100;
+    require(pixel({.18f,.18f,.18f},e)[0]-pixel({.18f,.18f,.18f})[0]<400);
+    e={};
+    e.whites=-50;
+    require(pixel({.9f,.9f,.9f},e)[0]<pixel({.9f,.9f,.9f})[0]);
+    e.blacks=30;
+    require(pixel({0,0,0},e)[0]>0);
+
+    std::array<float,3> patch{.22f,.16f,.14f};
+    e={};
+    require(dd::white_balance(patch,e));
+    auto match=pixel(patch,e);
+    require(match[0]==match[1] && match[1]==match[2]);
+    auto saved=e;
+    require(!dd::white_balance({0,.2f,.12f},e));
+    require(!dd::white_balance({1,.2f,.2f},e));
+    require(!dd::white_balance({.02f,.2f,.8f},e));
+    require(e==saved);
+    e={}; e.temperature=100; e.tint=-100;
+    auto shifted=pixel({.18f,.18f,.18f},e);
+    float y=.2126f*linear(shifted[0]/65535.f)+.7152f*linear(shifted[1]/65535.f)+.0722f*linear(shifted[2]/65535.f);
+    require(std::abs(y-.18f)<.00005f);
+}
+
+void check_v3_color() {
+    dd::Edits e;
+    for(int i=0;i<8;++i) for(float shift:{-100.f,-80.f,80.f,100.f}) for(bool opposite:{false,true}) {
+        std::array<dd::Hsl,8> bands{};
+        bands[i].hue=shift;
+        if(opposite) bands[(i+1)%8].hue=-shift;
+        dd::tone::Mixer mixer(bands);
+        float last=-1;
+        for(int h=0;h<=360;++h) {
+            auto c=mixer.apply(dd::tone::wheel(h),false,0);
+            float next=dd::tone::hue(c,1);
+            if(next<last) next+=360;
+            if(h) require(next>last && next-last<5);
+            if(i==1 && shift==80 && !opposite && h==30) require(next>=50 && next<=54);
+            last=next;
+        }
+    }
+    // Formerly the red slider folded a 0..30 degree ramp back on itself.
+    e.hsl[0].hue=100;
+    int last=-1;
+    for(int i=0;i<=120;++i) {
+        auto c=pixel({1,linear(i/240.f),0},e);
+        require(c[0]==65535 && c[1]>last && c[2]==0);
+        last=c[1];
+    }
+    require(dd::hue_band({1,0,0},e)==0);
+    require(dd::hue_band({0,0,1},e)==5);
+    require(dd::hue_band({.5f,.5f,.5f},e)==-1);
+    e.hsl[0]={0,100,0};
+    last=-1;
+    for(float t:{.35f,.55f,.70f,.85f,.95f}) {
+        auto c=pixel({linear(.5f+.5f*t),linear(.5f-.5f*t),linear(.5f-.5f*t)},e);
+        require(c[0]>last && c[0]<65535 && c[1]>0);
+        last=c[0];
+    }
+    e={};
+    std::array<float,3> color{.46f,.22f,.16f};
+    auto normal=pixel(color);
+    for(int i:{25,50,75,100}) {
+        e.vibrance=i;
+        auto vivid=pixel(color,e);
+        require(vivid[0]>normal[0] && vivid[2]<normal[2] && vivid[2]>0);
+        normal=vivid;
+    }
+    e={}; e.saturation=100;
+    auto saturated=pixel({.54f,.18f,.06f},e);
+    require(saturated[0]>pixel({.54f,.18f,.06f})[0] && saturated[2]>0);
+    e={}; e.monochrome=true;
+    auto red=pixel({1,0,0},e);
+    e.hsl[0].luminance=45;
+    auto bright=pixel({1,0,0},e);
+    require(bright[0]>red[0] && bright[0]==bright[1] && bright[1]==bright[2]);
+    require(pixel({0,1,0},e)==pixel({0,1,0},{.monochrome=true}));
+    e={};
+    for(int i=0;i<4;++i) {
+        e.grades={};
+        e.grades[i]={0,35,0};
+        float x=i==0?.025f:i==2?.67f:.214f;
+        auto c=pixel({x,x,x},e);
+        require(c[0]>c[1] && c[1]==c[2]);
+    }
+    // Picking a hue without tint strength must not compress saturated colors.
+    e.grades={}; e.grades[1]={133,0,0};
+    require(pixel({1,0,0},e)==pixel({1,0,0}));
+    e.grades={}; e.grades[0]={240,60,0};
+    require(pixel({1,1,0},e)==pixel({1,1,0})); // Outside the shadow range.
+    auto blue=pixel({.025f,.025f,.025f},e);
+    require(blue[2]>blue[0]);
+    auto light=pixel({.6f,.6f,.6f},e);
+    require(light[0]==light[2]);
+}
+
+void check_free_curves() {
+    dd::Points p{{0,0},{.10f,.23f},{.34f,.23f},{.61f,.77f},{.9f,.48f},{1,1}};
+    for(size_t i=1;i<p.size();++i) {
+        require(dd::sample_points(p,p[i].x)==p[i].y);
+        for(int j=1;j<100;++j) {
+            float v=dd::sample_points(p,std::lerp(p[i-1].x,p[i].x,j*.01f));
+            require(v>=std::min(p[i-1].y,p[i].y) && v<=std::max(p[i-1].y,p[i].y));
+        }
+    }
+    try { dd::sample_points({{0,0},{0,.8f},{1,1}},.5f); require(false); }
+    catch(const std::invalid_argument&) {}
+    std::array<float,3> gray{linear(.61f),linear(.61f),linear(.61f)};
+    for(int i=0;i<5;++i) {
+        dd::Edits e;
+        e.points[i]=p;
+        if(i==0) e.curves[0][2]=0;
+        auto c=pixel(gray,e);
+        for(int j=0;j<3;++j) {
+            float expected=(i==0 || i==4 || i==j+1) ? .77f:.61f;
+            require(std::abs(c[j]/65535.f-expected)<.00005f);
+        }
+    }
 }
 
 int main() {
@@ -110,5 +271,8 @@ int main() {
     check_tone();
     check_curves();
     check_mixer();
-    std::cout<<"preview, legacy rendering, tone, curves and color mixer passed\n";
+    check_v3_tone();
+    check_v3_color();
+    check_free_curves();
+    std::cout<<"preview, legacy rendering, tone, white balance, curves, mixer and grading passed\n";
 }

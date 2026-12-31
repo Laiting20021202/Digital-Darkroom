@@ -5,25 +5,48 @@
 #include <gtk/gtk.h>
 #include <algorithm>
 #include <cmath>
+#include <future>
+#include <thread>
 
 struct Frame {
     std::vector<uint32_t> pixels;
     std::array<std::array<int, 256>, 3> hist{};
     int width=0, height=0;
 
-    void develop(const dd::Image& image, const dd::Edits& edits, int x0, int y0, int w, int h) {
-        width=w;
-        height=h;
-        pixels.resize(size_t(width)*height);
-        hist = {};
-        std::vector<uint16_t> line(width*3);
-        for (int y=0; y<height; ++y) {
-            dd::render_span(image, edits, x0, y+y0, width, line.data());
-            for (int x=0; x<width; ++x) {
-                unsigned r=(line[x*3]+128)/257, g=(line[x*3+1]+128)/257, b=(line[x*3+2]+128)/257;
-                pixels[size_t(y)*width+x]=(r<<16)|(g<<8)|b;
-                ++hist[0][r]; ++hist[1][g]; ++hist[2][b];
+    using Histogram=decltype(hist);
+    void develop(const dd::Image& image,const dd::Edits& edits,int x0,int y0,int w,int h,bool clipping=false) {
+        width=w; height=h;
+        pixels.resize(size_t(w)*h);
+        hist={};
+        // Independent strips have disjoint pixels and private histogram counters.
+        auto strip=[&](int from,int to) {
+            Histogram bins{};
+            std::vector<uint16_t> line(w*3);
+            for(int y=from;y<to;++y) {
+                dd::render_span(image,edits,x0,y+y0,w,line.data());
+                for(int x=0;x<w;++x) {
+                    const auto* px=line.data()+3*x;
+                    unsigned r=(px[0]+128)/257,g=(px[1]+128)/257,b=(px[2]+128)/257;
+                    auto code=(r<<16)|(g<<8)|b;
+                    if(clipping) {
+                        bool high=std::max({px[0],px[1],px[2]})==65535;
+                        bool low=std::min({px[0],px[1],px[2]})==0;
+                        if(high || low) code=high?(low?0xfd4cff:0xff3636):0x2582ff;
+                    }
+                    pixels[size_t(y)*w+x]=code;
+                    ++bins[0][r]; ++bins[1][g]; ++bins[2][b];
+                }
             }
+            return bins;
+        };
+        const unsigned jobs=w*h<160000?1:std::clamp(std::thread::hardware_concurrency(),1u,image.raw?2u:5u);
+        std::vector<std::future<Histogram>> parts;
+        for(unsigned i=1;i<jobs;++i)
+            parts.push_back(std::async(std::launch::async,strip,h*i/jobs,h*(i+1)/jobs));
+        hist=strip(0,h/jobs);
+        for(auto& part:parts) {
+            auto bins=part.get();
+            for(int i=0;i<3;++i) for(int j=0;j<256;++j) hist[i][j]+=bins[i][j];
         }
     }
 
@@ -67,7 +90,8 @@ struct Frame {
 
 struct View {
     Frame before, after;
-    bool zoom=false, compare=false, dirty=true, cropping=false, draft=false;
+    bool zoom=false, compare=false, dirty=true, cropping=false, clipping=false;
+    int origin_x=0,origin_y=0;
     Crop crop;
     double split=.5, cx=.5, cy=.5;
     double left=0, top=0, width=0, height=0;
@@ -80,8 +104,7 @@ struct View {
             auto edits=s.edits;
             if(cropping) edits.geometry=crop.frame();
             auto full=dd::output_size(s.original,edits.geometry);
-            const auto& im=zoom || std::max(full.width,full.height)<=1600 ? s.original
-                         : draft ? s.draft : s.small;
+            const auto& im=zoom || std::max(full.width,full.height)<=1600 ? s.original : s.small;
             auto [pw,ph]=dd::output_size(im,edits.geometry);
             int x0=0,y0=0;
             if (zoom) {
@@ -92,7 +115,8 @@ struct View {
                 cx=(x0+pw*.5)/full.width;
                 cy=(y0+ph*.5)/full.height;
             }
-            after.develop(im,edits,x0,y0,pw,ph);
+            origin_x=x0; origin_y=y0;
+            after.develop(im,edits,x0,y0,pw,ph,clipping);
             if(compare) {
                 auto baseline=s.baseline;
                 baseline.geometry=edits.geometry;
@@ -102,14 +126,17 @@ struct View {
             dirty=false; previous_w=w; previous_h=h;
         }
         const double available=h-(cropping?54.:0.);
-        double scale=zoom ? 1./density : std::min((w-48.)/after.width,(available-36.)/after.height);
+        // Only the full-resolution crop sets framing. A change in the preview
+        // texture must never change the position of a single canvas edge.
+        auto full=dd::output_size(s.original,cropping?crop.frame():s.edits.geometry);
+        double scale=zoom ? 1./density : std::min((w-48.)/full.width,(available-36.)/full.height);
         if (scale<=0) return;
-        width=scale*after.width; height=scale*after.height;
+        width=scale*(zoom?after.width:full.width); height=scale*(zoom?after.height:full.height);
         left=(w-width)*.5; top=(available-height)*.5;
         if(zoom) { left=std::floor(left*density)/density; top=std::floor(top*density)/density; }
         cairo_save(cr);
         cairo_translate(cr,left,top);
-        cairo_scale(cr,scale,scale);
+        cairo_scale(cr,width/after.width,height/after.height);
         after.paint(cr,zoom);
         if (compare) {
             cairo_rectangle(cr,0,0,split*after.width,after.height);

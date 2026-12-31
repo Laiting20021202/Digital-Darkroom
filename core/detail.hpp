@@ -1,0 +1,133 @@
+#pragma once
+
+#include "source.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace dd::detail {
+using RGB=std::array<float,3>;
+
+struct Filter {
+    float color, noise, sharp, radius, mask;
+
+    explicit Filter(const Edits& e)
+        : color(e.color_noise*.01f), noise(e.denoise*.01f), sharp(e.sharpening*.015f),
+          radius(e.radius), mask(e.masking*.01f) {
+        if(!(color>=0 && color<=1 && noise>=0 && noise<=1 && sharp>=0 && sharp<=1.5f &&
+             radius>=.5f && radius<=3 && mask>=0 && mask<=1))
+            throw std::invalid_argument("細節參數無效");
+    }
+    bool active() const { return color>0 || noise>0 || sharp>0; }
+    bool operator==(const Filter&) const = default;
+
+    // Edge-aware luminance and chroma estimates use different gates. Keep both
+    // signed values and headroom until the later tone and gamut mapping stage.
+    RGB apply(const float* data,int w,int h,int x,int y) const {
+        auto at=[&](int dx,int dy) {
+            return data+3*(std::clamp(y+dy,0,h-1)*w+std::clamp(x+dx,0,w-1));
+        };
+        auto luma=[](const float* p) { return .2126f*p[0]+.7152f*p[1]+.0722f*p[2]; };
+        const float* c=at(0,0);
+        const float center=luma(c);
+        const float variance=.00012f+.002f*std::clamp(center,0.f,1.f);
+        float smooth=0, sw=1, cw=1, blur=0;
+        RGB chroma{};
+        int r0=std::max(1,int(radius)), r1=std::min(3,r0+1);
+        float fraction=std::max(0.f,radius-r0);
+        for(int j=-1;j<=1;++j) for(int i=-1;i<=1;++i) {
+            if(!i && !j) continue;
+            const float* p=at(i,j);
+            float d=luma(p)-center;
+            if(color>0 || noise>0) {
+                float s=variance/(variance+d*d);
+                sw+=s; smooth+=s*d;
+                if(color>0) {
+                    float cr=p[0]-c[0]-d, cb=p[2]-c[2]-d;
+                    float weight=s*(6*variance)/(6*variance+cr*cr+cb*cb);
+                    cw+=weight;
+                    for(int k=0;k<3;++k) chroma[k]+=weight*(p[k]-c[k]-d);
+                }
+            }
+            if(sharp>0) {
+                float lo=r0==1 ? d:luma(at(i*r0,j*r0))-center;
+                float hi=fraction>0 ? luma(at(i*r1,j*r1))-center:lo;
+                blur+=lo+(hi-lo)*fraction;
+            }
+        }
+        float cleaned=noise*smooth/sw;
+        float edge=cleaned-blur*.125f;
+        float edge2=edge*edge;
+        float sharpen=sharp*std::min(1.f,radius)*edge*
+            (edge2/(edge2+.01f*mask*mask+1.e-10f));
+        RGB result{};
+        for(int k=0;k<3;++k) result[k]=c[k]+cleaned+sharpen+color*chroma[k]/cw;
+        return result;
+    }
+};
+
+// FIFO tiles cover more than two 24 MP scanline bands, even for rotated
+// sources. A weak owner prevents old photos from being kept alive by a worker.
+class RawTiles {
+    static constexpr int edge=128, capacity=128; // 24 MiB RGB per rendering thread
+    struct Tile {
+        int index=-1;
+        std::vector<float> rgb;
+    };
+    std::array<Tile,capacity> slots;
+    std::vector<int> index;
+    int next=0,cols=0,bound_width=0,bound_height=0;
+    std::weak_ptr<const RawSource> owner;
+    bool modern=false;
+    Filter filter{Edits{}};
+
+    int load(const Image& im,int id,int x,int y) {
+        int slot=next;
+        auto& t=slots[slot];
+        if(t.index>=0) index[t.index]=-1;
+        t.index=-1;
+        int w=std::min(edge,im.width-x), h=std::min(edge,im.height-y);
+        t.rgb.resize(edge*edge*3);
+        if(filter.active()) {
+            // Always include the same source neighborhood on both sides of a tile.
+            const int left=std::max(0,x-3),top=std::max(0,y-3);
+            const int sw=std::min(im.width,x+w+3)-left,sh=std::min(im.height,y+h+3)-top;
+            std::vector<float> base(sw*sh*3);
+            read_raw_block(im,modern,left,top,sw,sh,base.data());
+            for(int j=0;j<h;++j) for(int i=0;i<w;++i) {
+                auto p=filter.apply(base.data(),sw,sh,x-left+i,y-top+j);
+                std::copy_n(p.data(),3,t.rgb.data()+3*(j*w+i));
+            }
+        } else read_raw_block(im,modern,x,y,w,h,t.rgb.data());
+        t.index=id;
+        index[id]=slot;
+        next=(next+1)%capacity;
+        return slot;
+    }
+public:
+    void bind(const Image& im,bool v3,const Filter& f) {
+        if(owner.lock()==im.raw && modern==v3 && filter==f &&
+           bound_width==im.width && bound_height==im.height) return;
+        cols=(im.width+edge-1)/edge;
+        index.assign(cols*((im.height+edge-1)/edge),-1);
+        for(auto& t:slots) t.index=-1;
+        next=0;
+        bound_width=im.width;
+        bound_height=im.height;
+        owner=im.raw;
+        modern=v3;
+        filter=f;
+    }
+
+    RGB pixel(const Image& im,int x,int y) {
+        int tx=x/edge,ty=y/edge;
+        int id=ty*cols+tx;
+        int slot=index[id];
+        if(slot<0) slot=load(im,id,tx*edge,ty*edge);
+        int w=std::min(edge,im.width-tx*edge);
+        const float* p=slots[slot].rgb.data()+3*((y%edge)*w+x%edge);
+        return {p[0],p[1],p[2]};
+    }
+};
+} // namespace dd::detail

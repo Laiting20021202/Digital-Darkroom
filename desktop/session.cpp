@@ -33,23 +33,21 @@ namespace {
 // rejected before the editor can replace them with a partially restored recipe.
 void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
     auto field=[&](const std::string& name, auto& value, double low, double high) {
-        if (!reading) {
-            g_key_file_set_double(file,"edit",name.c_str(),value);
-            return;
-        }
         GError* err=nullptr;
-        const double v=g_key_file_get_double(file,"edit",name.c_str(),&err);
+        const double v=reading?g_key_file_get_double(file,"edit",name.c_str(),&err):double(value);
         if (err || !std::isfinite(v) || v<low || v>high ||
             (std::is_integral_v<std::remove_reference_t<decltype(value)>> && v!=std::trunc(v))) {
             g_clear_error(&err);
             throw std::runtime_error("編輯參數異常，已停止載入以保留既有紀錄");
         }
-        value=v;
+        if(reading) value=v;
+        else g_key_file_set_double(file,"edit",name.c_str(),v);
     };
     for(const auto& c:controls) {
         int limit=c.field==&dd::Edits::exposure ? 5:100;
         field(c.key,e.*c.field,-limit,limit);
     }
+    if(reading) e.v3=version>=3;
     if(version==1) { e.modern=false; return; }
     field("modern",e.modern,0,1);
     auto& g=e.geometry;
@@ -65,6 +63,35 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
         field(k+"hue",e.hsl[i].hue,-100,100);
         field(k+"saturation",e.hsl[i].saturation,-100,100);
         field(k+"luminance",e.hsl[i].luminance,-100,100);
+    }
+    if(version<3) return;
+    field("process3",e.v3,0,1);
+    field("mono",e.monochrome,0,1);
+    field("blend",e.blend,0,100);
+    field("balance",e.balance,-100,100);
+    for(int i=0;i<7;++i) {
+        auto& c=extra_controls[i];
+        field(c.key,e.*c.field,i<2?-100:(i==5?.5:0),i==5?3:100);
+    }
+    for(size_t i=0;i<e.grades.size();++i) {
+        auto k="grade"+std::to_string(i)+"_";
+        auto& wheel=e.grades[i];
+        field(k+"h",wheel.hue,0,360);
+        field(k+"s",wheel.saturation,0,100);
+        field(k+"l",wheel.luminance,-100,100);
+    }
+    for(size_t i=0;i<e.points.size();++i) {
+        auto key="path"+std::to_string(i)+"_";
+        auto& pts=e.points[i];
+        int n=int(pts.size());
+        field(key+"count",n,0,16);
+        if(reading) pts.resize(n);
+        for(int j=0;j<n;++j) {
+            auto k=key+std::to_string(j);
+            field(k+"x",pts[j].x,0,1);
+            field(k+"y",pts[j].y,0,1);
+        }
+        dd::sample_points(pts,0);
     }
 }
 } // namespace
@@ -89,31 +116,45 @@ Session open_photo(const fs::path& path, const Session* current) {
                (std::string(g_checksum_get_string(hash.get())) + ".ddedit");
     s.lock = current && current->recipe == s.recipe ? current->lock :
              std::make_shared<RecipeLock>(s.recipe);
-    s.original = s.jpeg ? dd::load_jpeg(path) : dd::load_raw(path);
-    s.small = dd::preview(s.original, 1600);
-    s.draft = dd::preview(s.small, 640);
+    const bool saved=fs::exists(s.recipe);
+    if (saved) {
+        KeyFile data(g_key_file_new(), g_key_file_unref);
+        const bool loaded=g_key_file_load_from_file(data.get(),s.recipe.c_str(),G_KEY_FILE_NONE,nullptr);
+        const int version=g_key_file_get_integer(data.get(),"edit","version",nullptr);
+        if(!loaded || version<1 || version>3)
+            throw std::runtime_error("無法讀取此相片的編輯版本，已保留原有紀錄");
+        try { recipe_fields(data.get(),s.edits,version,true); }
+        catch(const std::invalid_argument& err) { throw std::runtime_error(err.what()); }
+    }
+    s.legacy=saved && !s.edits.v3;
+    s.original=s.jpeg ? dd::load_jpeg(path) : dd::open_raw(path);
+    prepare_preview(s,s.edits.v3);
+    if(!saved) s.edits=s.baseline;
+    return s;
+}
+
+void prepare_preview(Session& s, bool v3) {
+    s.small=s.original.raw ? dd::raw_preview(s.original,1600,v3) : dd::preview(s.original,1600);
+    s.baseline={};
+    s.baseline.v3=v3;
     if(!s.jpeg) {
         s.baseline.exposure=dd::auto_exposure(s.small);
         s.baseline.highlights=-15;
     }
-    s.edits=s.baseline;
-    if (fs::exists(s.recipe)) {
-        KeyFile data(g_key_file_new(), g_key_file_unref);
-        const bool loaded=g_key_file_load_from_file(data.get(),s.recipe.c_str(),G_KEY_FILE_NONE,nullptr);
-        const int version=g_key_file_get_integer(data.get(),"edit","version",nullptr);
-        if(!loaded || (version!=1 && version!=2))
-            throw std::runtime_error("無法讀取此相片的編輯版本，已保留原有紀錄");
-        recipe_fields(data.get(),s.edits,version,true);
-    }
-    return s;
 }
 
 bool save_edits(const Session& photo) {
     KeyFile data(g_key_file_new(), g_key_file_unref);
-    g_key_file_set_integer(data.get(),"edit","version",2);
+    g_key_file_set_integer(data.get(),"edit","version",3);
     auto edits=photo.edits;
-    recipe_fields(data.get(),edits,2,false);
+    try { recipe_fields(data.get(),edits,3,false); }
+    catch(const std::exception&) { return false; }
     if (!photo.lock) return false;
+    if(photo.legacy) {
+        std::error_code ec;
+        fs::copy_file(photo.recipe,photo.recipe.string()+".legacy",fs::copy_options::skip_existing,ec);
+        if(ec) return false;
+    }
     gsize size = 0;
     auto* text = g_key_file_to_data(data.get(), &size, nullptr);
     bool ok = g_file_set_contents_full(photo.recipe.c_str(), text, size,

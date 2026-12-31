@@ -18,6 +18,27 @@ int main() {
             if(size.width*Crop::presets[i].height!=size.height*Crop::presets[i].width) return 4;
         }
     }
+    // Edits can change the texture, never the full-resolution framing.
+    for(int turns:{0,1}) for(int density:{1,2}) {
+        Session s;
+        s.original=large;
+        s.small={31,21,std::vector<float>(31*21*3,.33f)};
+        s.edits.geometry={turns,7.2f,.14,.2,.89,.94};
+        auto* surface=cairo_image_surface_create(CAIRO_FORMAT_RGB24,803*density,601*density);
+        cairo_surface_set_device_scale(surface,density,density);
+        auto* cr=cairo_create(surface);
+        View v;
+        v.draw(cr,803,601,s,nullptr,density);
+        auto edges=[&]{return std::array{v.left,v.top,v.width,v.height};};
+        auto original=edges();
+        auto pixels=v.after.pixels;
+        s.edits.contrast=15;
+        v.dirty=v.compare=true;
+        v.draw(cr,803,601,s,nullptr,density);
+        if(edges()!=original || pixels!=v.before.pixels || pixels==v.after.pixels) return 5;
+        cairo_destroy(cr);
+        cairo_surface_destroy(surface);
+    }
     Session photo;
     photo.original = {10,10,{}};
     for(int i=0;i<100;++i)

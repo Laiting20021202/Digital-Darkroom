@@ -29,6 +29,20 @@ int main() {
     g_signal_emit_by_name(ui.next,"clicked");
     finish();
     require(ui.photo.source==a && ui.film.paths.size()==4,"filmstrip import");
+    while(ui.view.dirty) g_main_context_iteration(nullptr,TRUE);
+    ui.picker=1; ui.picked=4;
+    ui.sample(-1,-1);
+    require(ui.picked==-1,"stale HSL sample outside image");
+    ui.picker=-1;
+    auto original=ui.view.after.pixels;
+    auto change=ui.photo.edits; change.exposure=2;
+    ui.edit(change,0);
+    ui.edit(ui.photo.baseline,0);
+    while(ui.pending.valid()) {
+        g_main_context_iteration(nullptr,TRUE);
+        require(ui.view.after.pixels==original,"superseded preview flashed");
+    }
+    ui.history={ui.photo.edits}; ui.pos=0;
     auto edits=ui.photo.edits;
     edits.saturation=71;
     edits.hsl[4].hue=40;

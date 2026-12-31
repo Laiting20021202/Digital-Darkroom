@@ -4,13 +4,17 @@
 #include <cstdint>
 #include <filesystem>
 #include <vector>
+#include <memory>
 
 namespace dd {
+
+struct RawSource;
 
 // Interleaved, scene-linear sRGB (D65). Keep highlight headroom until output.
 struct Image {
     int width = 0, height = 0;
     std::vector<float> rgb;
+    std::shared_ptr<const RawSource> raw{};
 };
 
 struct Hsl {
@@ -29,25 +33,47 @@ struct Geometry {
 };
 struct Size { int width, height; };
 
+struct Grade {
+    float hue=0, saturation=0, luminance=0;
+    bool operator==(const Grade&) const = default;
+};
+struct Point {
+    float x=0, y=0;
+    bool operator==(const Point&) const = default;
+};
+using Points=std::vector<Point>;
+
 struct Edits {
     float exposure = 0, contrast = 0, highlights = 0, shadows = 0;
     float temperature = 0, tint = 0, vibrance = 0, saturation = 0;
     bool modern=true;
     std::array<Curve,4> curves{identity_curve,identity_curve,identity_curve,identity_curve};
     std::array<Hsl,8> hsl{};
-    Geometry geometry;
+    Geometry geometry{};
+    bool v3=true, monochrome=false;
+    float whites=0, blacks=0, blend=50, balance=0;
+    std::array<Grade,4> grades{};
+    std::array<Points,5> points{};
+    float color_noise=0, denoise=0, sharpening=0, radius=1, masking=0;
     bool operator==(const Edits&) const = default;
 };
 
 enum class Format { jpeg, tiff16 };
 
 Image load_raw(const std::filesystem::path& path);
+Image open_raw(const std::filesystem::path& path);
+Image raw_preview(const Image& image,int longest_edge,bool v3);
+std::array<float,3> sample_linear(const Image& image,int x,int y,bool v3);
 Image load_jpeg(const std::filesystem::path& path);
 Image preview(const Image& source, int longest_edge);
 
+bool white_balance(const std::array<float,3>& rgb, Edits& e);
+int hue_band(const std::array<float,3>& rgb, const Edits& e);
+float sample_points(const Points& points, float x);
 float sample_curve(const Curve& curve, float x);
 float auto_exposure(const Image& image);
 void develop_span(const float* src, int width, const Edits& e, std::uint16_t* out);
+std::array<double,2> source_xy(const Image& image,const Geometry& geometry,double x,double y);
 Size output_size(const Image& image, const Geometry& g);
 Geometry rotate(Geometry g, int quarter_turns);
 void render_span(const Image& image, const Edits& edits, int x, int y, int count,
