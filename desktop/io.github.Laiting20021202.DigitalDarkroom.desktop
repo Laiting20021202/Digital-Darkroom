@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Digital Darkroom
+Name[zh_TW]=數位暗房
+Comment=Develop RAW and JPEG photographs locally
+Comment[zh_TW]=在本機編輯 RAW 和 JPEG 照片
+Exec=digital-darkroom %f
+Icon=io.github.Laiting20021202.DigitalDarkroom
+Terminal=false
+Categories=Graphics;Photography;
+MimeType=image/jpeg;image/x-adobe-dng;image/x-sony-arw;image/x-nikon-nef;image/x-canon-cr2;
