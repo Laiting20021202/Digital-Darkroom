@@ -4,6 +4,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 #include <cmath>
+#include <algorithm>
 #include <fstream>
 #include <type_traits>
 #include <memory>
@@ -130,6 +131,17 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
     }
     field("distortion",e.geometry.distortion,-100,100);
 }
+dd::Edits read_settings(const fs::path& path) {
+    dd::Edits edits;
+    KeyFile data(g_key_file_new(), g_key_file_unref);
+    const bool loaded=g_key_file_load_from_file(data.get(),path.c_str(),G_KEY_FILE_NONE,nullptr);
+    const int version=g_key_file_get_integer(data.get(),"edit","version",nullptr);
+    if(!loaded || version<1 || version>recipe_version)
+        throw std::runtime_error("無法讀取此相片的編輯版本，已保留原有紀錄");
+    try { recipe_fields(data.get(),edits,version,true); }
+    catch(const std::invalid_argument& err) { throw std::runtime_error(err.what()); }
+    return edits;
+}
 } // namespace
 
 Session open_photo(const fs::path& path, const Session* current) {
@@ -153,15 +165,7 @@ Session open_photo(const fs::path& path, const Session* current) {
     s.lock = current && current->recipe == s.recipe ? current->lock :
              std::make_shared<RecipeLock>(s.recipe);
     const bool saved=fs::exists(s.recipe);
-    if (saved) {
-        KeyFile data(g_key_file_new(), g_key_file_unref);
-        const bool loaded=g_key_file_load_from_file(data.get(),s.recipe.c_str(),G_KEY_FILE_NONE,nullptr);
-        const int version=g_key_file_get_integer(data.get(),"edit","version",nullptr);
-        if(!loaded || version<1 || version>recipe_version)
-            throw std::runtime_error("無法讀取此相片的編輯版本，已保留原有紀錄");
-        try { recipe_fields(data.get(),s.edits,version,true); }
-        catch(const std::invalid_argument& err) { throw std::runtime_error(err.what()); }
-    }
+    if(saved) s.edits=read_settings(s.recipe);
     s.legacy=saved && !s.edits.v3;
     s.original=s.jpeg ? dd::load_jpeg(path) : dd::open_raw(path);
     prepare_preview(s,s.edits.v3);
@@ -198,4 +202,57 @@ bool save_edits(const Session& photo) {
         0600, nullptr);
     g_free(text);
     return ok;
+}
+
+// Presets share the validated recipe schema. Names are single UTF-8 path
+// components. A named preset is immutable until explicitly removed.
+namespace {
+fs::path preset_dir() {
+    return fs::path(g_get_user_data_dir())/"digital-darkroom"/"presets";
+}
+fs::path preset_path(const std::string& name) {
+    if(name.empty() || name.size()>96 || !g_utf8_validate(name.data(),name.size(),nullptr) ||
+       name.find_first_of("/\\\n\r\t")!=std::string::npos || name=="." || name==".." ||
+       name.find_first_not_of(' ')==std::string::npos)
+        throw std::runtime_error("請輸入有效預設名稱（最多 96 位元組，不含路徑）");
+    return preset_dir()/(name+".ddpreset");
+}
+}
+
+std::vector<std::string> preset_names() {
+    std::vector<std::string> names;
+    if(fs::exists(preset_dir()))
+        for(const auto& entry:fs::directory_iterator(preset_dir())) {
+            if(entry.is_symlink() || !entry.is_regular_file() || entry.path().extension()!=".ddpreset") continue;
+            auto name=entry.path().stem().string();
+            if(g_utf8_validate(name.c_str(),-1,nullptr)) names.push_back(name);
+        }
+    std::sort(names.begin(),names.end());
+    return names;
+}
+
+void save_preset(const std::string& name,const dd::Edits& src) {
+    if(!src.v3 || !src.modern) throw std::runtime_error("請先升級顯影");
+    Session s;
+    s.recipe=preset_path(name);
+    s.lock=std::make_shared<RecipeLock>(s.recipe);
+    if(fs::exists(s.recipe) || fs::is_symlink(s.recipe)) throw std::runtime_error("預設已存在，請換個名稱");
+    s.edits=apply_look(src,{});
+    if(!save_edits(s)) throw std::runtime_error("無法儲存預設");
+}
+
+dd::Edits load_preset(const std::string& name) {
+    auto path=preset_path(name);
+    if(fs::is_symlink(path)) throw std::runtime_error("預設路徑無效");
+    auto e=read_settings(path);
+    if(!e.v3 || !e.modern) throw std::runtime_error("預設版本不相容");
+    return e;
+}
+
+void delete_preset(const std::string& name,const dd::Edits& expected) {
+    auto path=preset_path(name);
+    RecipeLock lock(path);
+    if(load_preset(name)!=expected) throw std::runtime_error("預設已變更，請重新確認");
+    if(fs::is_symlink(path) || !fs::is_regular_file(path) || !fs::remove(path))
+        throw std::runtime_error("無法移除預設");
 }

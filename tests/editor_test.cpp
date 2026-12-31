@@ -34,6 +34,24 @@ int main() {
     ui.sample(-1,-1);
     require(ui.picked==-1,"stale HSL sample outside image");
     ui.picker=-1;
+    const int canvas_width=gtk_widget_get_width(ui.canvas);
+    save_preset(std::string(90,'W'),ui.photo.edits);
+    ui.presets.reload();
+    for(int tab:{6,7,1,2,3,4,5,0}) {
+        ui.tab=tab;
+        ui.show_page();
+        for(int i=0;i<40;++i) {
+            while(g_main_context_iteration(nullptr,FALSE)) {}
+            g_usleep(1000);
+        }
+        require(gtk_widget_get_width(ui.canvas)==canvas_width,"switching tools shifted photo");
+        require(gtk_widget_get_width(ui.panel)<=gtk_widget_get_width(ui.scroll),"sidebar clipped");
+    }
+    ui.library.rate(5); ui.library.flag(1);
+    ui.library.filter(4,1,false);
+    require(ui.film.visible==std::vector<size_t>{1},"filter filmstrip");
+    ui.library.clear_filters();
+    require(ui.film.visible.size()==4,"reset filmstrip filter");
     auto original=ui.view.after.pixels;
     auto change=ui.photo.edits; change.exposure=2;
     ui.edit(change,0);
@@ -95,6 +113,10 @@ int main() {
     ui.write(dir/"edited.jpg",dd::Format::jpeg); finish();
     auto result=dd::load_jpeg(dir/"edited.jpg");
     require(result.width==result.height && result.width>0,"square export after straightening");
+    ui.library.filter(5,1,false);
+    ui.start_batch(dir);
+    finish();
+    require(fs::exists(dir/"0001-a.jpg") && !fs::exists(dir/"0002-b.jpg"),"filtered batch");
     gtk_window_destroy(GTK_WINDOW(ui.window));
     g_object_unref(app);
     fs::remove_all(dir);

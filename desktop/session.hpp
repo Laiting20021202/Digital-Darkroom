@@ -44,3 +44,16 @@ inline int effect_min(int i) { return i==4 || i==5 ? 0 : -100; }
 void prepare_preview(Session& photo, bool v3);
 Session open_photo(const std::filesystem::path& path, const Session* current=nullptr);
 bool save_edits(const Session& photo);
+
+std::vector<std::string> preset_names();
+void save_preset(const std::string& name,const dd::Edits& src);
+dd::Edits load_preset(const std::string& name);
+void delete_preset(const std::string& name,const dd::Edits& expected);
+
+inline dd::Edits apply_look(dd::Edits src,const dd::Edits& dst) {
+    src.geometry=dst.geometry;
+    src.locals=dst.locals;
+    src.defringe=dst.defringe;
+    src.shading=dst.shading;
+    return src;
+}

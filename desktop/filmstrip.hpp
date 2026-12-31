@@ -51,6 +51,38 @@ struct Filmstrip {
         return first;
     }
 
+    std::vector<size_t> visible;
+    bool included(size_t i) const {
+        return i<tiles.size() && gtk_widget_get_visible(tiles[i].button);
+    }
+    size_t neighbor(size_t from,int delta) const {
+        if(delta<0) {
+            auto it=std::lower_bound(visible.begin(),visible.end(),from);
+            return it==visible.begin()?none:*std::prev(it);
+        }
+        auto it=std::upper_bound(visible.begin(),visible.end(),from);
+        return it==visible.end()?none:*it;
+    }
+    template<class Catalog>
+    void filter(const Catalog& library) {
+        visible.clear();
+        for(size_t i=0;i<tiles.size();++i) {
+            bool show=library.matches(paths[i]);
+            gtk_widget_set_visible(tiles[i].button,show);
+            if(show) visible.push_back(i);
+            auto mark=library.mark(paths[i]);
+            std::string tag=mark.flag>0?"⚑ ":mark.flag<0?"× ":"";
+            if(mark.stars) tag+=std::to_string(mark.stars)+"★";
+            gtk_label_set_text(GTK_LABEL(tiles[i].tag),tag.c_str());
+            gtk_widget_set_visible(tiles[i].tag,!tag.empty());
+        }
+        if(tick && !included(selected)) {
+            gtk_widget_remove_tick_callback(widget,tick);
+            tick=0;
+        }
+        window_changed();
+    }
+
     void mark(size_t index, const Session& photo) {
         if (index >= tiles.size()) return;
         auto& tile = tiles[index];
@@ -59,7 +91,7 @@ struct Filmstrip {
             selected = index;
             gtk_widget_add_css_class(tile.button, "selected");
             // Newly appended buttons get their coordinates on the next GTK layout.
-            if (!tick) tick = gtk_widget_add_tick_callback(widget, reveal, this, nullptr);
+            if (!tick && included(selected)) tick = gtk_widget_add_tick_callback(widget, reveal, this, nullptr);
         }
         gtk_widget_set_visible(tile.badge, photo.edits != photo.baseline);
         if (photo.small.rgb.empty()) return;
@@ -80,8 +112,8 @@ struct Filmstrip {
 private:
     static constexpr size_t none = size_t(-1);
     struct Tile {
-        GtkWidget *button, *number, *picture, *badge;
-        bool attempted=false;
+        GtkWidget *button, *number, *picture, *badge, *tag;
+        bool attempted=false, in_window=false;
         void show(GdkPixbuf* pixels) {
             gtk_picture_set_pixbuf(GTK_PICTURE(picture), pixels);
             gtk_widget_set_visible(number, FALSE);
@@ -92,7 +124,7 @@ private:
     std::vector<Tile> tiles;
     std::unordered_map<std::filesystem::path, size_t> indices;
     std::function<void(size_t)> on_select;
-    size_t selected=none, next=0, first=0, last=0, decoding=none;
+    size_t selected=none, next=0, last=0, decoding=none;
     guint tick = 0;
     bool loading = false;
 
@@ -132,13 +164,20 @@ private:
         gtk_widget_set_valign(badge, GTK_ALIGN_END);
         gtk_widget_set_visible(badge, FALSE);
         gtk_overlay_add_overlay(GTK_OVERLAY(overlay), badge);
+        auto* tag=gtk_label_new("");
+        gtk_widget_add_css_class(tag,"film-tag");
+        gtk_widget_set_halign(tag,GTK_ALIGN_START);
+        gtk_widget_set_valign(tag,GTK_ALIGN_END);
+        gtk_widget_set_visible(tag,FALSE);
+        gtk_overlay_add_overlay(GTK_OVERLAY(overlay),tag);
         gtk_button_set_child(GTK_BUTTON(button), overlay);
         gtk_box_append(GTK_BOX(row), button);
         g_object_set_data(G_OBJECT(button), "index", GSIZE_TO_POINTER(index));
         g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* b, Filmstrip* self) {
             self->on_select(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(b), "index")));
         }), this);
-        tiles.push_back({button, number, picture, badge});
+        tiles.push_back({button, number, picture, badge, tag});
+        visible.push_back(index);
     }
 
     // Only one thumbnail is decoded at a time. No Session, widget or path-vector
@@ -191,7 +230,7 @@ private:
         auto* pixels = static_cast<GdkPixbuf*>(g_task_propagate_pointer(task, nullptr));
         auto& tile = self->tiles[self->decoding];
         if (pixels) {
-            if (!tile.ready() && self->decoding>=self->first && self->decoding<self->last) tile.show(pixels); // Never replace a developed preview.
+            if (!tile.ready() && self->warm(self->decoding)) tile.show(pixels); // Never replace a developed preview.
             g_object_unref(pixels);
         }
         self->load_next();
@@ -200,28 +239,35 @@ private:
 
     // Keep one screen on either side warm. Drop textures, not edit history,
     // when the strip scrolls past them. Numbered placeholders stay selectable.
+    bool warm(size_t i) const {
+        return i<tiles.size() && tiles[i].in_window;
+    }
+    std::vector<size_t> window;
     void window_changed() {
         auto* a=scroll();
         const double page=std::max(1.,gtk_adjustment_get_page_size(a));
-        const double pitch=tiles.empty()?92.:std::max(80.,(gtk_adjustment_get_upper(a)-18)/tiles.size());
-        const size_t start=size_t(std::max(0.,gtk_adjustment_get_value(a)-page)/pitch);
-        const size_t end=std::min(tiles.size(),start+std::min<size_t>(192,3*size_t(page/pitch)+8));
-        for(size_t i=first;i<last;++i) if((i<start || i>=end) && i!=selected) {
+        const double pitch=visible.empty()?92.:std::max(80.,(gtk_adjustment_get_upper(a)-18)/visible.size());
+        const size_t start=std::min(visible.size(),size_t(std::max(0.,gtk_adjustment_get_value(a)-page)/pitch));
+        const size_t end=std::min(visible.size(),start+std::min<size_t>(192,3*size_t(page/pitch)+8));
+        for(auto i:window) tiles[i].in_window=false;
+        for(size_t k=start;k<end;++k) tiles[visible[k]].in_window=true;
+        for(auto i:window) if(!warm(i) && i!=selected) {
             auto& t=tiles[i];
             gtk_picture_set_paintable(GTK_PICTURE(t.picture),nullptr);
             gtk_widget_set_visible(t.number,TRUE);
             t.attempted=false;
         }
-        next=first=start; last=end;
+        window.assign(visible.begin()+start,visible.begin()+end);
+        next=0; last=window.size();
         if(!loading) load_next();
     }
 
     void load_next() {
-        while(next<last && (tiles[next].attempted || tiles[next].ready())) ++next;
+        while(next<last && (tiles[window[next]].attempted || tiles[window[next]].ready())) ++next;
         loading=next<last;
         if (!loading) return;
         auto* task = g_task_new(nullptr, nullptr, completed, this);
-        decoding=next++;
+        decoding=window[next++];
         tiles[decoding].attempted=true;
         g_task_set_task_data(task, new Job(paths[decoding], widget),
                              [](gpointer p) { delete static_cast<Job*>(p); });

@@ -6,6 +6,7 @@ window.darkroom { background: #121416; color: #edf0f2; font: 14px "Noto Sans CJK
 .darkroom .brand { font-size: 17px; font-weight: 700; letter-spacing: 1px; }
 .darkroom .muted { color: #adb7be; font-size: 12px; }
 .darkroom .file { color: #e0e5e8; font-size: 13px; font-weight: 500; }
+.darkroom .film-tag { color: #fff3c5; background: rgba(12,14,16,.8); padding: 1px 4px; border-radius: 5px; font-size: 11px; }
 .darkroom .foot { padding: 5px 16px; background: #1b1e21; border-top: 1px solid #33383c; }
 .darkroom button {
   color: #f0f4f6; background: linear-gradient(to bottom, rgba(255,255,255,.115), rgba(255,255,255,.06));

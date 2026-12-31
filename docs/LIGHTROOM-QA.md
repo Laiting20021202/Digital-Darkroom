@@ -2,6 +2,12 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。本輪依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.6.0 · 2026-12-31
+
+- 複驗前版的 14 像素偏移。原先第一次切入效果頁側欄分隔由 1016 移至 1043，修正後 Canon 在 100% 由基本切效果、預設及儲存預設，分隔維持 1015，抽查相片區位移及像素差均為零。
+- 實際操作 Ctrl+0–5 星等、X/U/P 旗標、建立相簿與 5 星交集，兩張篩成一張，JPEG 輸出單一 5034×3273 成品。Canon 調色預設套到 Sony 時保留目的照片的取景，不帶入來源的局部或鏡頭補償。
+- 相簿只存原檔位置和標記，批次涵蓋篩選後所有檔案。刪除相簿不刪照片。雲端同步、跨裝置自動重連與人臉分類未提供。
+
 ## 0.5.0 · 2026-12-31
 
 - 實際拖曳八個效果，進出裁切再旋轉，畸變仍為 +38。另以 Canon CR2 同開八種調整、裁切、放射曝光 +1.74 與仿製，重開配方位元一致，100% 的 940×580 區域像素完全相同，顆粒不會在重開時亂跳。

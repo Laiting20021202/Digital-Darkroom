@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "batch.hpp"
 #include <glib.h>
 #include <fstream>
 #include <stdexcept>
@@ -34,6 +35,27 @@ int main() {
         first.edits.curves[2][3]=.55f;
         first.edits.hsl[7]={10,-33,23};
         require(save_edits(first));
+        save_preset("山景",first.edits);
+        auto style=load_preset("山景");
+        require(style==apply_look(first.edits,{}) && style.locals.empty() && style.geometry==dd::Geometry{});
+        require(preset_names()==std::vector<std::string>{"山景"});
+        try { save_preset("山景",{}); return 1; } catch(const std::runtime_error&) {}
+        try { save_preset("../別名",{}); return 1; } catch(const std::runtime_error&) {}
+        delete_preset("山景",style);
+        save_preset("山景",{});
+        try { delete_preset("山景",style); return 1; } catch(const std::runtime_error&) {}
+        require(load_preset("山景")==dd::Edits{});
+        delete_preset("山景",{});
+        require(preset_names().empty());
+        Batch batch;
+        auto r=batch.run({source,dir/"bad.jpg",copy},first,dir,dd::Format::jpeg,true);
+        require(r.done==2 && r.failed==1 && batch.completed==3);
+        require(fs::exists(dir/"0001-local.jpg") && fs::exists(dir/"0003-other.jpg"));
+        r=batch.run({source},first,dir,dd::Format::jpeg,false);
+        require(!r.done && r.failed==1);
+        batch.cancel=true;
+        r=batch.run({source},first,dir,dd::Format::tiff16,false);
+        require(!r.done && !r.failed);
         try { open_photo(copy); return 1; } catch(const std::runtime_error&) {}
         auto same=open_photo(copy,&first);
         require(same.edits==first.edits);
