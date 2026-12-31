@@ -1,6 +1,6 @@
 # 開發紀錄與跨機交接
 
-更新於 2026-12-31。基準版本為 0.14.0，主分支為 `main`。先在 Ubuntu 實用驗收，得到使用者確認之後，才以 Mac 建立 iPad 版本。優先讓兩個平台共用演算法與驗收樣本。
+更新於 2026-12-31。基準版本為 0.15.0，主分支為 `main`。先在 Ubuntu 實用驗收，得到使用者確認之後，才以 Mac 建立 iPad 版本。優先讓兩個平台共用演算法與驗收樣本。
 
 ## 接手時先做的事
 
@@ -16,7 +16,7 @@
 ```bash
 git clone https://github.com/Laiting20021202/Digital-Darkroom.git
 cd Digital-Darkroom
-brew install cmake ninja pkgconf libraw jpeg-turbo libtiff little-cms2
+brew install cmake ninja pkgconf libraw jpeg-turbo libtiff little-cms2 libpng libexif pango
 export CMAKE_PREFIX_PATH="$(brew --prefix jpeg-turbo):$(brew --prefix)"
 cmake -S . -B build-core -G Ninja -DCMAKE_BUILD_TYPE=Release -DDD_BUILD_DESKTOP=OFF
 cmake --build build-core --parallel 3
@@ -34,10 +34,21 @@ ctest --test-dir build-core --output-on-failure
 | [core/render.cpp](../core/render.cpp) | 線性縮圖、曝光估計、亮暗部與色彩調整、sRGB 編碼、八色混色和四條曲線 |
 | [core/geometry.cpp](../core/geometry.cpp) | 依有效影像方向計算旋轉、拉直和裁切。render_span 只取可見部分，render_row 輸出整列，兩者共用 develop_span |
 | [core/codecs.cpp](../core/codecs.cpp) | JPEG 輸入、ICC、EXIF 方向、JPEG / 16-bit、32-bit TIFF 逐列輸出、ICC 轉換與降尺寸。暫存檔和目標同一目錄，發布成品時禁止覆蓋 |
+| [core/formats.cpp](../core/formats.cpp) | PNG 與連續掃描列 TIFF 的位深、方向、ICC 及透明處理 |
+| [core/metadata.cpp](../core/metadata.cpp) | 讀取和選擇性建立 EXIF、GPS 與文字資料 |
+| [core/delivery.cpp](../core/delivery.cpp) | 文字及 PNG 浮水印、HDR 分佈統計 |
 | [desktop](../desktop) | GTK 操作、預覽及前後比較、直方圖、非同步讀寫、使用者目錄與檔案鎖。iPad 不應連結本模組 |
 | [tests](../tests) | RAW、色彩與預覽、編解碼、編輯儲存及原像素顯示測試 |
 
 0.2.0 的相片在記憶體中佔用約 12 bytes/像素，另有解碼器、快取與畫布開銷。逐列輸出只控制輸出暫存，沒有解決整張 RAW 解碼與完整浮點影像所需的記憶體。大檔及不同 RAM 壓力的量測仍是下一個技術關卡。
+
+## 0.15.0 · 2026-12-31 · Ubuntu 預覽版
+
+核心新增 libpng、libexif 和 PangoCairo。Ubuntu 依 README 安裝依賴，Mac 僅驗證無 GTK 的核心。文字排版和浮水印疊合可離屏運作，批次逐檔處理。讀一般 TIFF 禁止整檔映射，RAW 或 DNG 的內嵌預覽不作為正式解碼結果。讀入大型已顯影檔仍需完整的浮點 RGB。原始檔複本保留全部來源資訊，編輯後成品只寫入使用者允許的中繼資料，兩種輸出都不覆寫。
+
+延伸色階分佈圖在預覽工作執行緒由長邊 320 像素的全圖縮圖估算，右半顯示參考白以上 0 至 4 EV。切換 SDR 檢視不寫入編輯。Ubuntu glibc 將大型分配與回收門檻固定在 512 KiB，限制三個配置區，尊重既有環境變數。這項設定僅在 Linux 應用進入點啟用。
+
+完整對照見 [93 項清單](lightroom-matrix.csv) 最後一欄。未實作語意遮色片、AI 降噪、鏡頭模糊、三組重設快速鍵、獨立軟打樣、直接相機連線與進階格式。實體觸控、標準色卡、Lightroom 同圖盲評、實體 HDR 及大於 45 MP 實拍仍待驗。iPad 應用尚未開始。
 
 ## 0.14.0 · 2026-12-31 · Ubuntu 預覽版
 

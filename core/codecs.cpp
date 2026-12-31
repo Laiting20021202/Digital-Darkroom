@@ -1,4 +1,5 @@
 #include "image.hpp"
+#include "metadata.hpp"
 #include "tone.hpp"
 
 #include <algorithm>
@@ -185,6 +186,8 @@ struct Export {
     Size source, size;
     std::vector<unsigned char> profile;
     Transform transform{nullptr, cmsDeleteTransform};
+    Metadata fields;
+    WatermarkOverlay overlay;
 
     Export(const Image& image, const Edits& edits, const ExportOptions& options)
         : image(image), edits(edits), options(options), source(output_size(image, edits.geometry)), size(source) {
@@ -200,6 +203,9 @@ struct Export {
             };
             size = {scale(source.width), scale(source.height)};
         }
+        if(options.sharpen<0 || options.sharpen>3) throw std::runtime_error("輸出銳利化強度無效");
+        fields=metadata::selected(image,options);
+        overlay=watermark_overlay(size.width,size.height,options.watermark);
         auto dest = make_profile(options.space, linear);
         profile = profile_bytes(dest.get());
         if (options.space != Space::srgb) {
@@ -236,7 +242,7 @@ struct Export {
                 }
                 emit(y,encoded.data());
             };
-            return resize<float>(render,write);
+            return finish<float>(render,write);
         }
         auto render = [&](int y,T* p) {
             if constexpr (hdr) render_hdr_row(image, edits, y, p);
@@ -246,7 +252,52 @@ struct Export {
             if (transform) cmsDoTransform(transform.get(), pixels, pixels, size.width);
             emit(y, pixels);
         };
-        resize<T>(render,write);
+        finish<T>(render,write);
+    }
+
+    // Four-neighbour output sharpening uses only three retained scanlines.
+    // Blend the watermark after sharpening, in linear light, before ICC.
+    template<class T,class Render,class Write>
+    void finish(Render render,Write write) const {
+        if(!options.sharpen && overlay.rgba.empty()) return resize<T>(render,write);
+        constexpr bool linear=std::is_same_v<T,float>;
+        auto decode=[](T v)->float {
+            if constexpr(linear) return v;
+            else return inverse_srgb(v);
+        };
+        auto encode=[](float v)->T {
+            if constexpr(linear) return v;
+            else return encode_srgb(v);
+        };
+        std::vector<T> previous,current,adjusted(3*size.width);
+        auto row=[&](int y,const T* top,const T* p,const T* bottom) {
+            for(int x=0;x<size.width;++x) {
+                auto* dst=adjusted.data()+3*x;
+                const std::uint8_t* ink=nullptr;
+                if(x>=overlay.x && x<overlay.x+overlay.width && y>=overlay.y && y<overlay.y+overlay.height)
+                    ink=&overlay.rgba[4*((y-overlay.y)*overlay.width+x-overlay.x)];
+                for(int k=0;k<3;++k) {
+                    int i=3*x+k;
+                    float v=decode(p[i]);
+                    if(options.sharpen) {
+                        float mean=.25f*(decode(top[i])+decode(bottom[i])+decode(p[x?i-3:i])+
+                            decode(p[x+1<size.width?i+3:i]));
+                        float delta=v-mean;
+                        v+=.23f*options.sharpen*delta/(1+std::abs(delta)*5);
+                    }
+                    if(ink) v=std::lerp(v,float(inverse_srgb(257*ink[k])),ink[3]/255.f);
+                    dst[k]=encode(v);
+                }
+            }
+            write(y,adjusted.data());
+        };
+        resize<T>(render,[&](int y,T* next) {
+            if(!options.sharpen) {row(y,next,next,next);return;}
+            if(y) row(y-1,y>1?previous.data():current.data(),current.data(),next);
+            previous.swap(current);
+            current.assign(next,next+size.width*3);
+        });
+        if(options.sharpen) row(size.height-1,previous.empty()?current.data():previous.data(),current.data(),current.data());
     }
 
     template<class T,class Render,class Write>
@@ -309,6 +360,10 @@ void write_jpeg(FILE* file, const Export& job) {
     enc.error.call([&] { jpeg_set_quality(&c, job.options.quality, TRUE); });
     c.comp_info[0].h_samp_factor = c.comp_info[0].v_samp_factor = 1;
     enc.error.call([&] { jpeg_start_compress(&c, TRUE); });
+    auto metadata_bytes=metadata::exif(job.fields);
+    if(!metadata_bytes.empty()) enc.error.call([&] {
+        jpeg_write_marker(&c,JPEG_APP0+1,metadata_bytes.data(),unsigned(metadata_bytes.size()));
+    });
     enc.error.call([&] { jpeg_write_icc_profile(&c, profile.data(), static_cast<unsigned>(profile.size())); });
     std::vector<JSAMPLE> bytes(size.width * 3u);
     JSAMPROW pixels = bytes.data();
@@ -326,6 +381,7 @@ void write_tiff(int fd, const Export& job) {
     // TIFFCleanup releases the encoder but leaves the descriptor with the caller.
     std::unique_ptr<TIFF, decltype(&TIFFCleanup)> t(TIFFFdOpen(fd, "export", "w"), TIFFCleanup);
     if (!t) throw std::runtime_error("無法建立 TIFF");
+    metadata::write_tiff(t.get(),job.fields);
     auto set = [&](auto tag, auto... value) {
         if (!TIFFSetField(t.get(), tag, value...)) throw std::runtime_error("TIFF 標籤寫入失敗");
     };
@@ -381,6 +437,14 @@ Image load_jpeg(const std::filesystem::path& path,bool wide) {
     dec.error.call([&] { jpeg_start_decompress(&c); });
     Image image{w, h, {}};
     image.wide_decode=wide;
+    image.input=Input::jpeg;
+    for(auto* m=c.marker_list;m;m=m->next) if(m->marker==JPEG_APP0+1 && m->data_length>=6 &&
+        !std::memcmp(m->data,"Exif\0\0",6)) {
+        image.metadata=metadata::read_exif(m->data,m->data_length);
+        break;
+    }
+    image.camera.model=image.metadata.model; image.camera.lens=image.metadata.lens;
+    image.camera.focal=image.metadata.focal; image.camera.aperture=image.metadata.aperture;
     if (rotation >= 5) std::swap(image.width, image.height);
     image.rgb.resize(std::size_t(w) * h * 3);
     std::vector<JSAMPLE> bytes(w * c.output_components);
@@ -408,13 +472,9 @@ void export_image(const Image& image, const Edits& edits,
     export_image(image, edits, path, ExportOptions{.format = format, .compress = false});
 }
 
-void export_image(const Image& image, const Edits& edits,
-                  const std::filesystem::path& path, const ExportOptions& options) {
-    if (image.width <= 0 || image.height <= 0 ||
-        (!image.raw && std::uint64_t(image.width) * image.height * 3 != image.rgb.size()))
-        throw std::runtime_error("影像資料不完整");
-    if (std::filesystem::exists(path)) throw std::runtime_error("檔案已存在，請另選檔名");
-    const Export job(image, edits, options);
+template<class Write>
+static void publish(const std::filesystem::path& path,Write write) {
+    if(std::filesystem::exists(path)) throw std::runtime_error("檔案已存在，請另選檔名");
     auto temp = (path.parent_path() / ".dd-export-XXXXXX").string();
     const int fd = mkstemp(temp.data());
     if (fd < 0) io_error("無法建立暫存檔");
@@ -427,8 +487,7 @@ void export_image(const Image& image, const Edits& edits,
         close(fd);
         io_error("無法開啟暫存檔");
     }
-    if (options.format == Format::jpeg) write_jpeg(file.get(), job);
-    else write_tiff(fd, job);
+    write(file.get(),fd);
     if (std::fflush(file.get()) || fsync(fd) || std::fclose(file.release()))
         io_error("無法完整儲存檔案");
     // Enforce no-replace at publication time, including concurrent exports and dangling links.
@@ -440,5 +499,28 @@ void export_image(const Image& image, const Edits& edits,
     if (link(temp.c_str(), path.c_str()))
 #endif
         io_error("無法建立輸出檔案");
+}
+void copy_original(const std::filesystem::path& source,const std::filesystem::path& path) {
+    if(!std::filesystem::is_regular_file(source)) throw std::runtime_error("請選擇本機原始檔案");
+    File input(std::fopen(source.c_str(),"rb"),std::fclose);
+    if(!input) io_error("無法讀取來源檔");
+    publish(path,[&](FILE* out,int) {
+        std::array<unsigned char,65536> bytes;
+        while(auto n=std::fread(bytes.data(),1,bytes.size(),input.get()))
+            if(std::fwrite(bytes.data(),1,n,out)!=n) io_error("無法完整寫入複本");
+        if(std::ferror(input.get())) io_error("無法完整讀取原始檔");
+    });
+}
+
+void export_image(const Image& image, const Edits& edits,
+                  const std::filesystem::path& path, const ExportOptions& options) {
+    if (image.width <= 0 || image.height <= 0 ||
+        (!image.raw && std::uint64_t(image.width) * image.height * 3 != image.rgb.size()))
+        throw std::runtime_error("影像資料不完整");
+    publish(path,[&](FILE* file,int fd) {
+        const Export job(image,edits,options);
+        if(options.format==Format::jpeg) write_jpeg(file,job);
+        else write_tiff(fd,job);
+    });
 }
 } // namespace dd

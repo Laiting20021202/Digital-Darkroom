@@ -2,6 +2,16 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.15.0 · 2026-12-31 · Ubuntu 預覽版
+
+Ubuntu Release 15/15 與不建 GTK 的核心 9/9 通過。兩個 Ubuntu 建置目錄的最終執行檔雜湊相符，DEB 打包通過。測試者在格點選 B、C 後按 Shift+E，修正了 E 誤回編輯和摘要誤顯示 A 尺寸。複驗只輸出 Canon 5634×3752、Nikon 4284×2844，兩張預設無 GPS。單張原始檔複本雜湊一致，HDR 和 SDR 可逆，測試位置與文字浮水印依選項輸出。最終候選 81ac9732 在文字欄聚焦後以 xdotool 連捲可到 JPEG 按鈕並實際輸出，另一種無間隔 XTest 注入未見反應，未驗實體觸控板。
+
+Sony 6024×4024、Canon 5634×3752、Nikon 4284×2844 逐機輸出全尺寸 P3 JPEG、16 位元 P3 TIFF、32 位元線性 P3 TIFF。OpenCV 檢查九檔尺寸與型別、Pillow 和獨立 IFD 解析檢查 ICC 與 GPS，九檔本程式重新讀入成功。32 位元峰值約 4.035、8、8，均無非有限值。用測試座標驗證只有三份允許位置的 16 位元成品帶 GPS。
+
+針對此組 RAW，無 GTK 的單次開啟、1600 預覽與三次輸出最高 104.19 MiB。三機輪開兩次 Session 峰值 179 MiB。改用循序 TIFF 讀取後，Sony 32 位元成品重新讀入從 500640 降到 315008 KiB。這些資料與 GUI 測試分開量測。
+
+在 1360×860、Cairo、Xvfb 未啟用 GLX，三 RAW、三 JPEG、三 PNG 往返 20 輪共 320 次。相同來源下比較記憶體調整前後的 v0.15 候選建置 78f2127b 和 e282367a，峰值從 508.34 降至 319.79 MiB，最後十輪同一張的常駐量為 233.86–234.15 MiB。九份來源雜湊相符。兩次全流程耗時含操作等待為 79.12 與 83.74 秒。後續變更為匯出面板文字及捲動處理，未將此數字當成所有硬體的保證。
+
 ## 0.14.0 · 2026-12-31 · Ubuntu 預覽版
 
 測試者在實際 Ubuntu 視窗驗證 Ctrl 點選和長按多選。A 複製到 B、D，僅兩張更新，B 和 D 都有變更前版本，C 沒有配方，A 保持不變。V 版本和 K 資訊已開啟，850×520 亦可多選。13/13 CTest 和 DEB 通過，包含取消、內容複本、鎖定、異版、貼上範圍與損毀快取。未模擬實際斷電。

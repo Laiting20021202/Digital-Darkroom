@@ -223,7 +223,7 @@ static fs::path camera_file(const std::string& model) {
 }
 
 bool save_camera_default(const Session& s) {
-    if(s.jpeg || s.original.camera.model.empty() || s.edits.process<10) return false;
+    if(!s.original.raw || s.original.camera.model.empty() || s.edits.process<10) return false;
     auto path=camera_file(s.original.camera.model);
     if(g_mkdir_with_parents(path.parent_path().c_str(),0700)) return false;
     KeyFile f(g_key_file_new(),g_key_file_unref);
@@ -260,9 +260,9 @@ Session open_photo(const fs::path& path, const Session* current) {
     if(saved) s.edits=read_settings(s.recipe);
     else s.edits.process=latest_process;
     s.legacy=saved && s.edits.process<latest_process;
-    s.original=s.jpeg ? dd::load_jpeg(path,s.edits.process>=11) : dd::open_raw(path);
+    s.original=dd::load_image(path,s.edits.process>=11);
     prepare_preview(s,s.edits);
-    if(!saved && !s.original.camera.model.empty()) {
+    if(!saved && s.original.raw && !s.original.camera.model.empty()) {
         auto path=camera_file(s.original.camera.model);
         KeyFile f(g_key_file_new(),g_key_file_unref);
         if(g_key_file_load_from_file(f.get(),path.c_str(),G_KEY_FILE_NONE,nullptr)) {
@@ -292,7 +292,7 @@ void prepare_preview(Session& s,const dd::Edits& edits) {
     s.baseline.v3=edits.v3;
     s.baseline.modern=edits.modern;
     s.baseline.process=edits.process;
-    if(!s.jpeg) {
+    if(s.original.raw) {
         s.baseline.exposure=dd::auto_exposure(s.small);
         s.baseline.highlights=-15;
     }

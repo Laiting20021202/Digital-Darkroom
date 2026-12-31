@@ -1,6 +1,16 @@
 #include "editor.hpp"
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 int main(int argc,char** argv) {
+#if defined(__GLIBC__)
+    // Large preview allocations must not make glibc retain a high-water heap
+    // in every asynchronous decoder. Keep this policy out of the shared core.
+    if(!g_getenv("MALLOC_MMAP_THRESHOLD_")) mallopt(M_MMAP_THRESHOLD,512*1024);
+    if(!g_getenv("MALLOC_TRIM_THRESHOLD_")) mallopt(M_TRIM_THRESHOLD,512*1024);
+    if(!g_getenv("MALLOC_ARENA_MAX")) mallopt(M_ARENA_MAX,3);
+#endif
     // GTK may initialize a GL context even with the software renderer.
     g_setenv("GSK_RENDERER","cairo",FALSE);
     g_setenv("GDK_DISABLE","gl,vulkan",FALSE);

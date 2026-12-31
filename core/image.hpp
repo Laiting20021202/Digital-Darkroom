@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <vector>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace dd {
@@ -20,6 +21,15 @@ struct Camera {
     std::array<float,3> white{1,1,1};
 };
 
+struct Metadata {
+    std::string title,description,copyright,keywords,make,model,lens,date;
+    double latitude=0,longitude=0;
+    bool gps=false;
+    float focal=0,aperture=0,shutter=0,iso=0;
+};
+
+enum class Input { raw,jpeg,png,tiff };
+
 // Interleaved, scene-linear sRGB (D65). Keep highlight headroom until output.
 struct Image {
     int width = 0, height = 0;
@@ -27,6 +37,8 @@ struct Image {
     std::shared_ptr<const RawSource> raw{};
     Camera camera{};
     bool wide_decode=false;
+    Metadata metadata{};
+    Input input=Input::raw;
 };
 
 struct Hsl {
@@ -127,14 +139,42 @@ bool analyze_aberration(const Image& small,Edits& e);
 
 enum class Format { jpeg, tiff16, tiff32 };
 enum class Space { srgb, p3, adobe };
+struct Watermark {
+    std::string text;
+    int anchor=8;
+    float size=5,offset_x=3,offset_y=3,opacity=70;
+    std::filesystem::path image;
+};
+
+struct WatermarkOverlay {
+    int x=0,y=0,width=0,height=0;
+    std::vector<std::uint8_t> rgba;
+};
+
+struct HdrHistogram {
+    std::array<std::uint64_t,256> bins{};
+    std::uint64_t pixels=0,above_white=0,clipped=0;
+    float peak=0;
+};
+
 struct ExportOptions {
     Format format = Format::jpeg;
     Space space = Space::srgb;
     int quality = 95;
     int max_edge = 0;
     bool compress = true;
+    Watermark watermark{};
+    int sharpen=0;
+    bool include_copyright=false,include_capture=false,include_gps=false,include_description=false;
+    std::optional<Metadata> metadata{};
 };
 
+Image load_image(const std::filesystem::path& path,bool wide=true);
+Image load_tiff(const std::filesystem::path& path);
+Image load_png(const std::filesystem::path& path);
+WatermarkOverlay watermark_overlay(int width,int height,const Watermark& mark);
+HdrHistogram hdr_histogram(const Image& small,const Edits& e);
+void copy_original(const std::filesystem::path& source,const std::filesystem::path& dest);
 Image load_raw(const std::filesystem::path& path);
 Image open_raw(const std::filesystem::path& path);
 Image raw_preview(const Image& image,int longest_edge,bool v3,bool recover=false);

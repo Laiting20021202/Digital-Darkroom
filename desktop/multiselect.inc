@@ -57,8 +57,7 @@ void pick_controls(GtkWidget* head) {
     }),this,"compact");
     button(selection_bar,nullptr,"匯出為","僅匯出所選相片",G_CALLBACK(+[](GtkButton*,Editor* e){
         if(e->chosen.empty()) return;
-        e->export_selection=e->targets();
-        e->choose_batch(dd::Format::jpeg,false);
+        e->open_delivery();
     }),this,"compact");
 }
 void install_pick(GtkWidget* tile) {

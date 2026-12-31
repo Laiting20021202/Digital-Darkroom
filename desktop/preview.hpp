@@ -15,10 +15,13 @@ public:
         dd::Edits edits, baseline;
         int x=0,y=0,w=0,h=0;
         bool clipping=false,compare=false;
+        const dd::Image* meter{};
+        bool preview_sdr=false;
         bool operator==(const Job&) const = default;
     };
     struct Result {
         Frame after, before;
+        dd::HdrHistogram levels{};
         std::exception_ptr error;
     };
 private:
@@ -56,10 +59,17 @@ private:
             else std::vector<float>().swap(scene);
         }
         auto cancelled=[&]{return id!=serial.load(std::memory_order_relaxed);};
-        result.after.develop(*j.source,j.edits,j.x,j.y,j.w,j.h,j.clipping,
+        auto edits=j.edits;
+        if(j.preview_sdr) edits.hdr=false;
+        result.after.develop(*j.source,edits,j.x,j.y,j.w,j.h,j.clipping,
             cacheable ? scene.data() : nullptr,reuse,cancelled);
         if(cancelled()) return;
         if(cacheable) cached=std::move(key);
+        if(j.meter) {
+            auto probe=dd::preview(*j.meter,320);
+            if(cancelled()) return;
+            result.levels=dd::hdr_histogram(probe,j.edits);
+        }
         if(j.compare) result.before.develop(*j.source,j.baseline,j.x,j.y,j.w,j.h,false,nullptr,false,cancelled);
     }
     void loop() {

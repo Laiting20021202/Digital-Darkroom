@@ -68,9 +68,9 @@ void refresh_profiles() {
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(profile_fav),fs::exists(favorite_path(),ec));
     gtk_check_button_set_active(GTK_CHECK_BUTTON(recover),e.recover);
     gtk_widget_set_visible(recover,bool(photo.original.raw));
-    gtk_widget_set_visible(save_default,!photo.jpeg && !cam.model.empty());
+    gtk_widget_set_visible(save_default,photo.original.raw && !cam.model.empty());
     look_amount.set(e.look_amount,100);
     gtk_widget_set_visible(look_amount.row,e.look==dd::Look::color);
-    text(camera_status,photo.jpeg?"已顯影影像 · 相對色溫":cam.model+"  ·  "+
+    text(camera_status,!photo.original.raw?"已顯影影像 · 相對色溫":cam.model+"  ·  "+
         (cam.wb_applied?"已套用白平衡":cam.valid && cam.as_shot?"拍攝設定 · 相機白平衡":"相對白平衡"));
 }

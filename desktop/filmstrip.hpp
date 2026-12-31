@@ -226,7 +226,10 @@ private:
         unsigned char header[2];
         if (!file.read(reinterpret_cast<char*>(header), 2)) return nullptr;
         GdkPixbuf* pixels = nullptr;
-        if (header[0] == 255 && header[1] == 216) {
+        auto suffix=path.extension().string();
+        for(auto& c:suffix) c=g_ascii_tolower(c);
+        if ((header[0] == 255 && header[1] == 216) || (header[0]==137 && header[1]==80) ||
+            suffix==".tiff" || suffix==".tif") {
             pixels = gdk_pixbuf_new_from_file_at_scale(path.c_str(), 156, 104, TRUE, nullptr);
         } else {
             auto raw = std::make_unique<LibRaw>();

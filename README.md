@@ -2,7 +2,7 @@
 
 [![Build and test](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml/badge.svg)](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml)
 
-**0.14.0 · Ubuntu 預覽版**。本機多張 RAW / JPEG 匯入、無損編輯與全尺寸輸出。顯影、裁切、調色與匯出全程可用 CPU，桌面預設使用 Cairo。執行時不需要登入、網路或遠端運算。介面使用繁體中文，沒有上傳照片的功能。
+**0.15.0 · Ubuntu 預覽版**。本機多張 RAW、JPEG、PNG 和 TIFF 匯入、無損編輯與全尺寸輸出。顯影、裁切、調色與匯出全程可用 CPU，桌面預設使用 Cairo。執行時不需要登入、網路或遠端運算。介面使用繁體中文，沒有上傳照片的功能。
 
 ### 0.8.0 使用方式
 
@@ -28,13 +28,17 @@ C 開啟「裁切、旋轉和幾何」。選引導式後沿建物的水平線或
 
 相簿 → 所有相片可重開本機圖庫。Ctrl+F 搜尋，K 編輯資訊，V 建立與回看版本。Ctrl+C 先複製設定，按 G 後長按或 Ctrl 點選多張縮圖，Shift 連選，Ctrl+V 確認。Ctrl+Y 預覽先前調整，另加 Shift 包含裁切和遮色片，重做為 Ctrl+Shift+Z。相同檔案內容共用編輯紀錄。
 
+### 0.15.0 使用方式
+
+Shift+E 開「匯出為」。可選每張原尺寸、長邊上限、檔名前綴與序號、輸出銳利化、文字或 PNG 浮水印。格點多選後同樣適用。編輯成品預設不保留定位。原始檔複本會保留完整來源資訊，包含可能存在的 GPS。光線 → HDR 可檢查高於參考白的分佈及暫時預覽 SDR 顯影。
+
 ## 在 Ubuntu 開始使用
 
 支援從原始碼建置。先安裝開發套件，再從 GitHub 取得專案。
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git build-essential cmake ninja-build pkg-config libgtk-4-dev libraw-dev libjpeg-dev libtiff-dev liblcms2-dev xvfb xauth
+sudo apt-get install -y git build-essential cmake ninja-build pkg-config libgtk-4-dev libraw-dev libjpeg-dev libtiff-dev liblcms2-dev libpng-dev libexif-dev libpango1.0-dev xvfb xauth
 git clone https://github.com/Laiting20021202/Digital-Darkroom.git
 cd Digital-Darkroom
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -47,7 +51,7 @@ ctest --test-dir build --output-on-failure
 
 | 操作 | 方法 |
 |---|---|
-| 開啟 RAW 或 JPEG | Ctrl+O 多選、拖放或命令列。點縮圖或按 ← → 換片，按 / 收合膠卷。焦點在滑桿時方向鍵微調 |
+| 開啟 RAW、JPEG、TIFF 或 PNG | Ctrl+O 多選、拖放或命令列。點縮圖或按 ← → 換片，按 / 收合膠卷。焦點在滑桿時方向鍵微調 |
 | 裁切與水平校正 | 按 C。拖出範圍、移動框內或拉動邊角，選比例與 ±45° 角度。按完成或在畫布按 Enter 套用，Esc 取消 |
 | 旋轉 | Ctrl+[ 逆時針，Ctrl+] 順時針，每次 90°。加 Shift 做水平或垂直翻轉 |
 | 編修 | 曝光度、對比、亮部、陰影、白色、黑色、白平衡選擇器、色溫、色調、自然飽和度、飽和度。J 顯示輸出剪裁 |
@@ -59,7 +63,7 @@ ctest --test-dir build --output-on-failure
 | 復原和重做 | Ctrl+Z、Ctrl+Shift+Z。舊鍵位模式另可用 Ctrl+Y 重做 |
 | 分隔比較 | 按「比較」或反斜線鍵，左側為初始顯影，右側為調整結果。拖曳分隔線，Esc 返回 |
 | 檢查細節 | Ctrl++ 切換到 100%，拖曳平移。Ctrl+- 顯示完整相片 |
-| 匯出 | 右上方選 JPEG、16 位元 TIFF 或 32 位元 HDR TIFF。Ctrl+E 直接開啟 JPEG 儲存視窗 |
+| 匯出 | Shift+E 選格式、尺寸、色域和浮水印。Ctrl+S 儲存編輯後的 JPEG，Ctrl+E 也可使用 |
 
 ### 局部調整
 
@@ -84,11 +88,11 @@ ctest --test-dir build --output-on-failure
 
 ## 支援範圍與資料安全
 
-- 讀取一般 RGB / 灰階 JPEG、LibRaw 可解包且有相機校色資料的標準 Bayer RAW，以及部分三色整數 Linear DNG。檔案副檔名不能保證相容。X-Trans、浮點 DNG、特殊壓縮及部分相機模式尚未支援。解碼失敗不以內嵌 JPEG 代替。
-- CPU 顯影，採方向感知去馬賽克、相機白平衡與線性 sRGB 工作空間。色溫是相對調整值。首次開啟 RAW 自動估算曝光，預設高光 −15。調整全程固定取景，預覽最長邊 1600 像素。100% 檢視和匯出使用原始有效像素。拉直會自動內裁以免黑角，狀態列顯示裁切後的全尺寸。輸入上限 120 MP，需有足夠記憶體，尚無跨裝置效能保證。
-- JPEG 或 TIFF 均嵌入所選色域的 ICC，不複製來源 EXIF、GPS 或拍攝時間。請用新檔名，既有檔案一律不覆蓋。原始相片不改寫。
-- 最後的調整自動存入 `$XDG_DATA_HOME/digital-darkroom/edits/`，一般為 `~/.local/share/digital-darkroom/edits/`。以檔案內容識別相片，因此內容完全相同的複本共用設定。編輯期間會鎖定，結束後留下的空白鎖檔不含相片。每張最多 200 個操作狀態，在復原記憶體預算內保留目前和最近 15 張已編輯照片的歷史。重新啟動只恢復最後儲存的設定。v1、v2 保留舊顯影，可選「升級顯影」後使用新工具，第一次寫回時保留 .legacy。修改後轉為 v7，先前的程式無法讀取 v7。若需要退版，請在修改前備份使用者資料。
-- 膠卷是這次開啟的清單。初次選取前，縮圖取自 JPEG 或相機內嵌預覽，缺圖顯示編號。選取後才顯示本機顯影結果及已編輯標記。遇到無效檔案可按方向鍵跳過。
-- 搬移工作時分別備份原始檔及整個 `digital-darkroom` 使用者資料夾，包含 edits、presets 與 library.ini。相簿依本機路徑索引，換機需保留原始路徑或重新加入相簿。先關閉應用程式再還原。GitHub 只承載程式和測試，不會同步相片或個人設定。
+- 讀取一般 RGB / 灰階 JPEG、8/16 位元 PNG、連續掃描列的 RGB 或灰階 TIFF（8 位元、16 位元、32 位元浮點）、LibRaw 可解包且有相機校色資料的標準 Bayer RAW，以及部分三色整數 Linear DNG。檔案副檔名不能保證相容。X-Trans、浮點 DNG、HEIF、AVIF、JXL、分塊與分平面 TIFF 尚未列入支援。一般透明相片鋪白，作為浮水印的 PNG 保留透明度。解碼失敗不以內嵌 JPEG 代替。
+- CPU 顯影，採方向感知去馬賽克、相機白平衡與線性 sRGB 工作空間。色溫是相對調整值。首次開啟 RAW 自動估算曝光，預設亮部 −15。調整全程固定取景，預覽最長邊 1600 像素。100% 檢視和匯出使用原始有效像素。開啟限制裁切時，拉直會自動內裁以免黑角，狀態列顯示裁切後的全尺寸。輸入上限 120 MP，需有足夠記憶體，尚無跨裝置效能保證。
+- JPEG 或 TIFF 均嵌入所選色域的 ICC，預設移除拍攝資訊、位置與文字，可逐類勾選保留。原始檔複本保留所有來源資訊，包含可能存在的 GPS。請用新檔名，既有檔案一律不覆蓋。原始相片不改寫。
+- 最後的調整自動存入 `$XDG_DATA_HOME/digital-darkroom/edits/`，一般為 `~/.local/share/digital-darkroom/edits/`。以檔案內容識別相片，因此內容完全相同的複本共用設定。編輯期間會鎖定，結束後留下的空白鎖檔不含相片。每張最多 200 個操作狀態，在復原記憶體預算內保留目前和最近 15 張已編輯照片的歷史。重新啟動會載入最後的設定，也能從「版本」回復快照。舊顯影可明確升級，首次改寫舊顯影配方時會保存 .legacy。現行編輯檔格式為 13，預設顯影為 11。舊程式可能無法讀取新編輯檔。若需要退版，請在修改前備份使用者資料。
+- 底片窗格顯示這次開啟的清單，相簿 → 所有相片可重新載入本機圖庫。縮圖快取失效或不存在時會嘗試讀取檔案預覽，缺圖時顯示編號。遇到無效檔案可按方向鍵跳過。
+- 搬移工作時分別備份原始檔及整個 `digital-darkroom` 使用者資料夾，包含 edits、presets、versions、cameras、lenses 與 library.ini。相簿依本機路徑索引，換機可保留原始路徑或從「相簿 → 整理」重新連結。先關閉應用程式再還原。GitHub 只承載程式和測試，不會同步相片或個人設定。
 
-[版本紀錄](CHANGELOG.md) · [開發與跨機交接](docs/DEVELOPMENT.md) · [Lightroom 測試紀錄](docs/LIGHTROOM-QA.md) · [編譯與測試狀態](https://github.com/Laiting20021202/Digital-Darkroom/actions)
+[93 項功能、操作和測試對照](docs/lightroom-matrix.csv) · [版本紀錄](CHANGELOG.md) · [開發與跨機交接](docs/DEVELOPMENT.md) · [Lightroom 測試紀錄](docs/LIGHTROOM-QA.md) · [編譯與測試狀態](https://github.com/Laiting20021202/Digital-Darkroom/actions)

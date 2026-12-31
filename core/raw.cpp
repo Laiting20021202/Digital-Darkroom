@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -173,7 +174,24 @@ Image open_raw(const std::filesystem::path& path) {
         camera.white[i]=source->cal.gain[i];
     }
     camera.valid=camera::invert(camera.to_rgb,camera.from_rgb);
-    return {s.flip&4 ? h:w,s.flip&4 ? w:h,{},std::move(source),std::move(camera)};
+    Metadata m;
+    m.make=id.make; m.model=camera.model; m.lens=camera.lens;
+    m.focal=camera.focal; m.aperture=camera.aperture;
+    m.iso=d.other.iso_speed; m.shutter=d.other.shutter;
+    m.description=d.other.desc;
+    std::tm stamp{};
+    if(d.other.timestamp && localtime_r(&d.other.timestamp,&stamp)) {
+        char date[32]{};
+        if(std::strftime(date,sizeof(date),"%Y:%m:%d %H:%M:%S",&stamp)) m.date=date;
+    }
+    const auto& gps=d.other.parsed_gps;
+    if(gps.gpsparsed && (gps.latref=='S' || gps.latref=='N') && (gps.longref=='E' || gps.longref=='W')) {
+        auto value=[](const float* v){return v[0]+v[1]/60.+v[2]/3600.;};
+        m.latitude=value(gps.latitude)*(gps.latref=='S'?-1:1);
+        m.longitude=value(gps.longitude)*(gps.longref=='W'?-1:1);
+        m.gps=std::abs(m.latitude)<=90 && std::abs(m.longitude)<=180;
+    }
+    return {s.flip&4 ? h:w,s.flip&4 ? w:h,{},std::move(source),std::move(camera),false,std::move(m)};
 }
 
 namespace {

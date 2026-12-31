@@ -165,6 +165,13 @@ int main() {
     gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.hdr),TRUE);
     gtk_range_set_value(GTK_RANGE(ui.headroom.scale),3.);
     require(ui.photo.edits.hdr && ui.photo.edits.headroom==3,"HDR headroom");
+    while(ui.view.dirty) g_main_context_iteration(nullptr,TRUE);
+    require(ui.hdr_levels.pixels && ui.hdr_levels.peak>0,"HDR extended histogram");
+    auto hdr_settings=ui.photo.edits;
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.sdr_preview),TRUE);
+    while(ui.view.dirty) g_main_context_iteration(nullptr,TRUE);
+    require(ui.hdr_levels.pixels && hdr_settings==ui.photo.edits,"SDR preview does not edit HDR");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.sdr_preview),FALSE);
     const auto initial=ui.photo.edits;
     ui.local.draft.kind=dd::LocalKind::brush;
     ui.local.draft.exposure=.5f;
@@ -223,6 +230,12 @@ int main() {
     ui.transfer.select(2); ui.copy_color(false);
     ui.grid_mode(true); ui.toggle_pick(2,false); ui.toggle_pick(5,false);
     require(ui.targets()==std::vector<fs::path>({b,d}),"select B and D only");
+    key(GDK_KEY_e,GDK_SHIFT_MASK);
+    ui.output.update_summary();
+    require(gtk_widget_get_visible(ui.grid) && ui.delivery_count()==2 &&
+        std::string(gtk_label_get_text(GTK_LABEL(ui.output.summary))).find("各張裁切後原尺寸")!=std::string::npos,
+        "Shift+E stays in grid and reports selected sizes independently");
+    gtk_menu_button_popdown(GTK_MENU_BUTTON(ui.export_btn));
     ui.confirm_paste();
     gtk_dialog_response(GTK_DIALOG(ui.inspector),GTK_RESPONSE_ACCEPT);
     finish();
@@ -240,6 +253,18 @@ int main() {
     key(GDK_KEY_k);
     require(gtk_widget_get_visible(ui.inspector),"information dialog");
     gtk_dialog_response(GTK_DIALOG(ui.inspector),GTK_RESPONSE_CLOSE);
+    auto metadata=ui.library.metadata(b);
+    metadata.latitude="24.25"; metadata.longitude="120.75"; metadata.rights="Test photographer";
+    require(ui.library.describe(b,metadata),"local metadata update");
+    require(!ui.output.settings(dd::Format::tiff16).include_gps,"location off by default");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.output.gps),TRUE);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.output.copyright_info),TRUE);
+    ui.write(dir/"tagged.tif",dd::Format::tiff16);finish();
+    auto tagged=dd::load_image(dir/"tagged.tif");
+    require(tagged.input==dd::Input::tiff && tagged.metadata.gps && tagged.metadata.copyright==metadata.rights &&
+        std::abs(tagged.metadata.latitude-24.25)<.0001,"include only chosen metadata");
+    ui.write_original(dir/"original.jpg"); finish();
+    require(file_identity(dir/"original.jpg")==file_identity(b),"original copy identical");
     gtk_window_destroy(GTK_WINDOW(ui.window));
     g_object_unref(app);
     fs::remove_all(dir);
