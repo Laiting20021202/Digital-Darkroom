@@ -175,9 +175,10 @@ struct ExportPanel {
     void build(GtkWidget* parent) {
         menu=parent;
         auto* pop=gtk_popover_new();
-        auto* scroll=gtk_scrolled_window_new();
+        auto* sheet=box(nullptr,5,true);
+        auto* scroll=add(sheet,gtk_scrolled_window_new());
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
-        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll),370);
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll),300);
         gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll),TRUE);
         auto* content=box(nullptr,6,true);
         gtk_widget_set_margin_start(content,6);gtk_widget_set_margin_end(content,6);
@@ -207,7 +208,7 @@ struct ExportPanel {
             return TRUE;
         }),scroll);
         gtk_widget_add_controller(scroll,wheel);
-        gtk_popover_set_child(GTK_POPOVER(pop),scroll);
+        gtk_popover_set_child(GTK_POPOVER(pop),sheet);
         gtk_menu_button_set_popover(GTK_MENU_BUTTON(menu),pop);
         label(content,"匯出為","heading");
         summary=label(content,"","muted");
@@ -294,7 +295,8 @@ struct ExportPanel {
         offset_x=spin(watermark_fields,"水平偏移 %",0,50,3);
         offset_y=spin(watermark_fields,"垂直偏移 %",0,50,3);
         opacity=spin(watermark_fields,"不透明度 %",0,100,70);
-        warning=label(content,"","accent");
+        add(sheet,gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+        warning=label(sheet,"","accent");
         gtk_label_set_max_width_chars(GTK_LABEL(warning),21);
         gtk_label_set_wrap(GTK_LABEL(warning),TRUE);
         gtk_widget_set_visible(warning,FALSE);
@@ -317,15 +319,21 @@ struct ExportPanel {
         }),this);
         g_signal_connect(content,"map",G_CALLBACK(+[](GtkWidget*,ExportPanel* p){p->update_summary();p->refresh_mark();}),this);
         refresh_mark();
-        for(auto [name,f]:{std::pair{"JPEG",dd::Format::jpeg},{"TIFF · 16 位元",dd::Format::tiff16},
-                           {"HDR TIFF · 32 位元浮點",dd::Format::tiff32}}) {
-            auto* b=button(content,nullptr,name,name,G_CALLBACK(+[](GtkButton* b,ExportPanel* p){
+        auto* footer=box(sheet,5);
+        gtk_widget_set_margin_bottom(footer,3);
+        const char* labels[]={"JPEG","TIFF 16","HDR TIFF 32"};
+        const char* descriptions[]={"匯出 JPEG","匯出 16 位元 TIFF","匯出 32 位元浮點 TIFF，強制使用 HDR 顯影"};
+        for(auto f:{dd::Format::jpeg,dd::Format::tiff16,dd::Format::tiff32}) {
+            auto* b=button(footer,nullptr,labels[int(f)],descriptions[int(f)],G_CALLBACK(+[](GtkButton* b,ExportPanel* p){
                 if(auto issue=p->validation_error(); !issue.empty()) {
                     text(p->warning,issue);gtk_widget_set_visible(p->warning,TRUE);return;
                 }
                 gtk_menu_button_popdown(GTK_MENU_BUTTON(p->menu));
                 p->choose(dd::Format(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b),"format"))));
-            }),this,f==dd::Format::jpeg?"primary":"flat");
+            }),this,"compact");
+            gtk_widget_set_hexpand(b,TRUE);
+            if(f==dd::Format::jpeg) gtk_widget_add_css_class(b,"primary");
+            gtk_accessible_update_property(GTK_ACCESSIBLE(b),GTK_ACCESSIBLE_PROPERTY_LABEL,descriptions[int(f)],-1);
             g_object_set_data(G_OBJECT(b),"format",GINT_TO_POINTER(int(f)));
         }
         label(content,"32 位元 TIFF 強制使用 HDR 顯影。","accent");
