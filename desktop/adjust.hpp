@@ -80,7 +80,11 @@ struct Transfer {
         changed[15]=e.splits!=base.splits || e.parametric!=base.parametric || e.curves!=base.curves || e.points!=base.points;
         changed[16]=e.hsl!=base.hsl || e.monochrome!=base.monochrome;
         changed[17]=e.grades!=base.grades || e.blend!=base.blend || e.balance!=base.balance;
-        changed[19]=e.geometry.distortion!=base.geometry.distortion;
+        changed[19]=e.geometry.distortion!=base.geometry.distortion || e.geometry.optics!=base.geometry.optics;
+        for(size_t i=0;i<std::size(detail_tools);++i) {
+            auto f=detail_tools[i].field;
+            changed[i==0?12:i<3?10:i<5?11:i<16?18:19]|=e.*f!=base.*f;
+        }
         for(int i=0;i<int(std::size(effect_controls));++i) {
             auto field=effect_controls[i].field;
             changed[i<5?18:19]|=e.*field!=base.*field;
@@ -106,7 +110,11 @@ struct Transfer {
             auto f=effect_controls[i].field;
             dst.*f=src.*f;
         }
-        if(selected(19)) dst.geometry.distortion=src.geometry.distortion;
+        if(selected(19)) { dst.geometry.distortion=src.geometry.distortion; dst.geometry.optics=src.geometry.optics; }
+        for(size_t i=0;i<std::size(detail_tools);++i) if(selected(i==0?12:i<3?10:i<5?11:i<16?18:19)) {
+            auto f=detail_tools[i].field;
+            dst.*f=src.*f;
+        }
         if(selected(20)) { dst.hdr=src.hdr; dst.headroom=src.headroom; }
         if(selected(21)) { dst.look=src.look; dst.look_amount=src.look_amount; }
         if(selected(22)) dst.recover=src.recover;

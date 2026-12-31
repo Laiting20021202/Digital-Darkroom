@@ -153,8 +153,8 @@ void temporary(int group) {
         t.hsl=b.hsl; t.grades=b.grades; t.temperature=b.temperature; t.tint=b.tint;
         t.saturation=b.saturation; t.vibrance=b.vibrance; t.monochrome=b.monochrome;
     } else if(group==4) t.denoise=t.color_noise=t.sharpening=0;
-    else if(group==6) t.texture=t.clarity=t.dehaze=t.vignette=t.grain=0;
-    else if(group==10) t.defringe=t.shading=t.geometry.distortion=0;
+    else if(group==6) t.texture=t.clarity=t.dehaze=t.vignette=t.grain=t.glow=0;
+    else if(group==10) t.ca_red=t.ca_blue=t.defringe=t.shading=t.geometry.distortion=0;
     else if(group==5 || group==11) {
         std::erase_if(t.locals,[&](const auto& m){return LocalPanel::patch(m.kind)==(group==11);});
     } else return;

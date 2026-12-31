@@ -30,8 +30,7 @@ struct RecipeLock {
 };
 
 namespace {
-constexpr int recipe_version=12;
-constexpr int default_process=11;
+constexpr int recipe_version=13,latest_process=11;
 // Keep the read and write schemas together. Unknown and incomplete records are
 // rejected before the editor can replace them with a partially restored recipe.
 void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
@@ -180,7 +179,7 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
     field("headroom",e.headroom,1,4);
     if(e.hdr && (!e.modern || !e.v3)) throw std::runtime_error("HDR 需要新版顯影");
     if(version<10) return;
-    field("process",e.process,7,std::min(11,version));
+    field("process",e.process,7,std::min(version,latest_process));
     if(e.process!=7 && (e.process<10 || !e.v3 || !e.modern))
         throw std::runtime_error("不支援的顯影流程");
     int look=int(e.look);
@@ -194,6 +193,14 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
     for(size_t i=0;i<e.splits.size();++i)
         field("split"+std::to_string(i),e.splits[i],1,99);
     dd::sample_parametric(e,0);
+    if(version<13) return;
+    for(auto& c:detail_tools) field(c.key,e.*c.field,c.low,c.high);
+    field("scale",g.scale,50,200);
+    field("shift_x",g.shift_x,-100,100);
+    field("shift_y",g.shift_y,-100,100);
+    field("flip_x",g.flip_x,0,1); field("flip_y",g.flip_y,0,1);
+    field("constrain",g.constrain,0,1);
+    field("optics",g.optics,0,1);
 }
 dd::Edits read_settings(const fs::path& path) {
     dd::Edits edits;
@@ -247,8 +254,8 @@ Session open_photo(const fs::path& path, const Session* current) {
              std::make_shared<RecipeLock>(s.recipe);
     const bool saved=fs::exists(s.recipe);
     if(saved) s.edits=read_settings(s.recipe);
-    else s.edits.process=default_process;
-    s.legacy=saved && s.edits.process<default_process;
+    else s.edits.process=latest_process;
+    s.legacy=saved && s.edits.process<latest_process;
     s.original=s.jpeg ? dd::load_jpeg(path,s.edits.process>=11) : dd::open_raw(path);
     prepare_preview(s,s.edits);
     if(!saved && !s.original.camera.model.empty()) {
@@ -359,4 +366,78 @@ void delete_preset(const std::string& name,const dd::Edits& expected) {
     if(load_preset(name)!=expected) throw std::runtime_error("預設已變更，請重新確認");
     if(fs::is_symlink(path) || !fs::is_regular_file(path) || !fs::remove(path))
         throw std::runtime_error("無法移除預設");
+}
+
+// User measurements are local and opt-in. A missing focal length, lens or
+// aperture must never be treated as a wildcard in automatic matching.
+bool LensProfile::matches(const dd::Camera& c) const {
+    return !model.empty() && model==c.model && !lens.empty() && lens==c.lens &&
+           focal>0 && aperture>0 && std::abs(focal-c.focal)<.01f && std::abs(aperture-c.aperture)<.01f;
+}
+
+void LensProfile::apply(dd::Edits& e) const {
+    e.geometry.optics=true; e.geometry.distortion=distortion;
+    e.shading=shading; e.ca_red=red; e.ca_blue=blue;
+}
+
+namespace {
+fs::path lens_dir() {return preset_dir().parent_path()/"lenses";}
+void lens_fields(GKeyFile* file,LensProfile& lens,bool reading) {
+    auto field=[&](const char* key,float& v,float low,float high) {
+        GError* error=nullptr;
+        if(reading) v=g_key_file_get_double(file,"lens",key,&error);
+        if(error || !(v>=low && v<=high)) {
+            g_clear_error(&error);
+            throw std::runtime_error("鏡頭校正檔參數無效");
+        }
+        if(!reading) g_key_file_set_double(file,"lens",key,v);
+    };
+    auto text=[&](const char* key,std::string& value) {
+        if(reading) {
+            auto* t=g_key_file_get_string(file,"lens",key,nullptr);
+            if(!t) throw std::runtime_error("鏡頭校正檔缺少資料");
+            value=t; g_free(t);
+        } else g_key_file_set_string(file,"lens",key,value.c_str());
+        if(value.size()>256 || !g_utf8_validate(value.c_str(),-1,nullptr))
+            throw std::runtime_error("鏡頭名稱無效");
+    };
+    text("model",lens.model); text("lens",lens.lens);
+    field("focal",lens.focal,0,100000); field("aperture",lens.aperture,0,1024);
+    field("distortion",lens.distortion,-100,100); field("shading",lens.shading,-100,100);
+    field("red",lens.red,-100,100); field("blue",lens.blue,-100,100);
+}
+}
+
+void save_lens_profile(const std::string& name,const dd::Camera& c,const dd::Edits& e) {
+    auto path=lens_dir()/preset_path(name).filename().replace_extension(".ddlens");
+    RecipeLock lock(path);
+    if(fs::exists(path) || fs::is_symlink(path)) throw std::runtime_error("校正檔已存在，請換個名稱");
+    LensProfile lens{name,c.model,c.lens,c.focal,c.aperture,e.geometry.distortion,e.shading,e.ca_red,e.ca_blue};
+    KeyFile data(g_key_file_new(),g_key_file_unref);
+    lens_fields(data.get(),lens,false);
+    gsize size=0;
+    auto* bytes=g_key_file_to_data(data.get(),&size,nullptr);
+    bool ok=g_file_set_contents_full(path.c_str(),bytes,size,
+        GFileSetContentsFlags(G_FILE_SET_CONTENTS_CONSISTENT | G_FILE_SET_CONTENTS_DURABLE),0600,nullptr);
+    g_free(bytes);
+    if(!ok) throw std::runtime_error("無法儲存鏡頭校正檔");
+}
+
+std::vector<LensProfile> lens_profiles() {
+    std::vector<LensProfile> result;
+    if(!fs::exists(lens_dir())) return result;
+    for(const auto& entry:fs::directory_iterator(lens_dir())) {
+        if(entry.is_symlink() || !entry.is_regular_file() || entry.path().extension()!=".ddlens" ||
+           entry.file_size()>8192) continue;
+        KeyFile file(g_key_file_new(),g_key_file_unref);
+        if(!g_key_file_load_from_file(file.get(),entry.path().c_str(),G_KEY_FILE_NONE,nullptr)) continue;
+        LensProfile lens;
+        lens.name=entry.path().stem().string();
+        if(!g_utf8_validate(lens.name.c_str(),-1,nullptr)) continue;
+        try {lens_fields(file.get(),lens,true);}
+        catch(const std::runtime_error&) {continue;}
+        result.push_back(std::move(lens));
+    }
+    std::sort(result.begin(),result.end(),[](auto& a,auto& b){return a.name<b.name;});
+    return result;
 }

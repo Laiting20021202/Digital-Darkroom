@@ -45,6 +45,24 @@ int main() {
         first.edits.points[4]={{0,0},{.3f,.7f},{1,1}};
         first.edits.geometry={1,3.5f,.01,.1,.89,.7};
         first.edits.geometry.distortion=-23;
+        first.edits.geometry.scale=115;
+        first.edits.geometry.shift_x=7;
+        first.edits.geometry.flip_y=true;
+        first.edits.ca_red=-44; first.edits.ca_blue=53;
+        first.edits.glow=24; first.edits.glow_radius=33;
+        first.edits.sharpen_detail=53; first.edits.color_smooth=80;
+        dd::Camera camera;
+        camera.model="Test Body";camera.lens="Fixed";camera.focal=85;camera.aperture=1.4f;
+        save_lens_profile("85mm",camera,first.edits);
+        auto profiles=lens_profiles();
+        require(profiles.size()==1 && profiles[0].matches(camera));
+        require(!profiles[0].matches({}));
+        camera.focal=80;
+        require(!profiles[0].matches(camera));
+        dd::Edits applied;
+        profiles[0].apply(applied);
+        require(applied.ca_red==-44 && applied.geometry.distortion==-23 && applied.glow==0);
+        try {save_lens_profile("../bad",camera,applied);return 1;} catch(const std::runtime_error&) {}
         first.edits.geometry.vertical=34; first.edits.geometry.horizontal=-22; first.edits.geometry.aspect=43;
         first.edits.hdr=true; first.edits.headroom=3.5f;
         first.edits.curves[2][3]=.55f;
@@ -131,7 +149,7 @@ int main() {
         require(save_edits(old));
         auto restored=open_photo(copy,&old);
         require(restored.edits==old.edits);
-        for(auto invalid:{"split1=1","split2=100","parametric2=101","process=9","look=3","look_amount=201","recover=2","hdr=1","headroom=4.1","perspective_v=-101","version=6","distortion=-101","defringe=-1","grain=101","layers=33","path0_count=50","grade1_s=101","radius=0","turns=0.5","bottom=0","color7_hue=101","curve3_3=nan","version=999"}) {
+        for(auto invalid:{"glow=101","ca_red=-101","scale=0","color_smooth=nan","flip_y=2","split1=1","split2=100","parametric2=101","process=9","look=3","look_amount=201","recover=2","hdr=1","headroom=4.1","perspective_v=-101","version=6","distortion=-101","defringe=-1","grain=101","layers=33","path0_count=50","grade1_s=101","radius=0","turns=0.5","bottom=0","color7_hue=101","curve3_3=nan","version=999"}) {
             require(save_edits(old));
             std::ofstream(old.recipe,std::ios::app)<<invalid<<"\n";
             try { open_photo(source,&old); return 1; } catch(const std::runtime_error&) {}

@@ -46,7 +46,7 @@ private:
     void develop(const Job& j,Result& result,unsigned long id) {
         auto key=spatial(j);
         auto count=size_t(j.w)*j.h;
-        bool cacheable=count<=1800000 && (j.source->raw || !j.edits.locals.empty() ||
+        bool cacheable=j.edits.geometry.constrain && count<=1800000 && (j.source->raw || !j.edits.locals.empty() ||
             j.edits.texture || j.edits.clarity || j.edits.dehaze || j.edits.denoise ||
             j.edits.color_noise || j.edits.sharpening || j.edits.defringe || j.edits.shading);
         bool reuse=cacheable && cached && *cached==key;

@@ -41,6 +41,40 @@ inline constexpr Control effect_controls[]{
     {"shading","鏡頭邊緣亮度",&dd::Edits::shading}
 };
 inline int effect_min(int i) { return i==4 || i==5 ? 0 : -100; }
+struct ToolControl {
+    const char *key,*label;
+    float dd::Edits::*field;
+    float low=0,high=100;
+};
+inline constexpr ToolControl detail_tools[]{
+    {"sharpen_detail","銳化細節",&dd::Edits::sharpen_detail},
+    {"luma_detail","明度細節",&dd::Edits::luma_detail},
+    {"luma_contrast","明度對比",&dd::Edits::luma_contrast},
+    {"color_detail","色彩細節",&dd::Edits::color_detail},
+    {"color_smooth","色彩平滑度",&dd::Edits::color_smooth},
+    {"vig_mid","暈映中點",&dd::Edits::vig_mid},
+    {"vig_round","圓度",&dd::Edits::vig_round,-100},
+    {"vig_feather","羽化",&dd::Edits::vig_feather},
+    {"vig_protect","亮部保護",&dd::Edits::vig_protect},
+    {"grain_size","顆粒大小",&dd::Edits::grain_size},
+    {"grain_rough","粗糙度",&dd::Edits::grain_rough},
+    {"glow","光暈總量",&dd::Edits::glow},
+    {"glow_threshold","亮度門檻",&dd::Edits::glow_threshold},
+    {"glow_radius","擴散範圍",&dd::Edits::glow_radius},
+    {"glow_warmth","暖度",&dd::Edits::glow_warmth,-100},
+    {"glow_direction","方向性",&dd::Edits::glow_direction,-100},
+    {"ca_red","紅色通道位移",&dd::Edits::ca_red,-100},
+    {"ca_blue","藍色通道位移",&dd::Edits::ca_blue,-100}
+};
+struct LensProfile {
+    std::string name, model, lens;
+    float focal=0,aperture=0,distortion=0,shading=0,red=0,blue=0;
+    bool matches(const dd::Camera& camera) const;
+    void apply(dd::Edits& e) const;
+};
+void save_lens_profile(const std::string& name,const dd::Camera& camera,const dd::Edits& e);
+std::vector<LensProfile> lens_profiles();
+
 void prepare_preview(Session& photo, bool v3);
 void prepare_preview(Session& photo, const dd::Edits& edits);
 Session open_photo(const std::filesystem::path& path, const Session* current=nullptr);
@@ -57,5 +91,7 @@ inline dd::Edits apply_look(dd::Edits src,const dd::Edits& dst) {
     src.locals=dst.locals;
     src.defringe=dst.defringe;
     src.shading=dst.shading;
+    src.ca_red=dst.ca_red;
+    src.ca_blue=dst.ca_blue;
     return src;
 }

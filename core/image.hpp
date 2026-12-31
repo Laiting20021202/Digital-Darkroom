@@ -13,7 +13,8 @@ struct RawSource;
 
 using Matrix = std::array<std::array<float,3>,3>;
 struct Camera {
-    std::string model;
+    std::string model,lens;
+    float focal=0,aperture=0;
     bool valid=false, as_shot=false, wb_applied=false;
     Matrix to_rgb{}, from_rgb{};
     std::array<float,3> white{1,1,1};
@@ -42,6 +43,8 @@ struct Geometry {
     double left=0, top=0, right=1, bottom=1;
     float distortion=0;
     float vertical=0,horizontal=0,aspect=0;
+    float scale=100,shift_x=0,shift_y=0;
+    bool flip_x=false,flip_y=false,constrain=true,optics=true;
     bool operator==(const Geometry&) const = default;
 };
 struct Size { int width, height; };
@@ -109,8 +112,18 @@ struct Edits {
     bool recover=true;
     std::array<float,4> parametric{};
     std::array<float,3> splits{25,50,75};
+    float sharpen_detail=25,luma_detail=50,luma_contrast=0,color_detail=50,color_smooth=0;
+    float vig_mid=50,vig_round=0,vig_feather=50,vig_protect=0;
+    float grain_size=25,grain_rough=50;
+    float glow=0,glow_threshold=70,glow_radius=25,glow_warmth=0,glow_direction=0;
+    float ca_red=0,ca_blue=0;
     bool operator==(const Edits&) const = default;
 };
+
+struct Guide { Point a,b; };
+enum class Upright { automatic,level,vertical,full,guided };
+bool upright(const Image& small,Geometry& g,Upright mode,const std::vector<Guide>& guides={});
+bool analyze_aberration(const Image& small,Edits& e);
 
 enum class Format { jpeg, tiff16, tiff32 };
 enum class Space { srgb, p3, adobe };

@@ -106,6 +106,7 @@ static void test_chart(const fs::path& path, int phase) {
         dd::Edits e;
         e.v3=mode!=0;
         if(mode==2) {
+            e.sharpen_detail=75; e.luma_contrast=20; e.luma_detail=65; e.color_detail=72; e.color_smooth=90;
             e.color_noise=65; e.denoise=35; e.sharpening=47; e.masking=27; e.radius=2.4f;
             e.geometry={phase,-11.2f,.03,.06,.97,.95};
         }

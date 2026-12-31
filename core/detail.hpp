@@ -11,10 +11,15 @@ using RGB=std::array<float,3>;
 
 struct Filter {
     float color, noise, sharp, radius, mask;
+    float texture, range, contrast, chroma_range, smoothness;
 
     explicit Filter(const Edits& e)
         : color(e.color_noise*.01f), noise(e.denoise*.01f), sharp(e.sharpening*.015f),
-          radius(e.radius), mask(e.masking*.01f) {
+          radius(e.radius), mask(e.masking*.01f), texture((e.sharpen_detail-25)*.01f),
+          range(std::exp2((50-e.luma_detail)*.04f)), contrast(e.luma_contrast*.01f),
+          chroma_range(std::exp2((50-e.color_detail)*.04f)),smoothness(e.color_smooth*.01f) {
+        for(float v:{e.sharpen_detail,e.luma_detail,e.luma_contrast,e.color_detail,e.color_smooth})
+            if(!(v>=0 && v<=100)) throw std::invalid_argument("細節強度無效");
         if(!(color>=0 && color<=1 && noise>=0 && noise<=1 && sharp>=0 && sharp<=1.5f &&
              radius>=.5f && radius<=3 && mask>=0 && mask<=1))
             throw std::invalid_argument("細節參數無效");
@@ -32,7 +37,7 @@ struct Filter {
         const float* c=at(0,0);
         const float center=luma(c);
         const float variance=.00012f+.002f*std::clamp(center,0.f,1.f);
-        float smooth=0, sw=1, cw=1, blur=0;
+        float smooth=0, sw=1, cw=1, blur=0, fine=0, structure=0;
         RGB chroma{};
         int r0=std::max(1,int(radius)), r1=std::min(3,r0+1);
         float fraction=std::max(0.f,radius-r0);
@@ -41,23 +46,45 @@ struct Filter {
             const float* p=at(i,j);
             float d=luma(p)-center;
             if(color>0 || noise>0) {
-                float s=variance/(variance+d*d);
+                float s=(variance*range)/(variance*range+d*d);
+                structure+=d*d;
                 sw+=s; smooth+=s*d;
                 if(color>0) {
                     float cr=p[0]-c[0]-d, cb=p[2]-c[2]-d;
-                    float weight=s*(6*variance)/(6*variance+cr*cr+cb*cb);
+                    float gate=6*variance*chroma_range;
+                    float spatial=range==1 ? s : variance/(variance+d*d);
+                    float weight=spatial*gate/(gate+cr*cr+cb*cb);
                     cw+=weight;
                     for(int k=0;k<3;++k) chroma[k]+=weight*(p[k]-c[k]-d);
                 }
             }
             if(sharp>0) {
+                fine+=d;
                 float lo=r0==1 ? d:luma(at(i*r0,j*r0))-center;
                 float hi=fraction>0 ? luma(at(i*r1,j*r1))-center:lo;
                 blur+=lo+(hi-lo)*fraction;
             }
         }
+        if(color && smoothness) {
+            // Two sparse outer rings stay inside the existing three-pixel
+            // tile halo. Suppress chroma bleed at both luma and color edges.
+            for(int distance:{2,3}) for(int j=-1;j<=1;++j) for(int i=-1;i<=1;++i) {
+                if(!i && !j) continue;
+                auto* p=at(i*distance,j*distance);
+                float d=luma(p)-center,cr=p[0]-c[0]-d,cb=p[2]-c[2]-d;
+                float gate=8*variance*chroma_range;
+                float weight=(4.f/distance)*smoothness*variance/(variance+d*d)*gate/(gate+cr*cr+cb*cb);
+                for(int k=0;k<3;++k) chroma[k]+=weight*(p[k]-c[k]-d);
+                cw+=weight;
+            }
+        }
         float cleaned=noise*smooth/sw;
+        if(contrast) cleaned*=1-contrast*structure/(structure+12*variance);
         float edge=cleaned-blur*.125f;
+        if(texture) {
+            float high=cleaned-fine*.125f;
+            edge+=texture*high*(high*high/(high*high+.12f*variance));
+        }
         float edge2=edge*edge;
         float sharpen=sharp*std::min(1.f,radius)*edge*
             (edge2/(edge2+.01f*mask*mask+1.e-10f));

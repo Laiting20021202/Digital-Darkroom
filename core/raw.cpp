@@ -163,6 +163,9 @@ Image open_raw(const std::filesystem::path& path) {
     }
     Camera camera;
     camera.model=id.model;
+    camera.lens=d.lens.Lens[0] ? d.lens.Lens:d.lens.makernotes.Lens;
+    if(std::isfinite(d.other.focal_len) && d.other.focal_len>0) camera.focal=d.other.focal_len;
+    if(std::isfinite(d.other.aperture) && d.other.aperture>0) camera.aperture=d.other.aperture;
     camera.as_shot=d.color.cam_mul[0]>0 && d.color.cam_mul[1]>0 && d.color.cam_mul[2]>0;
     camera.wb_applied=d.color.as_shot_wb_applied;
     for(int i=0;i<3;++i) {

@@ -111,6 +111,8 @@ struct Editor {
     #include "workspace.inc"
     #include "profiles.inc"
     #include "parametric.inc"
+    #include "detail_tools.inc"
+    #include "guides.inc"
 
     ~Editor() {
         if(hold_timer) g_source_remove(hold_timer);
@@ -244,7 +246,7 @@ struct Editor {
         gtk_check_button_set_active(GTK_CHECK_BUTTON(hdr),photo.edits.hdr);
         headroom.set(photo.edits.headroom,2);
         gtk_widget_set_sensitive(headroom.row,photo.edits.hdr);
-        refresh_profiles(); refresh_zones();
+        refresh_profiles(); refresh_zones(); refresh_detail_tools();
         color.refresh(photo.edits);
         local.refresh(photo.edits);
         updating=false;
@@ -721,7 +723,7 @@ struct Editor {
             updating=false;
             notify("");
         } else {
-            view.cropping=false;
+            clear_guides(); view.cropping=false;
             if(apply) {
                 auto edits=photo.edits;
                 edits.geometry=crop_result();
@@ -758,6 +760,7 @@ struct Editor {
     void crop_refresh(bool fast=false) {
         updating=true;
         for(int i=0;i<3;++i) perspective[i].set(view.crop.bounds.*transform_fields[i]);
+        refresh_frame_tools();
         auto degrees=view.crop.bounds.angle;
         gtk_range_set_value(GTK_RANGE(angle),degrees);
         char buf[32]; std::snprintf(buf,sizeof(buf),"%.1f°",degrees);
@@ -779,6 +782,23 @@ struct Editor {
             e->view.crop.constrain(e->photo.original,gtk_drop_down_get_selected(w));
             e->dimensions(); gtk_widget_queue_draw(e->canvas);
         }),this);
+        button(page,nullptr,"切換外觀比例方向","直向或橫向",G_CALLBACK(+[](GtkButton*,Editor* e){
+            auto* list=GTK_DROP_DOWN(e->ratio);
+            unsigned i=gtk_drop_down_get_selected(list);
+            if(i>=3 && i<=8) gtk_drop_down_set_selected(list,i%2?i+1:i-1);
+            else if(i!=2) {
+                auto& g=e->view.crop.bounds;
+                auto dims=dd::output_size(e->photo.original,e->view.crop.frame());
+                double r=double(dims.width)/dims.height;
+                double a=(g.right-g.left)*r/(g.bottom-g.top);
+                double w=std::min(1.,1/(a*r)); double h=std::min(1.,w*a*r);
+                double x=std::clamp((g.left+g.right)/2,w/2,1-w/2);
+                double y=std::clamp((g.top+g.bottom)/2,h/2,1-h/2);
+                gtk_drop_down_set_selected(list,0);
+                g.left=x-w/2;g.right=x+w/2;g.top=y-h/2;g.bottom=y+h/2;
+                e->view.crop.ratio=w/h; e->crop_refresh();
+            }
+        }),this,"compact");
         auto* row=box(page,4);
         label(row,"水平校正","caption",true);
         angle_value=button(row,nullptr,"0°","水平校正歸零",G_CALLBACK(+[](GtkButton*,Editor* e){
@@ -793,7 +813,8 @@ struct Editor {
             e->view.crop.bounds.angle=float(gtk_range_get_value(range));
             e->crop_refresh(true);
         }),this);
-        label(page,"透視校正","heading");
+        label(page,"幾何 · Upright","heading");
+        build_geometry_tools(page); build_guides(page);
         const char* names[]={"垂直","水平","長寬伸縮"};
         for(int i=0;i<3;++i) perspective[i].build(page,names[i],-100,100,1,nullptr,[this,i](float v){
             if(updating || !view.cropping) return;
@@ -806,8 +827,9 @@ struct Editor {
         button(actions,nullptr,"完成","套用裁切  Enter",G_CALLBACK(+[](GtkButton*,Editor* e){e->toggle_crop(true);}),this,"primary");
         button(page,nullptr,"重設裁切與旋轉","清除取景調整",G_CALLBACK(+[](GtkButton*,Editor* e){
             auto lens=e->view.crop.bounds.distortion;
+            auto enabled=e->view.crop.bounds.optics; e->clear_guides();
             e->view.crop=Crop{};
-            e->view.crop.bounds.distortion=lens;
+            e->view.crop.bounds.distortion=lens; e->view.crop.bounds.optics=enabled;
             gtk_drop_down_set_selected(GTK_DROP_DOWN(e->ratio),0);
             e->crop_refresh();
         }),this,"flat");
@@ -945,9 +967,10 @@ struct Editor {
         gtk_label_set_max_width_chars(GTK_LABEL(note),24);
         button(lens,nullptr,"重設鏡頭校正","保留裁切與其他調整",G_CALLBACK(+[](GtkButton*,Editor* self){
             auto e=self->photo.edits;
-            e.geometry.distortion=e.defringe=e.shading=0;
+            e.ca_red=e.ca_blue=e.geometry.distortion=e.defringe=e.shading=0; e.geometry.optics=true;
             self->edit(e);
         }),this,"flat");
+        build_effect_tools(atmosphere); build_optics_tools(lens);
         presets.current=[this]() -> const dd::Edits& {return photo.edits;};
         presets.message=[this](std::string msg,bool error){notify(msg,error);};
         presets.use=[this](const dd::Edits& look) {
@@ -1010,6 +1033,7 @@ struct Editor {
         auto* sharp=group(detail);
         label(sharp,"銳化","heading");
         for(int i:{12,13,14}) control(sharp,i);
+        build_detail_tools(sharp);
         button(sharp,nullptr,"檢視原始像素　100%","以原始比例評估降噪和銳化",G_CALLBACK(+[](GtkButton*,Editor* e){e->set_zoom(true);}),this);
         transfer.modified=[this]{return std::pair{photo.edits,photo.baseline};};
         transfer_button=transfer.build(panel,G_CALLBACK(+[](GtkButton*,Editor* e){e->copy_color(false);}),
@@ -1038,6 +1062,7 @@ struct Editor {
                    (e.view.zoom && (w!=e.view.previous_w || h!=e.view.previous_h || scale!=e.view.density)))) e.redraw();
                 e.view.draw(cr,w,h,e.photo,e.chart,scale,true);
                 if(e.local_active()) e.local.draw(cr,e.photo,e.view);
+                if(e.view.cropping) e.draw_guides(cr);
                 draw_tool_glass(cr,e.canvas,e.tools,e.view);
             },this,nullptr);
         tools=box(nullptr,2);
@@ -1127,6 +1152,14 @@ struct Editor {
                 e->painting=e->local.begin(e->local_point(x,y),e->photo.original.width,e->photo.original.height);
                 return;
             }
+            if(e->guiding()) {
+                if(v.width>0 && x>=v.left && x<=v.left+v.width && y>=v.top && y<=v.top+v.height) {
+                    if(e->guides.size()>=4) {e->notify("已有四條引導線，請先復原線段");return;}
+                    auto p=e->guide_at(x,y);
+                    e->drawing_guide=dd::Guide(p,p);
+                }
+                return;
+            }
             if(v.cropping && v.width>0) v.crop.begin((x-v.left)/v.width,(y-v.top)/v.height,v.width,v.height);
             e->dragx=e->view.compare?x:e->view.cx;
             e->dragy=e->view.cy;
@@ -1135,6 +1168,10 @@ struct Editor {
             auto& v=e->view;
             if(e->busy || !v.width) return;
             if(e->held) return;
+            if(e->guiding()) {
+                if(e->drawing_guide) e->drawing_guide->b=e->guide_at(e->pointer_x+dx,e->pointer_y+dy);
+                gtk_widget_queue_draw(e->canvas); return;
+            }
             if(e->pressable && std::hypot(dx,dy)>6) {
                 e->clear_hold();
                 if(e->reviewing) {
@@ -1180,6 +1217,7 @@ struct Editor {
             gtk_widget_queue_draw(e->canvas);
         }),this);
         g_signal_connect(drag,"drag-end",G_CALLBACK(+[](GtkGestureDrag*,double dx,double dy,Editor* e){
+            if(e->guiding()) {e->guide_finish(e->pointer_x+dx,e->pointer_y+dy); return;}
             const bool tap=e->pressable && !e->held && e->hold_timer && std::hypot(dx,dy)<=6;
             e->clear_hold();
             if(std::exchange(e->adjusting_rating,false)) {
@@ -1197,12 +1235,13 @@ struct Editor {
         g_signal_connect(drag,"cancel",G_CALLBACK(+[](GtkGesture*,GdkEventSequence*,Editor* e){
             e->clear_hold(); e->pressable=e->adjusting_rating=false;
             if(e->painting) e->cancel_mask();
+            e->drawing_guide.reset();
         }),this);
         gtk_widget_add_controller(canvas,GTK_EVENT_CONTROLLER(drag));
         auto* outer=gtk_gesture_click_new();
         g_signal_connect(outer,"pressed",G_CALLBACK(+[](GtkGestureClick*,int n,double x,double y,Editor* e){
             auto& v=e->view;
-            if(n!=2 || !v.cropping || !v.width) return;
+            if(n!=2 || !v.cropping || !v.width || e->guiding()) return;
             auto& g=v.crop.bounds;
             double a=x-v.left; double b=y-v.top;
             if(std::min({std::abs(a-g.left*v.width),std::abs(a-g.right*v.width),

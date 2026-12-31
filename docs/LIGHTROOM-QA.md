@@ -2,6 +2,10 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.13.0 · 2026-12-31 · Ubuntu 預覽版
+
+測試者於 Sony RAW 先畫遮色片再以兩線校正、水平翻轉並裁切，遮色片落在正確位置。復原、重做、重開逐像素相同，兩尺寸 18 張切頁比對無位移。13/13 CTest 和 DEB 通過。合成色差校正後誤差降到原值 10.55%，暗部色度雜訊 RMS 為原值 39.66%，一像素線條對比保留 99.63%。實拍鏡頭與建築殘差待驗。
+
 ## 0.12.0 · 2026-12-31 · Ubuntu 預覽版
 
 測試者以 Sony ARW 在單層完成五個元件、扣除、擦除與顏色範圍。覆蓋、筆跡、移動修復來源與重開比對通過，兩種視窗尺寸共 18 張切頁影像相符。13/13 CTest 含明度範圍、筆劃、旋轉橢圓、分段一致性、損毀配方，DEB 通過。未用實體觸控或高倍率實拍測量半像素誤差。

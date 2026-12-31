@@ -1,7 +1,9 @@
 #include "image.hpp"
+#include "detail.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <stdexcept>
 
 namespace {
@@ -122,6 +124,106 @@ void test_geometry() {
     }
 }
 
+void test_tools() {
+    dd::Image scene{257,161,{}};
+    auto signal=[](float x){return .25f+.17f*std::sin(.34f*x);};
+    for(int y=0;y<scene.height;++y) for(int x=0;x<scene.width;++x) {
+        scene.rgb.insert(scene.rgb.end(),{signal(128+(x-128)/1.006f),signal(x),signal(128+(x-128)/.996f)});
+    }
+    dd::Edits e;
+    check(dd::analyze_aberration(scene,e),"missing lateral CA");
+    check(std::abs(e.ca_red-60)<=5 && std::abs(e.ca_blue+40)<=5,"wrong channel offset");
+    auto residual=[&]() {
+        std::vector<std::uint16_t> row(scene.width*3);
+        dd::render_row(scene,e,80,row.data());
+        double error=0;
+        for(int x=3;x<scene.width-3;++x)
+            error+=std::abs(int(row[x*3])-row[x*3+1])+std::abs(int(row[x*3+2])-row[x*3+1]);
+        return error;
+    };
+    auto corrected=residual();
+    e.geometry.optics=false;
+    auto uncorrected=residual();
+    std::printf("lateral CA, channel-error ratio %.4f\n",corrected/uncorrected);
+    check(corrected<.2*uncorrected,"CA remains");
+    check(!dd::analyze_aberration({32,32,std::vector<float>(3072,.2f)},e),"CA on featureless scene");
+    dd::Image lamp{101,101,std::vector<float>(101*101*3,.03f)};
+    for(int y=49;y<=51;++y) for(int x=49;x<=51;++x)
+        std::fill_n(lamp.rgb.data()+3*(101*y+x),3,1.f);
+    e={};e.glow=75;e.glow_warmth=85;e.glow_radius=100;
+    auto halo=sample(lamp,e,53,50);
+    check(halo[0]>halo[2] && halo[2]>sample(lamp,{},53,50)[2],"glow direction");
+    check(sample(lamp,e,5,5)==sample(lamp,{},5,5),"glow spread");
+    e.glow_direction=100;
+    check(sample(lamp,e,57,50)[0]>sample(lamp,e,50,57)[0],"glow directionality");
+    e={}; e.vignette=-90; e.vig_round=60; e.vig_feather=35; e.vig_mid=20;
+    std::fill_n(lamp.rgb.data(),3,1.f);
+    auto corner=sample(lamp,e,0,0);
+    e.vig_protect=100;
+    check(sample(lamp,e,0,0)[0]>corner[0],"highlight protection");
+    e.grain=90;e.grain_size=75;e.grain_rough=22;e.process=11;e.glow=22;
+    std::vector<std::uint16_t> full(303),parts(303);
+    dd::render_row(lamp,e,50,full.data());
+    for(int i=0;i<101;++i) dd::render_span(lamp,e,i,50,1,parts.data()+3*i);
+    check(full==parts,"grain/halo seam");
+}
+
+void test_atmosphere() {
+    // Boundary width, texture noise amplification, and neutral-veil removal.
+    dd::Image im{257,9,{}};
+    for(int y=0;y<im.height;++y) for(int x=0;x<im.width;++x) {
+        float value=x<128 ? .08f:.47f;
+        im.rgb.insert(im.rgb.end(),3,value);
+    }
+    dd::Edits e;
+    e.clarity=60;
+    for(int x=0;x<257;++x) if(x<124 || x>131)
+        check(sample(im,e,x,4)==sample(im,{},x,4),"clarity halo outside support");
+    for(int i=0;i<im.width*im.height;++i) {
+        float v=i%2 ? .302f:.298f;
+        std::fill_n(im.rgb.data()+3*i,3,v);
+    }
+    e={}; e.texture=50;
+    auto difference=[&](const dd::Edits& edit){
+        return sample(im,edit,81,4)[0]-sample(im,edit,80,4)[0];
+    };
+    check(difference(e)>difference({}) && difference(e)<2.2*difference({}),"unexpected sky noise boost");
+    e={};e.dehaze=70;
+    dd::Image veil{1,1,{.52f,.43f,.31f}};
+    auto clear=sample(veil,e,0,0),base=sample(veil,{},0,0);
+    check(clear[0]-clear[2]>base[0]-base[2] && clear[1]>clear[2],"veil color ordering");
+}
+
+void test_noise() {
+    dd::Image im{131,101,{}};
+    unsigned seed=12345;
+    for(int y=0;y<im.height;++y) for(int x=0;x<im.width;++x) {
+        seed=seed*1664525u+1013904223u;
+        float noise=(float(seed>>24)/255.f-.5f)*.035f;
+        float v=x==66 ? .38f:.04f;
+        im.rgb.insert(im.rgb.end(),{v+noise,v,v-noise});
+    }
+    dd::Edits e;
+    e.color_noise=85; e.denoise=60; e.luma_detail=72; e.luma_contrast=25;
+    e.color_smooth=82;e.color_detail=58;
+    dd::detail::Filter filter(e);
+    auto read=[&](int x,int y){return filter.apply(im.rgb.data(),im.width,im.height,x,y);};
+    double before=0,after=0;
+    for(int y=4;y<97;++y) for(int x=4;x<58;++x) {
+        auto c=read(x,y);
+        auto p=im.rgb.data()+3*(y*im.width+x);
+        before+=std::pow(p[0]-p[2],2);
+        after+=std::pow(c[0]-c[2],2);
+    }
+    std::printf("chroma RMS ratio %.4f, fine-edge contrast ratio %.4f\n",
+                std::sqrt(after/before),(read(66,50)[1]-read(65,50)[1])/.34f);
+    check(std::sqrt(after/before)<=.75,"insufficient chroma reduction");
+    check(read(66,50)[1]-read(65,50)[1]>=.9f*.34f,"fine edge softened");
+    auto base=sample(im,e,66,50);
+    e.sharpening=35; e.sharpen_detail=85;
+    check(sample(im,e,66,50)[1]>base[1],"sharpen detail");
+}
+
 void test_boundaries() {
     dd::Image single{1,1,{.2f,.2f,.2f}};
     dd::Edits e;
@@ -143,4 +245,7 @@ int main() {
     test_crop_effects();
     test_geometry();
     test_boundaries();
+    test_tools();
+    test_noise();
+    test_atmosphere();
 }

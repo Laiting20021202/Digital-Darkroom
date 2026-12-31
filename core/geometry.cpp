@@ -1,5 +1,6 @@
 #include "local.hpp"
 #include "camera.hpp"
+#include "analysis.hpp"
 #include "tone.hpp"
 #include "effects.hpp"
 
@@ -14,6 +15,7 @@ namespace dd {
 namespace {
 void validate(const Geometry& g) {
     if (g.turns < 0 || g.turns > 3 || !(std::abs(g.angle) <= 45) || !(std::abs(g.distortion)<=100) ||
+        !(g.scale>=50 && g.scale<=200 && std::abs(g.shift_x)<=100 && std::abs(g.shift_y)<=100) ||
         !(std::abs(g.vertical)<=100 && std::abs(g.horizontal)<=100 && std::abs(g.aspect)<=100) ||
         !(0 <= g.left && g.left < g.right && g.right <= 1 &&
           0 <= g.top && g.top < g.bottom && g.bottom <= 1))
@@ -29,6 +31,7 @@ struct Layout {
     int left, top;
     double cosine, sine, radial, zoom;
     Perspective project;
+    double sx,sy,tx,ty;
 };
 
 // Round in the original axis direction so half-pixel boundaries and very
@@ -69,7 +72,7 @@ Layout layout(const Image& image, const Geometry& g) {
     // Positive correction draws compressed barrel edges inward in the input.
     // For the opposite sign, fit the most expanded sample (a corner) into
     // the inscribed frame. The radial derivative stays positive at both limits.
-    double d=.0024*g.distortion;
+    double d=g.optics ? .0024*g.distortion:0;
     double frame2=.25*(double(w-1)*(w-1)+double(h-1)*(h-1));
     double radius2=.25*(double(image.width-1)*(image.width-1)+double(image.height-1)*(image.height-1));
     double radial=d/std::max(1.,radius2);
@@ -90,15 +93,21 @@ Layout layout(const Image& image, const Geometry& g) {
                    fit*std::exp2(-.005*std::max(0.f,g.aspect)),
                    fit*std::exp2(.005*std::min(0.f,g.aspect))};
     }
+    double dx=g.shift_x*.008,dy=g.shift_y*.008;
+    double scale_xy=100./g.scale;
+    if(g.constrain) scale_xy=std::min(scale_xy,1-std::max(std::abs(dx),std::abs(dy)));
     return {{w,h}, {right-left,bottom-top}, left, top, c, s,
-            radial,1/(1+std::max(0.,-radial*frame2)),project};
+            radial,1/(1+std::max(0.,-radial*frame2)),project,
+            g.flip_x ? -scale_xy:scale_xy,g.flip_y ? -scale_xy:scale_xy,
+            dx*(w-1)*.5,dy*(h-1)*.5};
 }
 
 std::array<double,2> inverse(const Image& image,const Layout& l,double x,double y) {
     double dx=x+l.left-(l.frame.width-1)*.5, dy=y+l.top-(l.frame.height-1)*.5;
+    dx=dx*l.sx+l.tx; dy=dy*l.sy+l.ty;
     const auto& p = l.project;
     if (p.bias) {
-        double d = p.bias + p.x*dx + p.y*dy;
+        double d = std::max(.001,p.bias + p.x*dx + p.y*dy);
         dx *= p.stretch_x/d;
         dy *= p.stretch_y/d;
     }
@@ -123,13 +132,14 @@ void render(const Image& image, const Edits& edits, const Layout& l,
         else {
             if(balance.active) tone::balanced_span(row,count,edits,out);
             else develop_span(row,count,edits,out);
-            if(edits.grain) effects::grain(out,count,x,y,edits.grain);
+            if(edits.grain) effects::grain(out,count,x,y,edits);
         }
     };
     if(reuse && scene) { finish(scene); return; }
     detail::Filter filter(edits);
     effects::Filter effects(edits,w,h);
-    const bool resample=edits.geometry.angle || l.radial || l.project.bias;
+    const bool resample=edits.geometry.angle || l.radial || l.project.bias ||
+        l.sx!=1 || l.sy!=1 || l.tx || l.ty;
     if (!resample && !edits.geometry.turns && !image.raw && !balance.active && !filter.active() && edits.locals.empty() &&
         !effects.active() && !edits.vignette && !edits.grain) {
         const float* row=image.rgb.data()+((y+l.top)*w+x+l.left)*3;
@@ -179,11 +189,26 @@ void render(const Image& image, const Edits& edits, const Layout& l,
         }
     }
     if(!edits.locals.empty()) local::apply(image,edits.locals,line.data(),count,source,pixel,base);
-    if(edits.vignette) effects::vignette(line.data(),count,x,y,l.crop,edits.vignette);
+    if(edits.vignette) effects::vignette(line.data(),count,x,y,l.crop,edits);
     if(scene) std::copy_n(line.data(),3*count,scene);
     finish(line.data());
+    if(!edits.geometry.constrain) for(int i=0;i<count;++i) {
+        auto [u,v]=inverse(image,l,x+i,y);
+        if(u<-.5 || v<-.5 || u>w-.5 || v>h-.5) {
+            if(linear) std::fill_n(linear+3*i,3,0.f);
+            if(out) std::fill_n(out+3*i,3,0);
+        }
+    }
 }
 } // namespace
+
+bool upright(const Image& small,Geometry& g,Upright mode,const std::vector<Guide>& guides) {
+    return analysis::solve(small,g,mode,guides);
+}
+
+bool analyze_aberration(const Image& small,Edits& e) {
+    return analysis::aberration(small,e);
+}
 
 float mask_weight(const LocalEdit& edit,Point uv,int w,int h) {
     return local::Mask(edit,w,h).weight(uv);
@@ -225,7 +250,8 @@ std::array<double,2> output_xy(const Image& image,const Geometry& geometry,doubl
         dx *= d;
         dy *= d;
     }
-    return {dx+.5*(l.frame.width-1)-l.left, dy+.5*(l.frame.height-1)-l.top};
+    return {(dx-l.tx)/l.sx+.5*(l.frame.width-1)-l.left,
+            (dy-l.ty)/l.sy+.5*(l.frame.height-1)-l.top};
 }
 
 Geometry rotate(Geometry g, int quarter_turns) {
@@ -233,6 +259,9 @@ Geometry rotate(Geometry g, int quarter_turns) {
     for (int i = (quarter_turns % 4 + 4) % 4; i > 0; --i) {
         auto previous=g;
         g.turns=(g.turns+1)%4;
+        std::swap(g.flip_x,g.flip_y);
+        g.shift_x=-previous.shift_y;
+        g.shift_y=previous.shift_x;
         g.horizontal=-previous.vertical;
         g.vertical=previous.horizontal;
         g.aspect=-previous.aspect;

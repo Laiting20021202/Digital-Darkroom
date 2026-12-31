@@ -321,11 +321,11 @@ struct Hdr {
 
     // Reuse the same coordinate-based grain as the SDR path. Add only its
     // displacement so a zero grain sample never rounds the underlying signal.
-    static void grain(tone::RGB& c,int x,int y,float amount) {
+    static void grain(tone::RGB& c,int x,int y,const Edits& e) {
         auto quantize=[](float v){return std::uint16_t(tone::unit(v)*65535+.5f);};
         std::array<std::uint16_t,3> original{quantize(c.r),quantize(c.g),quantize(c.b)};
         auto adjusted=original;
-        effects::grain(adjusted.data(),1,x,y,amount);
+        effects::grain(adjusted.data(),1,x,y,e);
         c.r=tone::unit(c.r+(adjusted[0]-original[0])/65535.f);
         c.g=tone::unit(c.g+(adjusted[1]-original[1])/65535.f);
         c.b=tone::unit(c.b+(adjusted[2]-original[2])/65535.f);
@@ -405,12 +405,12 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
         }
         if(grading) c=grade.apply(c);
         if constexpr(wide) {
-            if(e.grain) Hdr::grain(c,ox+x,oy,e.grain);
+            if(e.grain) Hdr::grain(c,ox+x,oy,e);
             tone::RGB mapped{Hdr::decode(c.r),Hdr::decode(c.g),Hdr::decode(c.b)};
             if(hdr_output) mapped=hdr.limit(hdr.map(mapped,true));
             emit_wide(tone::srgb(mapped),x);
         } else if constexpr(extended) {
-            if(e.grain) Hdr::grain(c,ox+x,oy,e.grain);
+            if(e.grain) Hdr::grain(c,ox+x,oy,e);
             auto scene_color=hdr.map({Hdr::decode(c.r),Hdr::decode(c.g),Hdr::decode(c.b)},true);
             hdr.emit(hdr.limit(scene_color),x,scene,out);
         } else {
