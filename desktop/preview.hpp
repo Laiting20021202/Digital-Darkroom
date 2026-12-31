@@ -38,7 +38,7 @@ private:
         auto& e=key.edits;
         e.exposure=e.contrast=e.highlights=e.shadows=e.whites=e.blacks=0;
         e.saturation=e.vibrance=0;
-        e.curves={}; e.points={}; e.hsl={}; e.grades={};
+        e.curves={}; e.points={}; e.splits=dd::Edits{}.splits; e.parametric={}; e.hsl={}; e.grades={};
         e.blend=e.balance=0; e.monochrome=false;
         key.clipping=key.compare=false; key.baseline={};
         return key;

@@ -2,6 +2,10 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.11.0 · 2026-12-31 · Ubuntu 預覽版
+
+合成 Display P3 四色經 16 位元及 2 倍線性 HDR 浮點 TIFF，對參考 XYZ 的 ΔE00 均在 2 以內。P3 JPEG 能讀回負值與超白。自動調整、復原、分界防交叉、參數曲線復原均通過。13/13 CTest 及 DEB 建置通過。缺實體色卡與同圖 Lightroom 盲評。 測試者在 Sony RAW 驗證自動調整、暗部拖曳 44、分界停在 49/50/75，復原、重做與重開後影像範圍比對一致。v0.10.0 遠端 Ubuntu 22.04 與 24.04 皆通過。
+
 ## 0.10.0 · 2026-12-31 · Ubuntu 預覽版
 
 測試者驗證 v7 升級、復原、重做，原配方與 .legacy 雜湊相符。實機 RAW 切換彩色及儲存機型預設成功。分級、描述檔於 850×520 和 1360×860 切頁共 18 次，照片區逐像素一致。13/13 CTest、DEB、合成 Bayer 及 Linear DNG、飽和通道與灰卡矩陣測試通過。三 RAW 連開兩輪 Session 峰值 175 MiB。未進行標準色卡或 Lightroom 同圖盲評。

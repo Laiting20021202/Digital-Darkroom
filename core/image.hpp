@@ -25,6 +25,7 @@ struct Image {
     std::vector<float> rgb;
     std::shared_ptr<const RawSource> raw{};
     Camera camera{};
+    bool wide_decode=false;
 };
 
 struct Hsl {
@@ -87,6 +88,8 @@ struct Edits {
     Look look=Look::neutral;
     float look_amount=100;
     bool recover=true;
+    std::array<float,4> parametric{};
+    std::array<float,3> splits{25,50,75};
     bool operator==(const Edits&) const = default;
 };
 
@@ -104,12 +107,15 @@ Image load_raw(const std::filesystem::path& path);
 Image open_raw(const std::filesystem::path& path);
 Image raw_preview(const Image& image,int longest_edge,bool v3,bool recover=false);
 std::array<float,3> sample_linear(const Image& image,int x,int y,bool v3);
-Image load_jpeg(const std::filesystem::path& path);
+Image load_jpeg(const std::filesystem::path& path,bool wide=true);
 Image preview(const Image& source, int longest_edge);
 
 bool white_balance(const std::array<float,3>& rgb, Edits& e);
 bool white_balance(const Image& image,const std::array<float,3>& rgb, Edits& e);
 bool auto_white_balance(const Image& small,Edits& e);
+bool auto_light_color(const Image& small, Edits& e);
+std::array<float,8> hue_weights(const Image& image,const std::array<float,3>& rgb,const Edits& e);
+float sample_parametric(const Edits& e,float x);
 int hue_band(const std::array<float,3>& rgb, const Edits& e);
 float sample_points(const Points& points, float x);
 float sample_curve(const Curve& curve, float x);
@@ -128,6 +134,9 @@ void render_preview_span(const Image&,const Edits&,int x,int y,int count,
                          std::uint16_t* out,float* scene,bool reuse);
 // Writes output_size(image, edits.geometry).width * 3 unsigned 16-bit sRGB samples to a caller-owned row.
 void render_row(const Image& image, const Edits& edits, int y, std::uint16_t* out);
+
+// Signed, extended linear sRGB D65. Destination gamut mapping follows resizing.
+void render_float_row(const Image& image,const Edits& edits,int y,float* rgb,bool hdr_output);
 
 // Linear sRGB D65, including values above diffuse white.
 void render_hdr_row(const Image& image, const Edits& edits, int y, float* rgb);

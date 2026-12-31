@@ -110,6 +110,7 @@ struct Editor {
 
     #include "workspace.inc"
     #include "profiles.inc"
+    #include "parametric.inc"
 
     ~Editor() {
         if(hold_timer) g_source_remove(hold_timer);
@@ -243,7 +244,7 @@ struct Editor {
         gtk_check_button_set_active(GTK_CHECK_BUTTON(hdr),photo.edits.hdr);
         headroom.set(photo.edits.headroom,2);
         gtk_widget_set_sensitive(headroom.row,photo.edits.hdr);
-        refresh_profiles();
+        refresh_profiles(); refresh_zones();
         color.refresh(photo.edits);
         local.refresh(photo.edits);
         updating=false;
@@ -372,6 +373,12 @@ struct Editor {
         refresh();
     }
 
+    void auto_adjust() {
+        auto x=photo.edits;
+        if(x.process<11) x.exposure=dd::auto_exposure(photo.small);
+        else if(!dd::auto_light_color(photo.small,x)) { notify("找不到合適的調整"); return; }
+        edit(x);
+    }
     void sample(double x,double y) {
         if(busy || picker<0) return;
         picked=-1;
@@ -385,7 +392,12 @@ struct Editor {
             if(!dd::white_balance(photo.original,*rgb,e)) { notify("請改選亮度適中的中性灰區域",true); return; }
             wb_draft=e; view.temporary=e; redraw(); sync_buttons(); return;
         }
-        picked=dd::hue_band(*rgb,e);
+        if(e.process>=11) {
+            pick_weights=dd::hue_weights(photo.original,*rgb,e);
+            auto best=std::max_element(pick_weights.begin(),pick_weights.end());
+            picked=*best>0 ? int(best-pick_weights.begin()) : -1;
+            for(int i=0;i<8;++i) pick_values[i]=e.hsl[i].*ColorPanel::fields[picker];
+        } else picked=dd::hue_band(*rgb,e);
         if(picked<0) { notify("此區域缺少可辨識的顏色"); return; }
         color.color=picked;
         auto& h=e.hsl[picked];
@@ -889,7 +901,7 @@ struct Editor {
         auto* basic=box(nullptr,0,true);
         gtk_stack_add_named(GTK_STACK(pages),basic,"basic");
         color.edit=[this](const dd::Edits& e,int index){edit(e,index);};
-        gtk_stack_add_named(GTK_STACK(pages),color.curves(),"curve");
+        gtk_stack_add_named(GTK_STACK(pages),curves_page(),"curve");
         gtk_stack_add_named(GTK_STACK(pages),color.mixer(),"hsl");
         gtk_stack_add_named(GTK_STACK(pages),crop_page(),"crop");
         color.target=[this](int mode){target(mode);};
@@ -949,8 +961,8 @@ struct Editor {
         auto* light=group(basic);
         auto* head=box(light,7);
         label(head,"光線","heading",true);
-        button(head,nullptr,"自動曝光","重新估算曝光",G_CALLBACK(+[](GtkButton*,Editor* e){
-            auto x=e->photo.edits; x.exposure=dd::auto_exposure(e->photo.small); e->edit(x);
+        button(head,nullptr,"自動","自動調整光線與顏色",G_CALLBACK(+[](GtkButton*,Editor* e){
+            e->auto_adjust();
         }),this,"number");
         for(int i:{0,1,2,3,8,9}) control(light,i);
         child(light,"曲線",1);
@@ -1141,7 +1153,13 @@ struct Editor {
                 auto& value=e->picker==0?h.hue:e->picker==1?h.saturation:h.luminance;
                 if(!e->drag_axis && std::hypot(dx,dy)>2) e->drag_axis=std::abs(dx)>=std::abs(dy)?1:2;
                 double delta=e->drag_axis==2?-dy:dx;
-                value=std::clamp(float(std::round(e->pick_start+delta*.5)),-100.f,100.f);
+                if(settings.process>=11) {
+                    for(int i=0;i<8;++i) if(e->pick_weights[i]>0) {
+                        float strength=e->pick_weights[i]/e->pick_weights[e->picked];
+                        settings.hsl[i].*ColorPanel::fields[e->picker]=std::clamp(
+                            float(std::round(e->pick_values[i]+delta*.5*strength)),-100.f,100.f);
+                    }
+                } else value=std::clamp(float(std::round(e->pick_start+delta*.5)),-100.f,100.f);
                 e->edit(settings,200+e->picked*3+e->picker); return;
             }
             if(e->local_active()) {

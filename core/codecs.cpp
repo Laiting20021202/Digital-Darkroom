@@ -1,4 +1,5 @@
 #include "image.hpp"
+#include "tone.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -113,10 +114,11 @@ std::vector<unsigned char> profile_bytes(cmsHPROFILE profile) {
     return data;
 }
 
-Transform to_linear(cmsHPROFILE input, bool gray) {
+Transform to_linear(cmsHPROFILE input, bool gray,bool wide) {
     auto output = make_profile(Space::srgb, true);
-    Transform transform(cmsCreateTransform(input, gray ? TYPE_GRAY_8 : TYPE_RGB_8,
-        output.get(), TYPE_RGB_FLT, INTENT_RELATIVE_COLORIMETRIC, 0), cmsDeleteTransform);
+    auto format=wide ? (gray ? TYPE_GRAY_FLT:TYPE_RGB_FLT) : (gray ? TYPE_GRAY_8:TYPE_RGB_8);
+    Transform transform(cmsCreateTransform(input,format,
+        output.get(), TYPE_RGB_FLT, INTENT_RELATIVE_COLORIMETRIC, wide ? cmsFLAGS_NOOPTIMIZE:0), cmsDeleteTransform);
     if (!transform) throw std::runtime_error("JPEG 的 ICC 色彩空間不受支援");
     return transform;
 }
@@ -201,8 +203,10 @@ struct Export {
         auto dest = make_profile(options.space, linear);
         profile = profile_bytes(dest.get());
         if (options.space != Space::srgb) {
-            auto input = make_profile(Space::srgb, linear);
-            auto format = linear ? TYPE_RGB_FLT : TYPE_RGB_16;
+            const bool floating=linear || edits.process>=11;
+            auto input = make_profile(Space::srgb, floating);
+            if(floating && !linear) dest=make_profile(options.space,true);
+            auto format = floating ? TYPE_RGB_FLT : TYPE_RGB_16;
             transform.reset(cmsCreateTransform(input.get(), format, dest.get(), format,
                 INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOOPTIMIZE));
             if (!transform) throw std::runtime_error("無法建立輸出色域轉換");
@@ -212,18 +216,46 @@ struct Export {
     template<class T, class Emit>
     void rows(Emit emit) const {
         constexpr bool hdr = std::is_same_v<T, float>;
-        std::vector<T> row(source.width * 3u);
-        auto render = [&](int y) {
-            if constexpr (hdr) render_hdr_row(image, edits, y, row.data());
-            else render_row(image, edits, y, row.data());
+        if(edits.process>=11) {
+            // Convert only after linear-light resizing. A valid P3 red can
+            // have a negative green and over-white red in the sRGB basis.
+            std::vector<T> encoded(size.width*3u);
+            float ceiling=hdr ? std::exp2(edits.headroom):1.f;
+            auto render=[&](int y,float* p) {render_float_row(image,edits,y,p,hdr);};
+            auto write=[&](int y,float* pixels) {
+                if(transform) cmsDoTransform(transform.get(),pixels,pixels,size.width);
+                for(int i=0;i<size.width*3;i+=3) {
+                    auto c=tone::destination({pixels[i],pixels[i+1],pixels[i+2]},options.space,ceiling);
+                    auto convert=[&](float v)->T {
+                        if constexpr(hdr) return v;
+                        if(options.space==Space::adobe)
+                            return std::uint16_t(std::pow(tone::unit(v),256./563.)*65535+.5);
+                        return encode_srgb(v);
+                    };
+                    encoded[i]=convert(c.r); encoded[i+1]=convert(c.g); encoded[i+2]=convert(c.b);
+                }
+                emit(y,encoded.data());
+            };
+            return resize<float>(render,write);
+        }
+        auto render = [&](int y,T* p) {
+            if constexpr (hdr) render_hdr_row(image, edits, y, p);
+            else render_row(image, edits, y, p);
         };
         auto write = [&](int y, T* pixels) {
             if (transform) cmsDoTransform(transform.get(), pixels, pixels, size.width);
             emit(y, pixels);
         };
+        resize<T>(render,write);
+    }
+
+    template<class T,class Render,class Write>
+    void resize(Render render,Write write) const {
+        constexpr bool linear=std::is_same_v<T,float>;
+        std::vector<T> row(source.width * 3u);
         if (size.width == source.width && size.height == source.height) {
             for (int y = 0; y < size.height; ++y) {
-                render(y);
+                render(y,row.data());
                 write(y, row.data());
             }
             return;
@@ -238,13 +270,13 @@ struct Export {
             std::fill(sum.begin(), sum.end(), 0.);
             box(y, source.height, size.height, [&](int sy, double wy) {
                 if (sy != last) {
-                    render(sy);
+                    render(sy,row.data());
                     std::fill(line.begin(), line.end(), 0.);
                     for (int x = 0; x < size.width; ++x) {
                         box(x, source.width, size.width, [&](int sx, double wx) {
                             for (int k = 0; k < 3; ++k) {
                                 auto v = row[3*sx+k];
-                                if constexpr (hdr) line[3*x+k] += wx * v;
+                                if constexpr (linear) line[3*x+k] += wx * v;
                                 else line[3*x+k] += wx * inverse_srgb(v);
                             }
                         });
@@ -254,7 +286,7 @@ struct Export {
                 for (std::size_t i = 0; i < sum.size(); ++i) sum[i] += wy * line[i];
             });
             for (std::size_t i = 0; i < sum.size(); ++i) {
-                if constexpr (hdr) result[i] = float(sum[i]);
+                if constexpr (linear) result[i] = float(sum[i]);
                 else result[i] = encode_srgb(sum[i]);
             }
             write(y, result.data());
@@ -321,7 +353,7 @@ void write_tiff(int fd, const Export& job) {
 }
 } // namespace
 
-Image load_jpeg(const std::filesystem::path& path) {
+Image load_jpeg(const std::filesystem::path& path,bool wide) {
     File file(std::fopen(path.c_str(), "rb"), std::fclose);
     if (!file) io_error("無法讀取 JPEG");
     Jpeg<jpeg_decompress_struct> dec;
@@ -344,18 +376,22 @@ Image load_jpeg(const std::filesystem::path& path) {
     auto input = icc ? Profile(cmsOpenProfileFromMem(icc, length), cmsCloseProfile) : srgb();
     if (!input) throw std::runtime_error("JPEG 的 ICC 描述檔無效");
     const bool gray = c.jpeg_color_space == JCS_GRAYSCALE && cmsGetColorSpace(input.get()) == cmsSigGrayData;
-    auto transform = to_linear(input.get(), gray);
+    auto transform = to_linear(input.get(), gray,wide);
     c.out_color_space = gray ? JCS_GRAYSCALE : JCS_RGB;
     dec.error.call([&] { jpeg_start_decompress(&c); });
     Image image{w, h, {}};
+    image.wide_decode=wide;
     if (rotation >= 5) std::swap(image.width, image.height);
     image.rgb.resize(std::size_t(w) * h * 3);
     std::vector<JSAMPLE> bytes(w * c.output_components);
-    std::vector<float> row(w * 3);
+    std::vector<float> row(w * 3),samples(wide ? bytes.size():0);
     JSAMPROW pixels = bytes.data();
     for (int y = 0; y < h; ++y) {
         dec.error.call([&] { jpeg_read_scanlines(&c, &pixels, 1); });
-        cmsDoTransform(transform.get(), bytes.data(), row.data(), w);
+        if(wide) {
+            std::transform(bytes.begin(),bytes.end(),samples.begin(),[](auto v){return v/255.f;});
+            cmsDoTransform(transform.get(),samples.data(),row.data(),w);
+        } else cmsDoTransform(transform.get(), bytes.data(), row.data(), w);
         for (int x = 0; x < w; ++x) {
             int dx = (rotation == 2 || rotation == 3 || rotation == 7 || rotation == 8) ? w - 1 - x : x;
             int dy = (rotation == 3 || rotation == 4 || rotation == 6 || rotation == 7) ? h - 1 - y : y;

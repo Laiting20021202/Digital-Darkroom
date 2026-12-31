@@ -287,6 +287,56 @@ static void check_camera() {
     require(pixel(sample,e)==neutral);
 }
 
+static void check_wide_process() {
+    dd::Edits e;
+    e.process=11;
+    dd::Image ramp{4097,1,{}};
+    for(int i=0;i<ramp.width;++i) ramp.rgb.insert(ramp.rgb.end(),3,i/2048.f);
+    std::vector<std::uint16_t> row(ramp.rgb.size());
+    for(float strength:{-100.f,-50.f,0.f,50.f,100.f}) {
+        e.parametric={strength,-strength,strength,-strength};
+        e.splits={10,36,82};
+        e.highlights=strength; e.shadows=-strength; e.whites=strength;
+        e.contrast=strength; e.blacks=-strength;
+        require(dd::sample_parametric(e,0)==0 && dd::sample_parametric(e,1)==1);
+        float previous=0;
+        for(int i=0;i<ramp.width;++i) {
+            float v=dd::sample_parametric(e,i/4096.f);
+            require(v>=previous && v<=1);
+            previous=v;
+        }
+        for(bool hdr:{false,true}) {
+            e.hdr=hdr;
+            dd::render_row(ramp,e,0,row.data());
+            for(size_t i=3;i<row.size();i+=3)
+                require(row[i]>=row[i-3] && row[i]==row[i+1] && row[i]==row[i+2]);
+        }
+    }
+    e={}; e.process=11; e.parametric[1]=100;
+    float mapped=dd::sample_parametric(e,.37f);
+    require(mapped>.37f);
+    e.points[4]={{0,0},{.5f,.59f},{1,1}};
+    auto result=pixel({linear(.37f),linear(.37f),linear(.37f)},e);
+    require(std::abs(result[0]/65535.f-dd::sample_points(e.points[4],mapped))<.0001f);
+    e.splits[1]=e.splits[0];
+    try {dd::sample_parametric(e,.5f);require(false);} catch(const std::invalid_argument&) {}
+    e={}; e.process=11;
+    auto gray=dd::hue_weights({}, {.2f,.2f,.2f},e);
+    require(gray==std::array<float,8>{});
+    auto weights=dd::hue_weights({}, {.43f,.15f,.045f},e);
+    float sum=0; int active=0;
+    for(float w:weights) {sum+=w; active+=w>0;}
+    require(std::abs(sum-1)<1e-6f && active==2);
+    dd::Image scene{2,2,{.025f,.02f,.01f, .22f,.19f,.17f, .03f,.025f,.026f, .45f,.35f,.32f}};
+    e.temperature=10; e.geometry.turns=1;
+    require(dd::auto_light_color(scene,e));
+    require(e.exposure && e.contrast && e.whites && e.blacks && e.shadows && e.highlights &&
+            e.saturation && e.vibrance && e.temperature==10 && e.geometry.turns==1);
+    auto again=e;
+    require(dd::auto_light_color(scene,again) && again==e);
+    require(!dd::auto_light_color({1,1,{0,0,0}},again) && again==e);
+}
+
 int main() {
     dd::Image im{3,1,{.18f,.18f,.18f, 1,0,0, 0,0,1.5f}};
     uint16_t a[9]{}, b[9]{};
@@ -304,6 +354,7 @@ int main() {
     try { dd::render_row(im,{},1,b); return 1; } catch (const std::invalid_argument&) {}
     try { dd::preview({3,3,{}},3); return 1; } catch (const std::invalid_argument&) {}
     try { dd::develop_span(nullptr,1,{},b); return 1; } catch (const std::invalid_argument&) {}
+    check_wide_process();
     check_camera();
     check_tone();
     check_curves();

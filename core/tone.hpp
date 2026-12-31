@@ -20,6 +20,21 @@ struct RGB {
     }
 };
 
+// D65 linear sRGB <-> BT.2020 primaries. Express differences relative
+// to green to keep the gray axis exact through a round trip.
+inline RGB wide_rgb(RGB c) {
+    float r=c.r-c.g,b=c.b-c.g;
+    return {c.g+.62740390f*r+.04331307f*b,
+            c.g+.06909729f*r+.01136232f*b,
+            c.g+.01639144f*r+.89559525f*b};
+}
+inline RGB srgb(RGB c) {
+    float r=c.r-c.g,b=c.b-c.g;
+    return {c.g+1.660491f*r-.0728499f*b,
+            c.g-.1245505f*r-.0083494f*b,
+            c.g-.0181508f*r+1.1187297f*b};
+}
+
 // Move chroma along a single hue ray. A rational shoulder keeps distinct
 // colors near the display boundary instead of clipping channels separately.
 inline RGB compress(RGB c,float y,float knee) {
@@ -30,6 +45,50 @@ inline RGB compress(RGB c,float y,float knee) {
     float excess=dist-knee;
     return c.around(y,(knee+excess*(1-knee)/(1-knee+excess))/dist);
 }
+
+// Only the destination knows which negative/over-white channels matter.
+inline RGB destination(RGB c,Space space,float ceiling) {
+    if(!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b))
+        throw std::invalid_argument("非有限的輸出色彩");
+    if(c.low()>=0 && c.high()<=ceiling) return c;
+    if(ceiling>1) {
+        float k=c.high()>ceiling ? ceiling/c.high():1;
+        return {std::clamp(c.r*k,0.f,ceiling),std::clamp(c.g*k,0.f,ceiling),std::clamp(c.b*k,0.f,ceiling)};
+    }
+    float y=space==Space::p3 ? .228975f*c.r+.691739f*c.g+.079286f*c.b :
+            space==Space::adobe ? .297345f*c.r+.627364f*c.g+.075291f*c.b : c.luma();
+    // Reserve more code values for very dark chroma. With a fixed narrow
+    // shoulder even a positive channel can quantize to 0 in a 16-bit file.
+    return compress(c,y,.995f-.08f*smooth(1-y/.004f));
+}
+
+// Four overlapping, compact adjustments in display luminance, dark to light.
+// Each polynomial has a positive derivative even at full strength.
+struct Parametric {
+    struct Zone { float start,inv,scale; };
+    std::array<Zone,4> zone{};
+    int count=0;
+    explicit Parametric(const Edits& e) {
+        auto [a,b,c]=e.splits;
+        if(!(a>=1 && a<b && b<c && c<=99)) throw std::invalid_argument("參數曲線分界無效");
+        if(e.process<11) return;
+        float edge[]{0,a*.01f,b*.01f,c*.01f,1};
+        for(int i=0;i<4;++i) if(e.parametric[i]) {
+            if(!(std::abs(e.parametric[i])<=100)) throw std::invalid_argument("參數曲線強度無效");
+            float lo=i ? .5f*(edge[i-1]+edge[i]):0;
+            float hi=i<3 ? .5f*(edge[i+1]+edge[i+2]):1;
+            zone[count++]={lo,1/(hi-lo),.026f*e.parametric[i]*(hi-lo)};
+        }
+    }
+    float operator()(float x) const {
+        for(int i=0;i<count;++i) {
+            auto [start,inv,scale]=zone[i];
+            float t=unit((x-start)*inv),w=t*(1-t);
+            x+=scale*w*w;
+        }
+        return x;
+    }
+};
 
 // Free points use nonuniform, slope-limited cubic Hermite interpolation.
 // Coefficients are prepared once per span. Repeated x positions are invalid.
@@ -83,8 +142,9 @@ struct PointCurve {
 struct Basic {
     RGB gain;
     float contrast, shadows, highlights, whites, blacks, saturation, vibrance, knee;
-    bool shaping, chroma;
+    bool shaping, chroma, wide;
     explicit Basic(const Edits& e,bool balanced=false) {
+        wide=e.process>=11;
         gain={std::exp2(e.temperature*.006f+e.tint*.002f),std::exp2(-e.tint*.004f),
               std::exp2(-e.temperature*.006f+e.tint*.002f)};
         if(balanced) gain={1,1,1};
@@ -178,7 +238,14 @@ struct Basic {
                 amount=(1+amount)*(1+vibrance*weight)-1;
             }
             if(amount>0 && y>0 && y<ceiling) {
+                if(wide) amount*=.65f+.35f*smooth(y/.015f);
                 float used=unit(std::max((c.high()-y)/(ceiling-y),(y-c.low())/y));
+                if(wide) {
+                    RGB limit=wide_rgb(c);
+                    float roomy=unit(std::max((limit.high()-y)/(ceiling-y),(y-limit.low())/y));
+                    // Keep deep shadow noise from acquiring saturated color.
+                    used=std::lerp(used,roomy,smooth(y/.008f));
+                }
                 // Preserve full slider strength in the interior. A rational
                 // shoulder joins the linear part with matching slope and
                 // maps the gamut boundary to itself without a hard stop.
@@ -191,7 +258,7 @@ struct Basic {
             }
             c=c.around(y,1+amount);
         }
-        if(ceiling==1 && (c.high()>1 || c.low()<0)) return compress(c,y,.995f);
+        if(!wide && ceiling==1 && (c.high()>1 || c.low()<0)) return compress(c,y,.995f);
         return c;
     }
 };
@@ -296,6 +363,8 @@ struct Grading {
 };
 
 // Both full-float export and the display rendition consume the same edited row.
+void wide_span(const float* src,int count,const Edits& e,int x,int y,bool balanced,
+               bool hdr_output,float* linear,std::uint16_t* out);
 void balanced_span(const float* src,int count,const Edits& e,std::uint16_t* out);
 void hdr_span(const float* src,int count,const Edits& e,int x,int y,
               float* linear,std::uint16_t* display,bool balanced=false);

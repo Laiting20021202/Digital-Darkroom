@@ -30,7 +30,7 @@ struct RecipeLock {
 };
 
 namespace {
-constexpr int recipe_version=10;
+constexpr int recipe_version=11;
 // Keep the read and write schemas together. Unknown and incomplete records are
 // rejected before the editor can replace them with a partially restored recipe.
 void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
@@ -138,14 +138,20 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
     field("headroom",e.headroom,1,4);
     if(e.hdr && (!e.modern || !e.v3)) throw std::runtime_error("HDR 需要新版顯影");
     if(version<10) return;
-    field("process",e.process,7,10);
-    if(e.process!=7 && (e.process!=10 || !e.v3 || !e.modern))
+    field("process",e.process,7,version);
+    if(e.process!=7 && (e.process<10 || !e.v3 || !e.modern))
         throw std::runtime_error("不支援的顯影流程");
     int look=int(e.look);
     field("look",look,0,2);
     e.look=dd::Look(look);
     field("look_amount",e.look_amount,0,200);
     field("recover",e.recover,0,1);
+    if(version<11) return;
+    for(size_t i=0;i<e.parametric.size();++i)
+        field("parametric"+std::to_string(i),e.parametric[i],-100,100);
+    for(size_t i=0;i<e.splits.size();++i)
+        field("split"+std::to_string(i),e.splits[i],1,99);
+    dd::sample_parametric(e,0);
 }
 dd::Edits read_settings(const fs::path& path) {
     dd::Edits edits;
@@ -201,7 +207,7 @@ Session open_photo(const fs::path& path, const Session* current) {
     if(saved) s.edits=read_settings(s.recipe);
     else s.edits.process=recipe_version;
     s.legacy=saved && s.edits.process<recipe_version;
-    s.original=s.jpeg ? dd::load_jpeg(path) : dd::open_raw(path);
+    s.original=s.jpeg ? dd::load_jpeg(path,s.edits.process>=11) : dd::open_raw(path);
     prepare_preview(s,s.edits);
     if(!saved && !s.original.camera.model.empty()) {
         auto path=camera_file(s.original.camera.model);
@@ -225,6 +231,8 @@ void prepare_preview(Session& s, bool v3) {
 }
 
 void prepare_preview(Session& s,const dd::Edits& edits) {
+    if(s.jpeg && s.original.wide_decode!=(edits.process>=11))
+        s.original=dd::load_jpeg(s.source,edits.process>=11);
     s.small=s.original.raw ? dd::raw_preview(s.original,1600,edits.v3,edits.process>=10 && edits.recover)
                            : dd::preview(s.original,1600);
     s.baseline={};

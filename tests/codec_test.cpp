@@ -131,6 +131,72 @@ static void check_exports(const fs::path& dir, const dd::Image& input) {
           TIFFReadScanline(tif.get(), pixel, 1) == 1 && pixel[0] > .6f, "resize after geometry");
 }
 
+static void check_wide(const fs::path& dir) {
+    using namespace dd;
+    using Triplet=std::array<float,3>;
+    // Independent D65 P3 -> XYZ colorimetry. Both saturated primaries
+    // require negative linear-sRGB channels, even well below white.
+    auto lab=[](Triplet c) {
+        auto [r,g,b]=c;
+        cmsCIEXYZ xyz{.48657095*r+.26566769*g+.19821729*b,
+                      .22897456*r+.69173852*g+.07928691*b,
+                                     .04511338*g+1.04394437*b};
+        cmsCIEXYZ d65{.95045593,1.,1.08905775};
+        cmsCIELab result;
+        cmsXYZ2Lab(&d65,&result,&xyz);
+        return result;
+    };
+    const Triplet patches[]{{1,0,0},{0,1,0},{.85f,.025f,.01f},{.18f,.18f,.18f}};
+    Image im{4,1,{}};
+    for(auto [r,g,b]:patches) im.rgb.insert(im.rgb.end(),
+        {1.22494018f*r-.22494018f*g, -.04205695f*r+1.04205695f*g,
+         -.01963755f*r-.07863605f*g+1.09827360f*b});
+    Edits e;
+    e.process=11;
+    float row[12]{};
+    render_float_row(im,e,0,row,false);
+    check(row[0]>1.2f && row[1]<-.04f && row[3]<-.22f,"wide-gamut input clipped");
+    for(int mode=0;mode<3;++mode) {
+        auto path=dir/("wide"+std::to_string(mode)+".tif");
+        if(mode==1) e.points[0]={{0,0},{.5f,.5f},{1,1}};
+        if(mode==2) {e.hdr=true; e.exposure=1;}
+        export_image(im,e,path,{.format=mode==2 ? Format::tiff32:Format::tiff16,.space=Space::p3});
+        std::unique_ptr<TIFF,decltype(&TIFFClose)> tif(TIFFOpen(path.c_str(),"r"),TIFFClose);
+        check(bool(tif),"P3 file");
+        check_profile(tif.get(),Space::p3,mode==2);
+        if(mode==2) {
+            check(TIFFReadScanline(tif.get(),row,0)==1,"P3 float readback");
+            for(float& v:row) v*=.5f;
+        } else {
+            std::uint16_t encoded[12]{};
+            check(TIFFReadScanline(tif.get(),encoded,0)==1,"P3 16-bit readback");
+            for(int i=0;i<12;++i) {
+                float s=encoded[i]/65535.f;
+                row[i]=s<=.04045f ? s/12.92f:std::pow((s+.055f)/1.055f,2.4f);
+            }
+        }
+        for(int i=0;i<4;++i) {
+            auto a=lab(patches[i]),b=lab({row[3*i],row[3*i+1],row[3*i+2]});
+            check(cmsCIE2000DeltaE(&a,&b,1,1,1)<=2,"P3 patch delta-E exceeds two");
+        }
+    }
+    // A tagged JPEG must keep its signed linear channels after import.
+    Image patch{16,16,{}};
+    for(int i=0;i<256;++i) patch.rgb.insert(patch.rgb.end(),im.rgb.begin(),im.rgb.begin()+3);
+    e.hdr=false; e.exposure=0;
+    auto jpeg=dir/"wide.jpg";
+    export_image(patch,e,jpeg,{.format=Format::jpeg,.space=Space::p3,.quality=100});
+    auto decoded=load_jpeg(jpeg);
+    check(decoded.rgb[0]>1.15f && decoded.rgb[1]<-.02f,"tagged P3 JPEG clipped to sRGB");
+    auto path=dir/"wide-srgb.tif";
+    export_image(im,e,path,{.format=Format::tiff16});
+    std::unique_ptr<TIFF,decltype(&TIFFClose)> tif(TIFFOpen(path.c_str(),"r"),TIFFClose);
+    std::uint16_t actual[12],display[12];
+    render_row(im,e,0,display);
+    check(tif && TIFFReadScanline(tif.get(),actual,0)==1,"wide sRGB readback");
+    for(int i=0;i<12;++i) check(std::abs(int(actual[i])-display[i])<=1,"preview mismatch");
+}
+
 int main() {
     const auto id = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto dir = fs::temp_directory_path() / ("dd-codec-" + std::to_string(id));
@@ -142,6 +208,7 @@ int main() {
             input.rgb.insert(input.rgb.end(), {x < 16 ? 0.08f : 0.73f, 0.21f, 0.14f});
 
     check_exports(dir, input);
+    check_wide(dir);
     dd::export_image(input, {}, jpeg, dd::Format::jpeg);
     const auto data = read(jpeg);
     check(data.find("ICC_PROFILE") != std::string::npos, "missing JPEG ICC");

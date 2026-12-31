@@ -1,4 +1,4 @@
-static constexpr int current_process=10;
+static constexpr int current_process=11;
 GtkWidget *profile_choice{}, *profile_page{}, *camera_status{}, *recover{}, *save_default{}, *profile_fav{};
 ColorSlider look_amount;
 

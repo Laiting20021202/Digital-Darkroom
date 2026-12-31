@@ -111,14 +111,15 @@ std::array<double,2> inverse(const Image& image,const Layout& l,double x,double 
 }
 
 void render(const Image& image, const Edits& edits, const Layout& l,
-            int x, int y, int count, std::uint16_t* out, float* linear=nullptr,float* scene=nullptr,bool reuse=false) {
+            int x, int y, int count, std::uint16_t* out, float* linear=nullptr,bool hdr_output=false,float* scene=nullptr,bool reuse=false) {
     const int w = image.width, h = image.height;
     if ((!out && !linear) || (!image.raw && std::size_t(w)*h*3 != image.rgb.size()) ||
         x < 0 || y < 0 || y >= l.crop.height || count < 1 || x > l.crop.width - count)
         throw std::invalid_argument("無效的影像資料或輸出範圍");
     const camera::Balance balance(image.camera,edits);
     auto finish=[&](const float* row) {
-        if(linear || edits.hdr) tone::hdr_span(row,count,edits,x,y,linear,out,balance.active);
+        if(edits.process>=11) tone::wide_span(row,count,edits,x,y,balance.active,hdr_output,linear,out);
+        else if(linear || edits.hdr) tone::hdr_span(row,count,edits,x,y,linear,out,balance.active);
         else {
             if(balance.active) tone::balanced_span(row,count,edits,out);
             else develop_span(row,count,edits,out);
@@ -250,7 +251,7 @@ void render_span(const Image& image, const Edits& edits, int x, int y, int count
 
 void render_preview_span(const Image& image,const Edits& edits,int x,int y,int count,
                          std::uint16_t* out,float* scene,bool reuse) {
-    render(image,edits,layout(image,edits.geometry),x,y,count,out,nullptr,scene,reuse);
+    render(image,edits,layout(image,edits.geometry),x,y,count,out,nullptr,false,scene,reuse);
 }
 
 void render_row(const Image& image, const Edits& edits, int y, std::uint16_t* out) {
@@ -258,8 +259,21 @@ void render_row(const Image& image, const Edits& edits, int y, std::uint16_t* ou
     render(image, edits, l, 0, y, l.crop.width, out);
 }
 
+void render_float_row(const Image& image,const Edits& edits,int y,float* rgb,bool hdr_output) {
+    if(edits.process<11) throw std::invalid_argument("浮點廣色域需要新版顯影");
+    const auto l=layout(image,edits.geometry);
+    render(image,edits,l,0,y,l.crop.width,nullptr,rgb,hdr_output);
+}
+
 void render_hdr_row(const Image& image,const Edits& edits,int y,float* rgb) {
     const auto l=layout(image,edits.geometry);
-    render(image,edits,l,0,y,l.crop.width,nullptr,rgb);
+    render(image,edits,l,0,y,l.crop.width,nullptr,rgb,true);
+    if(edits.process>=11) {
+        float limit=std::exp2(edits.headroom);
+        for(int i=0;i<l.crop.width;++i,rgb+=3) {
+            auto c=tone::destination({rgb[0],rgb[1],rgb[2]},Space::srgb,limit);
+            rgb[0]=c.r; rgb[1]=c.g; rgb[2]=c.b;
+        }
+    }
 }
 } // namespace dd

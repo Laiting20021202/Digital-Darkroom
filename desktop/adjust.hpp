@@ -77,7 +77,7 @@ struct Transfer {
             auto field=i<8?controls[i].field:extra_controls[i-8].field;
             changed[i]=e.*field!=base.*field;
         }
-        changed[15]=e.curves!=base.curves || e.points!=base.points;
+        changed[15]=e.splits!=base.splits || e.parametric!=base.parametric || e.curves!=base.curves || e.points!=base.points;
         changed[16]=e.hsl!=base.hsl || e.monochrome!=base.monochrome;
         changed[17]=e.grades!=base.grades || e.blend!=base.blend || e.balance!=base.balance;
         changed[19]=e.geometry.distortion!=base.geometry.distortion;
@@ -99,7 +99,7 @@ struct Transfer {
             auto f=i<8?controls[i].field:extra_controls[i-8].field;
             dst.*f=src.*f;
         }
-        if(selected(15)) { dst.curves=src.curves; dst.points=src.points; }
+        if(selected(15)) { dst.splits=src.splits; dst.parametric=src.parametric; dst.curves=src.curves; dst.points=src.points; }
         if(selected(16)) { dst.hsl=src.hsl; dst.monochrome=src.monochrome; }
         if(selected(17)) { dst.grades=src.grades; dst.blend=src.blend; dst.balance=src.balance; }
         for(int i=0;i<int(std::size(effect_controls));++i) if(selected(i<5?18:19)) {
