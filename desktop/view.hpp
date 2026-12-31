@@ -8,6 +8,7 @@
 #include <cmath>
 #include <future>
 #include <thread>
+#include <optional>
 
 struct Frame {
     std::vector<uint32_t> pixels;
@@ -91,6 +92,7 @@ struct Frame {
 
 struct View {
     Frame before, after;
+    std::optional<dd::Edits> temporary;
     const DisplayProfile* monitor=nullptr;
     bool zoom=false, compare=false, dirty=true, cropping=false, clipping=false;
     int origin_x=0,origin_y=0;
@@ -103,7 +105,7 @@ struct View {
         if (!s.original.width) return;
         if (dirty || (zoom && (w!=previous_w || h!=previous_h || density!=device_scale))) {
             density=device_scale;
-            auto edits=s.edits;
+            auto edits=temporary.value_or(s.edits);
             if(cropping) edits.geometry=crop.frame();
             auto full=dd::output_size(s.original,edits.geometry);
             const auto& im=zoom || std::max(full.width,full.height)<=1600 ? s.original : s.small;

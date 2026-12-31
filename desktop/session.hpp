@@ -22,21 +22,21 @@ struct Control {
 };
 
 inline constexpr Control controls[] = {
-    {"exposure", "曝光", &dd::Edits::exposure}, {"contrast", "對比", &dd::Edits::contrast},
-    {"highlights", "高光", &dd::Edits::highlights}, {"shadows", "陰影", &dd::Edits::shadows},
+    {"exposure", "曝光度", &dd::Edits::exposure}, {"contrast", "對比", &dd::Edits::contrast},
+    {"highlights", "亮部", &dd::Edits::highlights}, {"shadows", "陰影", &dd::Edits::shadows},
     {"temperature", "色溫", &dd::Edits::temperature}, {"tint", "色調", &dd::Edits::tint},
     {"vibrance", "自然飽和度", &dd::Edits::vibrance}, {"saturation", "飽和度", &dd::Edits::saturation}
 };
 
 inline constexpr Control extra_controls[] = {
     {"whites","白色",&dd::Edits::whites}, {"blacks","黑色",&dd::Edits::blacks},
-    {"denoise","明度降噪",&dd::Edits::denoise}, {"color_noise","色彩降噪",&dd::Edits::color_noise},
-    {"sharpening","銳化量",&dd::Edits::sharpening}, {"radius","半徑",&dd::Edits::radius},
-    {"masking","邊緣遮蔽",&dd::Edits::masking}
+    {"denoise","雜訊減少",&dd::Edits::denoise}, {"color_noise","色彩雜訊減少",&dd::Edits::color_noise},
+    {"sharpening","銳化",&dd::Edits::sharpening}, {"radius","半徑",&dd::Edits::radius},
+    {"masking","遮色片",&dd::Edits::masking}
 };
 inline constexpr Control effect_controls[]{
     {"texture","紋理",&dd::Edits::texture}, {"clarity","清晰度",&dd::Edits::clarity},
-    {"dehaze","去朦朧",&dd::Edits::dehaze}, {"vignette","暗角",&dd::Edits::vignette},
+    {"dehaze","去朦朧",&dd::Edits::dehaze}, {"vignette","暈映",&dd::Edits::vignette},
     {"grain","顆粒",&dd::Edits::grain}, {"defringe","移除紫綠邊",&dd::Edits::defringe},
     {"shading","鏡頭邊緣亮度",&dd::Edits::shading}
 };

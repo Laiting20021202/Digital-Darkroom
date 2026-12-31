@@ -28,10 +28,15 @@ struct ExportPanel {
     void build(GtkWidget* parent) {
         menu=parent;
         auto* pop=gtk_popover_new();
+        auto* scroll=gtk_scrolled_window_new();
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll),370);
+        gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll),TRUE);
         auto* content=box(nullptr,6,true);
-        gtk_popover_set_child(GTK_POPOVER(pop),content);
+        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll),content);
+        gtk_popover_set_child(GTK_POPOVER(pop),scroll);
         gtk_menu_button_set_popover(GTK_MENU_BUTTON(menu),pop);
-        label(content,"輸出設定","heading");
+        label(content,"匯出為","heading");
         auto* row=box(content,10);
         label(row,"色彩空間","caption",true);
         const char* colors[]={"sRGB","Display P3","Adobe RGB 相容",nullptr};
@@ -56,8 +61,9 @@ struct ExportPanel {
             }),this,f==dd::Format::jpeg?"primary":"flat");
             g_object_set_data(G_OBJECT(b),"format",GINT_TO_POINTER(int(f)));
         }
-        label(content,"浮點輸出自動採用 HDR 顯影","muted");
-        label(content,"在「細節」開啟 HDR 可預覽","muted");
+        label(content,"32 位元 TIFF 強制使用 HDR 顯影。","accent");
+        label(content,"即使未啟用 HDR，匯出結果仍會改變。","muted");
+        label(content,"請先在「光線」檢查 SDR 預覽。","muted");
         add(content,gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
         auto* screen=box(content,6);
         label(screen,"螢幕 ICC","heading");

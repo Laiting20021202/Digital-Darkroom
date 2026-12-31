@@ -12,10 +12,12 @@ struct LocalPanel {
     dd::LocalEdit draft,stroke;
     int selected=-1, width=0,height=0;
     bool drawing=false,syncing=false,auto_overlay=false;
-    GtkWidget *layers{},*hint{},*remove{},*enabled{},*invert{},*overlay{},*count{};
+    bool removal=false;
+    std::vector<int> visible;
+    GtkWidget *layers{},*hint{},*remove{},*enabled{},*invert{},*overlay{},*count{},*heading{};
     std::array<GtkWidget*,5> tools{};
     std::array<ColorSlider,7> controls;
-    static constexpr const char* names[]={"線性","放射","筆刷","仿製","修復"};
+    static constexpr const char* names[]={"線性漸層","放射狀漸層","筆刷","仿製","修復"};
     static constexpr const char* help[]={"從效果最強處拖到效果消失處","從中心向外拖出橢圓範圍",
                                         "在相片上塗抹，放開後新增一層","從取樣位置拖到要覆蓋的位置",
                                         "從取樣位置拖到要修復的位置"};
@@ -27,29 +29,50 @@ struct LocalPanel {
     const dd::LocalEdit& active() const { return selected<0?draft:state.locals[selected]; }
     void repaint() { if (redraw) redraw(); }
 
+    void set_removal(bool mode) {
+        if (removal==mode) return;
+        cancel();
+        removal=mode;
+        selected=-1;
+        draft={};
+        draft.kind=removal?Kind::heal:Kind::linear;
+        if (!layers) return;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(overlay),FALSE);
+        rebuild_list();
+        sync();
+        repaint();
+    }
+
+    void rebuild_list() {
+        syncing=true;
+        visible.clear();
+        auto* model=gtk_string_list_new(nullptr);
+        gtk_string_list_append(model,removal?"新增移除區域":"新增遮色片");
+        for (size_t i=0;i<state.locals.size();++i) {
+            const auto& item=state.locals[i];
+            if (patch(item.kind)!=removal) continue;
+            visible.push_back(int(i));
+            auto title=std::to_string(visible.size())+"  ·  "+names[int(item.kind)]+(item.enabled?"":"（停用）");
+            gtk_string_list_append(model,title.c_str());
+        }
+        gtk_drop_down_set_model(GTK_DROP_DOWN(layers),G_LIST_MODEL(model));
+        g_object_unref(model);
+        syncing=false;
+    }
+
     void refresh(const dd::Edits& e) {
         bool list_changed=e.locals.size()!=state.locals.size();
         if (!list_changed) for (size_t i=0;i<e.locals.size();++i)
             if (e.locals[i].kind!=state.locals[i].kind || e.locals[i].enabled!=state.locals[i].enabled)
                 list_changed=true;
         if (drawing && e!=state) drawing=false;
-        if (e.locals.size()>state.locals.size()) selected=int(e.locals.size())-1;
+        if (e.locals.size()>state.locals.size() && patch(e.locals.back().kind)==removal)
+            selected=int(e.locals.size())-1;
         state=e;
         selected=std::min(selected,int(state.locals.size())-1);
+        if (selected>=0 && patch(state.locals[selected].kind)!=removal) selected=-1;
         if (!layers) return;
-        syncing=true;
-        if (list_changed) {
-            auto* model=gtk_string_list_new(nullptr);
-            gtk_string_list_append(model,"新增圖層");
-            int n=0;
-            for (const auto& item:state.locals) {
-                auto title=std::to_string(++n)+"  ·  "+names[int(item.kind)]+(item.enabled?"":"（停用）");
-                gtk_string_list_append(model,title.c_str());
-            }
-            gtk_drop_down_set_model(GTK_DROP_DOWN(layers),G_LIST_MODEL(model));
-            g_object_unref(model);
-        }
-        syncing=false;
+        if (list_changed) rebuild_list();
         sync();
     }
 
@@ -63,10 +86,15 @@ struct LocalPanel {
             auto_overlay=false;
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(overlay),FALSE);
         }
-        gtk_drop_down_set_selected(GTK_DROP_DOWN(layers),selected+1);
+        auto index=std::find(visible.begin(),visible.end(),selected);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(layers),index==visible.end()?0:guint(index-visible.begin()+1));
+        text(heading,removal?"移除":"遮色片");
+        for (int i=0;i<5;++i) gtk_widget_set_visible(tools[i],patch(Kind(i))==removal);
+        gtk_widget_set_visible(invert,!removal);
+        gtk_widget_set_visible(overlay,!removal);
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tools[k]),TRUE);
         text(count,std::to_string(state.locals.size())+" / 32");
-        text(hint,state.locals.size()>=32?"圖層已滿，請先刪除一層":help[k]);
+        text(hint,state.locals.size()>=32?"移除與遮色片總數已滿，請先刪除一項":help[k]);
         gtk_widget_set_sensitive(remove,selected>=0);
         gtk_widget_set_sensitive(enabled,selected>=0);
         gtk_widget_set_sensitive(invert,!patch(item.kind));
@@ -110,9 +138,9 @@ struct LocalPanel {
         auto* page=box(nullptr,7,true);
         gtk_widget_add_css_class(page,"group");
         auto* top=box(page,8);
-        label(top,"局部調整","heading");
+        heading=label(top,"遮色片","heading");
         count=label(top,"0 / 32","muted",true);
-        overlay=button(top,nullptr,"顯示遮罩","以紅色顯示目前圖層的範圍，不會匯出",
+        overlay=button(top,nullptr,"遮色片覆蓋","以紅色顯示遮色片範圍，不會匯出",
             G_CALLBACK(+[](GtkButton*,LocalPanel* p) { p->auto_overlay=false; p->repaint(); }),this,"compact",true);
         auto* group=segments(page);
         for (int i=0;i<5;++i) {
@@ -129,18 +157,18 @@ struct LocalPanel {
         hint=label(page,help[0],"muted");
         gtk_label_set_wrap(GTK_LABEL(hint),TRUE);
         auto* item=box(page,6);
-        const char* start[]={"新增圖層",nullptr};
+        const char* start[]={"新增遮色片",nullptr};
         layers=add(item,gtk_drop_down_new_from_strings(start),"color-control",true);
-        gtk_accessible_update_property(GTK_ACCESSIBLE(layers),GTK_ACCESSIBLE_PROPERTY_LABEL,"局部圖層",-1);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(layers),GTK_ACCESSIBLE_PROPERTY_LABEL,"選取遮色片或移除區域",-1);
         g_signal_connect(layers,"notify::selected",G_CALLBACK(+[](GtkDropDown* list,GParamSpec*,LocalPanel* p) {
             auto index=gtk_drop_down_get_selected(list);
-            if (p->syncing || index>p->state.locals.size()) return;
+            if (p->syncing || index>p->visible.size()) return;
             if (!index) {
                 auto k=p->active().kind;
                 p->draft={};
                 p->draft.kind=k;
             }
-            p->choose(int(index)-1);
+            p->choose(index?p->visible[index-1]:-1);
         }),this);
         remove=button(item,"user-trash-symbolic",nullptr,"刪除目前圖層",
             G_CALLBACK(+[](GtkButton*,LocalPanel* p){p->erase();}),this,"flat");
@@ -151,14 +179,14 @@ struct LocalPanel {
             value.enabled=gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b));
             p->modify(std::move(value),-1);
         }),this,"compact",true);
-        invert=button(switches,nullptr,"反相","套用到遮罩之外",G_CALLBACK(+[](GtkButton* b,LocalPanel* p) {
+        invert=button(switches,nullptr,"反轉","套用到遮色片之外",G_CALLBACK(+[](GtkButton* b,LocalPanel* p) {
             if (p->syncing) return;
             auto value=p->active();
             value.invert=gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b));
             p->modify(std::move(value),-1);
         }),this,"compact",true);
         label(switches,"每次拖曳新增一層","muted",true);
-        const char* title[]={"半徑 %","羽化 %","不透明度 %","曝光","對比","飽和度","色溫"};
+        const char* title[]={"大小（半徑 %）","羽化 %","不透明度 %","曝光度","對比","飽和度","色溫"};
         const char* style[]={nullptr,nullptr,nullptr,"exposure","contrast","saturation","temperature"};
         for (int i=0;i<7;++i) {
             controls[i].build(page,title[i],i==0?.2:i<3?0:i==3?-5:-100,i==0?50:i==3?5:100,
@@ -173,6 +201,7 @@ struct LocalPanel {
                 modify(std::move(item),i);
             });
         }
+        rebuild_list();
         sync();
         return page;
     }

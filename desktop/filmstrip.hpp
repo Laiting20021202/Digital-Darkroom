@@ -109,7 +109,18 @@ struct Filmstrip {
         g_object_unref(pixels);
     }
 
+
+    // The grid and strip share textures, including the edited thumbnail.
+    void grid_page(size_t offset,size_t count) {
+        grid_first=offset; grid_count=count; window_changed();
+    }
+    GtkWidget* grid_image(size_t i) const {
+        auto* p=gtk_picture_new();
+        g_object_bind_property(tiles[i].picture,"paintable",p,"paintable",G_BINDING_SYNC_CREATE);
+        return p;
+    }
 private:
+    size_t grid_first=0, grid_count=0;
     static constexpr size_t none = size_t(-1);
     struct Tile {
         GtkWidget *button, *number, *picture, *badge, *tag;
@@ -251,6 +262,8 @@ private:
         const size_t end=std::min(visible.size(),start+std::min<size_t>(192,3*size_t(page/pitch)+8));
         for(auto i:window) tiles[i].in_window=false;
         for(size_t k=start;k<end;++k) tiles[visible[k]].in_window=true;
+        for(size_t k=grid_first;k<std::min(visible.size(),grid_first+grid_count);++k)
+            tiles[visible[k]].in_window=true;
         for(auto i:window) if(!warm(i) && i!=selected) {
             auto& t=tiles[i];
             gtk_picture_set_paintable(GTK_PICTURE(t.picture),nullptr);
@@ -258,6 +271,8 @@ private:
             t.attempted=false;
         }
         window.assign(visible.begin()+start,visible.begin()+end);
+        for(size_t k=grid_first;k<std::min(visible.size(),grid_first+grid_count);++k)
+            if(k<start || k>=end) window.push_back(visible[k]);
         next=0; last=window.size();
         if(!loading) load_next();
     }

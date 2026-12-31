@@ -95,12 +95,12 @@ struct GradePanel {
         auto* page=box(nullptr,6,true);
         gtk_widget_add_css_class(page,"group");
         auto* header=box(page,4);
-        label(header,"色彩分級","heading",true);
+        label(header,"顏色分級","heading",true);
         button(header,nullptr,"重設色輪","只重設目前色輪",G_CALLBACK(+[](GtkButton*,GradePanel* p) {
             auto e=p->settings.state; e.grades[p->band]={}; p->settings.edit(std::move(e),-1);
         }),this,"number");
         auto* group=segments(page);
-        const char* titles[]={"陰影","中間調","亮部","全域"};
+        const char* titles[]={"陰影","中間色調","亮部","全域"};
         for (int i=0;i<4;++i) {
             bands[i]=selector(group,titles[i],bands[0],i,G_CALLBACK(+[](GtkToggleButton* b,GradePanel* p) {
                 if (gtk_toggle_button_get_active(b)) { p->band=choice(b); p->refresh(); }
@@ -131,7 +131,7 @@ struct GradePanel {
         auto* pair=box(page,14);
         gtk_box_set_homogeneous(GTK_BOX(pair),TRUE);
         shared=box(page,6,true);
-        const char* names[]={"色相 °","飽和度","亮度","混合","平衡"};
+        const char* names[]={"色相 °","飽和度","明度","混合","平衡"};
         for (int i=0;i<5;++i) {
             auto* container=i<2?pair:i==2?page:shared;
             controls[i].build(container,names[i],i==2||i==4?-100:0,i==0?360:100,1,

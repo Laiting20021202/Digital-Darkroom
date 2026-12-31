@@ -10,8 +10,8 @@ struct CurveEditor {
     ColorSlider input, output;
     int channel=0, node=0;
     static constexpr const char* titles[]={"RGB","紅","綠","藍","明度"};
-    static constexpr const char* tips[]={"RGB 主曲線","紅色通道 · 上加紅，下偏青","綠色通道 · 上加綠，下偏洋紅",
-                                         "藍色通道 · 上加藍，下偏黃","明度曲線"};
+    static constexpr const char* tips[]={"白色色版 · RGB","紅色色版 · 上加紅，下偏青","綠色色版 · 上加綠，下偏洋紅",
+                                         "藍色色版 · 上加藍，下偏黃","明度曲線"};
     static constexpr double colors[][3]={{.88,.93,.95},{1,.42,.39},{.37,.9,.61},{.39,.7,1},{1,1,1}};
     static constexpr float gap=.004f;
     dd::Points points;
@@ -39,7 +39,7 @@ struct CurveEditor {
             if (modified(i)) gtk_widget_add_css_class(channels[i],"adjusted");
             else gtk_widget_remove_css_class(channels[i],"adjusted");
         }
-        text(heading,std::string("色調曲線  ·  ")+titles[channel]);
+        text(heading,std::string("點曲線  ·  ")+titles[channel]);
         auto p=points[node];
         bool movable=interior();
         gtk_widget_set_sensitive(remove,movable);
@@ -159,8 +159,8 @@ struct CurveEditor {
         auto* page=box(nullptr,9,true);
         gtk_widget_add_css_class(page,"group");
         auto* top=box(page,4);
-        heading=label(top,"色調曲線","heading",true);
-        button(top,nullptr,"重設通道","只重設目前通道",G_CALLBACK(+[](GtkButton*,CurveEditor* c){c->reset();}),this,"number");
+        heading=label(top,"點曲線","heading",true);
+        button(top,nullptr,"重設色版","只重設目前色版",G_CALLBACK(+[](GtkButton*,CurveEditor* c){c->reset();}),this,"number");
         auto* row=segments(page);
         gtk_widget_add_css_class(row,"channels");
         for (int i=0;i<5;++i) {
@@ -199,6 +199,19 @@ struct CurveEditor {
         g_signal_connect(d,"drag-update",G_CALLBACK(+[](GtkGestureDrag*,double x,double y,CurveEditor* c){c->drag(x,y);}),this);
         g_signal_connect(d,"drag-end",G_CALLBACK(+[](GtkGestureDrag*,double,double,CurveEditor* c){c->dragged=-1;}),this);
         gtk_widget_add_controller(graph,GTK_EVENT_CONTROLLER(d));
+        auto* click=gtk_gesture_click_new();
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click),GTK_PHASE_CAPTURE);
+        g_signal_connect(click,"pressed",G_CALLBACK(+[](GtkGestureClick* g,int n,double x,double y,CurveEditor* c) {
+            if (n!=2) return;
+            gtk_gesture_set_state(GTK_GESTURE(g),GTK_EVENT_SEQUENCE_CLAIMED);
+            int i=c->nearest(x,y);
+            if (i>0 && i+1<int(c->points.size())) {
+                c->dragged=-1;
+                c->node=i;
+                c->erase();
+            }
+        }),this);
+        gtk_widget_add_controller(graph,GTK_EVENT_CONTROLLER(click));
         auto* right=gtk_gesture_click_new();
         gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(right),GDK_BUTTON_SECONDARY);
         g_signal_connect(right,"pressed",G_CALLBACK(+[](GtkGestureClick*,int,double x,double y,CurveEditor* c) {
@@ -225,7 +238,7 @@ struct CurveEditor {
         input.build(values,"輸入 %",0,100,.1,nullptr,[this](float x){move(x*.01f,points[node].y);});
         output.build(values,"輸出 %",0,100,.1,nullptr,[this](float y){move(points[node].x,y*.01f);});
         auto* actions=box(page,4);
-        label(actions,"點按新增，拖曳調整","muted",true);
+        label(actions,"點按新增，雙點刪除","muted",true);
         remove=button(actions,nullptr,"刪除節點","刪除選取的內部節點  Delete",
                       G_CALLBACK(+[](GtkButton*,CurveEditor* c){c->erase();}),this,"number");
         refresh();

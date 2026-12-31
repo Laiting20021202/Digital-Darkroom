@@ -486,13 +486,13 @@ public:
         line=row();
         gtk_box_set_homogeneous(GTK_BOX(line),TRUE);
         add_one=action(line,"加入目前",G_CALLBACK(+[](GtkButton*,Library* self){ self->add_files({self->current}); }));
-        add_all=action(line,"加入膠卷",G_CALLBACK(+[](GtkButton*,Library* self){
+        add_all=action(line,"加入全部",G_CALLBACK(+[](GtkButton*,Library* self){
             if (self->photos) self->add_files(self->photos());
         }));
         remove=action(line,"移除目前",G_CALLBACK(+[](GtkButton*,Library* self){self->remove_file(self->current);}));
         gtk_widget_set_tooltip_text(remove,"只從這本相簿移除，保留原始檔案");
         place(panel,gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-        title(row(),"目前相片");
+        title(row(),"資訊與評等");
         rating=row();
         gtk_box_set_homogeneous(GTK_BOX(rating),TRUE);
         for (int i=0;i<6;++i) {
@@ -504,7 +504,7 @@ public:
         }
         flags=row();
         gtk_box_set_homogeneous(GTK_BOX(flags),TRUE);
-        for (auto name:{"挑選","中立","淘汰"}) {
+        for (auto name:{"已挑選","未標註","已拒絕"}) {
             auto* b=action(flags,name,G_CALLBACK(+[](GtkButton* b,Library* self) {
                 self->flag(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b),"flag")));
             }),true);
@@ -513,12 +513,12 @@ public:
         }
         place(panel,gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
         line=row();
-        title(line,"膠卷篩選");
+        title(line,"篩選相片");
         clear=action(line,"全部顯示",G_CALLBACK(+[](GtkButton*,Library* self){self->clear_filters();}));
         line=row();
         gtk_box_set_homogeneous(GTK_BOX(line),TRUE);
         const char* limits[]={"不限星等","1 星以上","2 星以上","3 星以上","4 星以上","5 星",nullptr};
-        const char* states[]={"不限旗標","挑選","中立","淘汰",nullptr};
+        const char* states[]={"不限旗標","已挑選","未標註","已拒絕",nullptr};
         threshold=place(line,gtk_drop_down_new_from_strings(limits),"color-control");
         filter_flag=place(line,gtk_drop_down_new_from_strings(states),"color-control");
         for (auto* w:{threshold,filter_flag}) {

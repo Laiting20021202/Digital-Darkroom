@@ -54,13 +54,45 @@ inline bool auto_white(const dd::Image& im,dd::Edits& e) {
 }
 
 struct Transfer {
-    static constexpr const char* names[]{"曝光","對比","高光","陰影","色溫","色調","自然飽和度","飽和度",
-        "白色","黑色","明度降噪","色彩降噪","銳化","半徑","邊緣遮蔽","色調曲線","混色與黑白","色彩分級","效果","鏡頭校正","HDR"};
+    static constexpr const char* names[]{"曝光度","對比","亮部","陰影","色溫","色調","自然飽和度","飽和度",
+        "白色","黑色","雜訊減少","色彩雜訊減少","銳化","半徑","銳化遮色片","曲線","顏色混合與黑白","顏色分級","效果","光學","HDR"};
     std::array<GtkWidget*,std::size(names)> checks{};
+    std::array<bool,std::size(names)> copied{};
+    std::function<std::pair<dd::Edits,dd::Edits>()> modified;
     GtkWidget* paste{};
 
+    bool capture() {
+        auto selected=copied;
+        for(size_t i=0;i<checks.size();++i)
+            selected[i]=gtk_check_button_get_active(GTK_CHECK_BUTTON(checks[i]));
+        if(std::none_of(selected.begin(),selected.end(),[](bool active){return active;})) return false;
+        copied=selected;
+        return true;
+    }
+
+    void select(int mode) {
+        auto [e,base]=mode==1 && modified ? modified() : std::pair<dd::Edits,dd::Edits>{};
+        std::array<bool,std::size(names)> changed{};
+        for(int i=0;i<15;++i) {
+            auto field=i<8?controls[i].field:extra_controls[i-8].field;
+            changed[i]=e.*field!=base.*field;
+        }
+        changed[15]=e.curves!=base.curves || e.points!=base.points;
+        changed[16]=e.hsl!=base.hsl || e.monochrome!=base.monochrome;
+        changed[17]=e.grades!=base.grades || e.blend!=base.blend || e.balance!=base.balance;
+        changed[19]=e.geometry.distortion!=base.geometry.distortion;
+        for(int i=0;i<int(std::size(effect_controls));++i) {
+            auto field=effect_controls[i].field;
+            changed[i<5?18:19]|=e.*field!=base.*field;
+        }
+        changed[20]=e.hdr!=base.hdr || e.headroom!=base.headroom;
+        for(size_t i=0;i<checks.size();++i)
+            gtk_check_button_set_active(GTK_CHECK_BUTTON(checks[i]),
+                mode==0 || (mode==1 && changed[i]) || (mode==2 && i!=19));
+    }
+
     dd::Edits apply(const dd::Edits& src,dd::Edits dst) const {
-        auto selected=[&](int i){ return gtk_check_button_get_active(GTK_CHECK_BUTTON(checks[i])); };
+        auto selected=[&](int i){ return copied[i]; };
         for(int i=0;i<15;++i) if(selected(i)) {
             auto f=i<8?controls[i].field:extra_controls[i-8].field;
             dst.*f=src.*f;
@@ -79,30 +111,37 @@ struct Transfer {
 
     GtkWidget* build(GtkWidget* parent,GCallback copy,GCallback paste_cb,gpointer data) {
         auto* b=add(parent,gtk_menu_button_new());
-        gtk_menu_button_set_label(GTK_MENU_BUTTON(b),"複製與貼上");
+        gtk_menu_button_set_label(GTK_MENU_BUTTON(b),"複製與貼上設定");
         auto* popup=gtk_popover_new();
         auto* body=box(nullptr,8,true);
         gtk_popover_set_child(GTK_POPOVER(popup),body);
         gtk_menu_button_set_popover(GTK_MENU_BUTTON(b),popup);
-        label(body,"選擇要貼上的調整","heading");
-        auto* grid=add(body,gtk_grid_new());
+        label(body,"選取要複製的設定","heading");
+        auto* row=box(body,4);
+        int mode=0;
+        for(auto title:{"全部","已修改","預設","無"}) {
+            auto* action=add(row,gtk_button_new_with_label(title),"compact");
+            g_object_set_data(G_OBJECT(action),"mode",GINT_TO_POINTER(mode++));
+            g_signal_connect(action,"clicked",G_CALLBACK(+[](GtkButton* b,Transfer* t){
+                t->select(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b),"mode")));
+            }),this);
+        }
+        auto* scroll=add(body,gtk_scrolled_window_new());
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll),250);
+        gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll),TRUE);
+        auto* grid=gtk_grid_new();
+        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll),grid);
         gtk_grid_set_column_spacing(GTK_GRID(grid),8);
         for(int i=0;i<int(checks.size());++i) {
             checks[i]=gtk_check_button_new_with_label(names[i]);
             gtk_check_button_set_active(GTK_CHECK_BUTTON(checks[i]),i!=19);
             gtk_grid_attach(GTK_GRID(grid),checks[i],i%2,i/2,1,1);
         }
-        auto* row=box(body,6);
-        for(auto title:{"全選","清除"}) {
-            auto* action=add(row,gtk_button_new_with_label(title),"flat");
-            g_signal_connect(action,"clicked",G_CALLBACK(+[](GtkButton* b,Transfer* t){
-                bool all=g_str_equal(gtk_button_get_label(b),"全選");
-                for(auto w:t->checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(w),all);
-            }),this);
-        }
+        label(body,"貼上沿用複製時的選項，保留取景及局部編輯。","muted");
         auto* actions=box(body,6);
-        button(actions,nullptr,"複製","複製  Ctrl+C",copy,data);
-        paste=button(actions,nullptr,"貼上所選","貼上  Ctrl+V",paste_cb,data,"primary");
+        button(actions,nullptr,"複製設定","複製設定  Ctrl+C",copy,data);
+        paste=button(actions,nullptr,"貼上設定","貼上設定  Ctrl+V",paste_cb,data,"primary");
         return b;
     }
 };

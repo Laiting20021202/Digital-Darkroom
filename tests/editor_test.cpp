@@ -37,16 +37,44 @@ int main() {
     const int canvas_width=gtk_widget_get_width(ui.canvas);
     save_preset(std::string(90,'W'),ui.photo.edits);
     ui.presets.reload();
-    for(int tab:{6,7,1,2,3,4,5,0}) {
+    for(int tab:{6,7,1,2,3,4,5,9,10,11,0}) {
         ui.tab=tab;
         ui.show_page();
         for(int i=0;i<40;++i) {
             while(g_main_context_iteration(nullptr,FALSE)) {}
             g_usleep(1000);
         }
+        if(gtk_widget_get_width(ui.canvas)!=canvas_width)
+            g_printerr("tab %d canvas %d -> %d panel %d scroll %d\n",tab,canvas_width,gtk_widget_get_width(ui.canvas),gtk_widget_get_width(ui.panel),gtk_widget_get_width(ui.scroll));
         require(gtk_widget_get_width(ui.canvas)==canvas_width,"switching tools shifted photo");
         require(gtk_widget_get_width(ui.panel)<=gtk_widget_get_width(ui.scroll),"sidebar clipped");
     }
+    auto key=[&](guint k,int mods=0) {
+        gboolean done=false;
+        gtk_widget_grab_focus(ui.canvas);
+        g_signal_emit_by_name(ui.keys,"key-pressed",k,0,mods,&done);
+        return bool(done);
+    };
+    key(GDK_KEY_1);
+    require(ui.library.mark(a).stars==1 && !ui.view.zoom,"iOS 1 means rate");
+    key(GDK_KEY_2,GDK_CONTROL_MASK);
+    require(ui.tab==9 && ui.library.mark(a).stars==1,"Ctrl+2 opens Color");
+    key(GDK_KEY_p,GDK_SHIFT_MASK);
+    require(ui.tab==7 && !ui.library.mark(a).flag,"Shift+P must not mark Pick");
+    key(GDK_KEY_h);
+    require(ui.tab==11 && ui.local.removal,"separate Remove");
+    key(GDK_KEY_m);
+    require(ui.tab==5 && !ui.local.removal,"separate Masks");
+    key(GDK_KEY_r);
+    require(ui.reviewing && !ui.view.cropping,"R reviews");
+    key(GDK_KEY_g);
+    require(gtk_widget_get_visible(ui.grid),"grid opens");
+    ui.grid_mode(false);
+    key(GDK_KEY_e);
+    ui.temporary(-1);
+    require(ui.view.temporary && ui.pos==0,"before preview");
+    ui.clear_hold();
+    require(!ui.view.temporary && ui.pos==0,"temporary does not write");
     ui.library.rate(5); ui.library.flag(1);
     ui.library.filter(4,1,false);
     require(ui.film.visible==std::vector<size_t>{1},"filter filmstrip");
@@ -67,7 +95,11 @@ int main() {
     edits.curves[3][2]=.6f;
     edits.geometry={1,0,.2,.1,.9,.9};
     ui.edit(edits);
+    ui.transfer.select(1);
     ui.copy_color(false);
+    ui.transfer.select(3);
+    require(!ui.transfer.capture(),"empty selection");
+    ui.transfer.select(2);
     ui.select(2); finish();
     auto target=ui.photo.edits;
     target.geometry={2,2,.11,.11,.6,.8};

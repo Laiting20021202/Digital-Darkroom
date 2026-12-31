@@ -2,7 +2,9 @@
 
 constexpr auto theme = R"css(
 window.darkroom { background: #121416; color: #edf0f2; font: 14px "Noto Sans CJK TC", sans-serif; }
-.darkroom .bar { background: linear-gradient(to bottom, #282c30, #202327); border-bottom: 1px solid #383e42; padding: 10px 15px; }
+.darkroom button.tile {border-radius:10px;padding:8px;background:#23282c;}
+.darkroom button.tile.selected {border:1px solid #94edcf;background:#243e37;}
+.darkroom .bar { background: linear-gradient(to bottom, #282c30, #202327); border-bottom: 1px solid #383e42; padding: 10px 8px; }
 .darkroom .brand { font-size: 17px; font-weight: 700; letter-spacing: 1px; }
 .darkroom .muted { color: #adb7be; font-size: 12px; }
 .darkroom .file { color: #e0e5e8; font-size: 13px; font-weight: 500; }
@@ -132,7 +134,7 @@ window.darkroom { background: #121416; color: #edf0f2; font: 14px "Noto Sans CJK
   background: #171a1d; border: 1px solid rgba(255,255,255,.075); border-radius: 20px;
   padding: 3px; box-shadow: inset 0 1px 3px rgba(0,0,0,.25);
 }
-.darkroom .segments button { min-height: 19px; padding: 4px 9px; font-size: 13px; }
+.darkroom .segments button { min-height: 19px; padding: 4px 5px; font-size: 13px; }
 .darkroom .segments.channels button { padding: 3px 2px; border-width: 2px; }
 .darkroom .segments.channels button:checked { background: #34393e; }
 .darkroom .segments button.adjusted { box-shadow: inset 0 -2px #b2d2c5; }

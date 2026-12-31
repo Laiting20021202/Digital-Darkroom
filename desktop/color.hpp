@@ -53,9 +53,9 @@ struct ColorPanel : ColorSettings {
         auto* page=box(nullptr,12,true);
         gtk_widget_add_css_class(page,"group");
         auto* head=box(page,8);
-        label(head,"混色器","heading");
+        label(head,"顏色混合","heading");
         name=label(head,"","accent",true);
-        mono=button(head,nullptr,"黑白","以八個色系的明亮度混合黑白影像",G_CALLBACK(+[](GtkButton* b,ColorPanel* p) {
+        mono=button(head,nullptr,"黑白","以八個色系的明度混合黑白影像",G_CALLBACK(+[](GtkButton* b,ColorPanel* p) {
             auto e=p->state;
             e.monochrome=gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b));
             if (p->target) p->target(-1);
@@ -79,11 +79,11 @@ struct ColorPanel : ColorSettings {
             gtk_accessible_update_property(GTK_ACCESSIBLE(b),GTK_ACCESSIBLE_PROPERTY_LABEL,names[i],-1);
         }
         gtk_widget_set_margin_top(colors,4); gtk_widget_set_margin_bottom(colors,5);
-        const char* titles[]={"色相","飽和度","明亮度"};
+        const char* titles[]={"色相","飽和度","明度"};
         auto* direct=box(page,4);
-        label(direct,"對圖調整","caption",true);
+        label(direct,"目標調整","caption",true);
         for (int i=0;i<3;++i) {
-            targets[i]=button(direct,nullptr,titles[i],"在相片上左右拖曳調整此項",G_CALLBACK(+[](GtkButton* b,ColorPanel* p) {
+            targets[i]=button(direct,nullptr,titles[i],"在相片上按住並向任一方向拖曳調整此項",G_CALLBACK(+[](GtkButton* b,ColorPanel* p) {
                 int mode=gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b)) ? choice(GTK_TOGGLE_BUTTON(b)) : -1;
                 p->set_target(mode);
                 if (p->target) p->target(mode);
@@ -96,7 +96,7 @@ struct ColorPanel : ColorSettings {
                 edit(std::move(e),200+color*3+i);
             });
         }
-        button(page,nullptr,"重設此色系","僅重設目前色系，黑白模式僅重設明亮度",G_CALLBACK(+[](GtkButton*,ColorPanel* p) {
+        button(page,nullptr,"重設此色系","僅重設目前色系，黑白模式僅重設明度",G_CALLBACK(+[](GtkButton*,ColorPanel* p) {
             auto e=p->state;
             if (e.monochrome) e.hsl[p->color].luminance=0;
             else e.hsl[p->color]={};

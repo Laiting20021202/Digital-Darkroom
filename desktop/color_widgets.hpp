@@ -16,9 +16,18 @@ struct ColorSettings {
 struct ColorSlider {
     GtkWidget *row{}, *scale{}, *number{};
     std::function<void(float)> change;
+    std::function<void(bool)> clipping;
     double current=0, initial=0, step=1;
     int digits=0;
     bool updating=false, initialized=false;
+    bool checking=false;
+    unsigned touches=0;
+
+    void check_clipping(bool value) {
+        if (checking==value) return;
+        checking=value;
+        if (clipping) clipping(value);
+    }
 
     void set(double value,double reset_value=0) {
         if (!row || (initialized && value==current && initial==reset_value &&
@@ -84,21 +93,59 @@ struct ColorSlider {
         gtk_scale_set_has_origin(GTK_SCALE(scale),FALSE);
         gtk_scale_set_draw_value(GTK_SCALE(scale),FALSE);
         gtk_range_set_round_digits(GTK_RANGE(scale),digits);
-        gtk_widget_set_tooltip_text(scale,"按住 Shift 拖曳滑塊微調，按兩下滑塊重設");
+        gtk_widget_set_tooltip_text(scale,"點滑塊兩側逐步調整，Shift 拖曳微調，按兩下滑塊重設");
         gtk_accessible_update_property(GTK_ACCESSIBLE(scale),GTK_ACCESSIBLE_PROPERTY_LABEL,title,-1);
+        // Observe without claiming the pointer sequence owned by GtkRange.
+        auto* inspect=gtk_event_controller_legacy_new();
+        gtk_event_controller_set_propagation_phase(inspect,GTK_PHASE_CAPTURE);
+        g_signal_connect(inspect,"event",G_CALLBACK(+[](GtkEventControllerLegacy*,GdkEvent* event,ColorSlider* s)->gboolean {
+            if (!s->clipping) return FALSE;
+            switch (gdk_event_get_event_type(event)) {
+                case GDK_BUTTON_PRESS:
+                    if (gdk_button_event_get_button(event)==GDK_BUTTON_PRIMARY)
+                        s->check_clipping(gdk_event_get_modifier_state(event)&GDK_CONTROL_MASK);
+                    break;
+                case GDK_BUTTON_RELEASE:
+                    if (gdk_button_event_get_button(event)==GDK_BUTTON_PRIMARY) s->check_clipping(false);
+                    break;
+                case GDK_TOUCH_BEGIN: s->check_clipping(++s->touches>=2); break;
+                case GDK_TOUCH_CANCEL: case GDK_TOUCH_END:
+                    if (s->touches) --s->touches;
+                    s->check_clipping(s->touches>=2);
+                    break;
+                case GDK_GRAB_BROKEN: s->touches=0; s->check_clipping(false); break;
+                default: break;
+            }
+            return FALSE;
+        }),this);
+        gtk_widget_add_controller(scale,inspect);
+        g_signal_connect(scale,"unmap",G_CALLBACK(+[](GtkWidget*,ColorSlider* s){
+            s->touches=0;
+            s->check_clipping(false);
+        }),this);
         auto* reset=gtk_gesture_click_new();
         gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(reset),GTK_PHASE_CAPTURE);
         g_signal_connect(reset,"pressed",G_CALLBACK(+[](GtkGestureClick* click,int count,double x,double,ColorSlider* s) {
-            if (count!=2) return;
-            int left; int right;
-            gtk_range_get_slider_range(GTK_RANGE(s->scale),&left,&right);
-            if (x<left-3 || x>right+3) return;
-            gtk_gesture_set_state(GTK_GESTURE(click),GTK_EVENT_SEQUENCE_CLAIMED);
-            s->change(float(s->initial));
+            auto* range=GTK_RANGE(s->scale);
+            // GtkRange 4.6 reports a trough edge as the start of its slider.
+            // The horizontal scale uses the full trough, including endpoints.
+            auto* a=gtk_range_get_adjustment(range);
+            auto lo=gtk_adjustment_get_lower(a);
+            auto hi=gtk_adjustment_get_upper(a);
+            auto thumb=gtk_widget_get_width(s->scale)*(gtk_range_get_value(range)-lo)/(hi-lo);
+            if (std::abs(x-thumb)>9.) {
+                gtk_gesture_set_state(GTK_GESTURE(click),GTK_EVENT_SEQUENCE_CLAIMED);
+                gtk_widget_grab_focus(s->scale);
+                gtk_range_set_value(range,gtk_range_get_value(range)+(x<thumb?-s->step:s->step));
+            } else if (count==2) {
+                gtk_gesture_set_state(GTK_GESTURE(click),GTK_EVENT_SEQUENCE_CLAIMED);
+                s->change(float(s->initial));
+            }
         }),this);
         gtk_widget_add_controller(scale,GTK_EVENT_CONTROLLER(reset));
         g_signal_connect(scale,"value-changed",G_CALLBACK(+[](GtkRange* r,ColorSlider* s) {
-            if (!s->updating) s->change(float(gtk_range_get_value(r)));
+            auto value=float(gtk_range_get_value(r));
+            if (!s->updating && value!=float(s->current)) s->change(value);
         }),this);
         auto* key=gtk_event_controller_key_new();
         gtk_event_controller_set_propagation_phase(key,GTK_PHASE_CAPTURE);
@@ -128,6 +175,8 @@ inline void color_selector_keys(GtkWidget* toggle) {
                                                        GdkModifierType,GtkWidget* current)->gboolean {
         if (k!=GDK_KEY_Left && k!=GDK_KEY_Right) return FALSE;
         auto* next=k==GDK_KEY_Left ? gtk_widget_get_prev_sibling(current) : gtk_widget_get_next_sibling(current);
+        while (next && !gtk_widget_get_visible(next))
+            next=k==GDK_KEY_Left ? gtk_widget_get_prev_sibling(next) : gtk_widget_get_next_sibling(next);
         if (next && GTK_IS_TOGGLE_BUTTON(next)) {
             gtk_widget_grab_focus(next);
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(next),TRUE);
