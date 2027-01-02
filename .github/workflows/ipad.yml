@@ -1,0 +1,26 @@
+name: iPad editor
+on:
+  push:
+    branches: [main, codex/ipad-editor]
+    paths: ['ipad/**', 'core/**', '.github/workflows/ipad.yml']
+  pull_request:
+    paths: ['ipad/**', 'core/**', '.github/workflows/ipad.yml']
+permissions:
+  contents: read
+
+jobs:
+  apple:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify offline catalog
+        run: swiftc ipad/App/Models.swift ipad/ModelChecks.swift -o /tmp/model-checks && /tmp/model-checks
+      - name: Assemble and validate the app playground
+        if: hashFiles('ipad/App/DarkroomApp.swift') != ''
+        run: |
+          xcodebuild -version
+          python3 ipad/package.py
+          bash ipad/test-apple.sh
