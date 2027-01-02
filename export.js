@@ -1,3 +1,30 @@
+// Reserve names for the entire selection, including later batches. Default
+// iPad and Windows filesystems may treat case and Unicode variants as equal.
+function outputNames(records,format) {
+  const reserved=new Set()
+  const sequence=new Map()
+  return records.map(({name})=>{
+    const clean=name.normalize('NFC').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/[. ]+$/,'') || 'Photo'
+    const dot=clean.lastIndexOf('.')
+    let stem=dot>0 ? clean.slice(0,dot) : clean
+    let ext=dot>0 ? clean.slice(dot) : ''
+    if (format!=='original') {
+      stem+='-Darkroom'
+      ext=format==='jpeg'?'.jpg':'.tif'
+    }
+    if (/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(\.|$)/i.test(stem)) stem='_'+stem
+    const key=(stem+ext).toLowerCase()
+    let i=sequence.get(key)||1, fileName
+    do {
+      fileName=stem+(i===1?'':' ('+i+')')+ext
+      i++
+    } while (reserved.has(fileName.toLowerCase()))
+    reserved.add(fileName.toLowerCase())
+    sequence.set(key,i)
+    return fileName
+  })
+}
+
 // Each finished file requires a user gesture to download or share on iPad.
 // Do not queue automatic downloads or keep every full-size blob in memory.
 export function setupExport({original,notify,runExport}) {
@@ -8,7 +35,7 @@ export function setupExport({original,notify,runExport}) {
   const results=document.createElement('div')
   row.before(results)
   const fields=[format,space,quality]
-  let records=[], next=0, job=null
+  let records=[], names=[], next=0, job=null
   const urls=[]
 
   function clearResults() {
@@ -24,6 +51,7 @@ export function setupExport({original,notify,runExport}) {
   function configure() {
     clearResults()
     next=0
+    names=outputNames(records,format.value)
     const raw=format.value==='original'
     space.parentElement.hidden=raw
     quality.parentElement.hidden=format.value!=='jpeg'
@@ -104,9 +132,7 @@ export function setupExport({original,notify,runExport}) {
         const out=copy ? {blob:file} :
           await runExport({file,key:id,recipe,...options},progress,signal)
         if (signal.aborted) return
-        const fileName=copy ? name : name.replace(/\.[^.]+$/,'')+'-Darkroom.'+
-          (options.format==='jpeg'?'jpg':'tif')
-        present(out.blob,fileName.replace(/[\\/:*?"<>|]/g,'_'),out.width,out.height)
+        present(out.blob,names[next],out.width,out.height)
         total+=out.blob.size
       } catch (e) {
         if (signal.aborted) return
@@ -128,7 +154,7 @@ export function setupExport({original,notify,runExport}) {
   dialog.addEventListener('close',()=>{
     cancel()
     clearResults()
-    records=[]
+    records=names=[]
   })
   return function open(items) {
     if (!items.length) return notify('請先選擇相片')

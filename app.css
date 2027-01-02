@@ -81,3 +81,5 @@ h2{font-size:18px;letter-spacing:.5px;margin:0;overflow-wrap:anywhere}
 .item button:first-child{flex:1;overflow-wrap:anywhere}
 .item button:last-child{flex:none}
 .library .content input[type=search]{max-width:100%}
+#bar #install{color:var(--muted);margin-right:12px;font-size:13px}
+@media(max-width:950px){#bar #install{display:none}}

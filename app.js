@@ -6,6 +6,7 @@ import * as db from './library.js'
 const $=id=>document.getElementById(id)
 const paths={
   grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  install:'M12 2v12m-5-5 5 5 5-5M3 15v5h18v-5',
   add:'M5 12h14M12 5v14',minus:'M5 12h14',
   undo:'M9 4 3 10l6 6M3 10h11a6 6 0 0 1 6 6v3',redo:'M15 4l6 6-6 6M21 10H10a6 6 0 0 0-6 6v3',
   compare:'M12 2v20M9 5H3v14h6M15 5h6v14h-6M15 9h3v6h-3z',
@@ -345,12 +346,14 @@ function theme(name){
   document.querySelector('meta[name="theme-color"]').content=name==='dark'?'#171719':'#e7e5e2'
 }
 async function start(){
+  $('install').hidden=!!navigator.standalone||matchMedia('(display-mode: standalone)').matches
+  $('install').onclick=showHelp
   lock(true)
   if(!isSecureContext){notify('需要 HTTPS 或本機 localhost 才能安裝與離線使用。',0);return}
   if('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'})
       .then(()=>navigator.serviceWorker.ready)
-      .then(()=>{offline=true;document.body.dataset.offline='ready';$('options').title='離線就緒 · 編輯與設定'})
+      .then(()=>{offline=true;document.body.dataset.offline='ready';if($('offlineStatus'))$('offlineStatus').textContent='離線就緒';$('options').title='離線就緒 · 編輯與設定'})
       .catch(()=>notify('離線檔案尚未下載完成，請檢查網路或儲存空間。',6000))
   }
   const demo=record('demo','蔚藍海岸 · 示範照.webp')
@@ -365,6 +368,7 @@ async function start(){
   }catch{storageError()}
   theme(options.theme||'dark')
   if(!loadNumber)await openPhoto(photos.get(recent)||photos.get('demo'))
+  if(!writable)storageError()
 }
 start().catch(error)
 
@@ -470,13 +474,18 @@ function showOptions(){
 }
 function showHelp(){
   modal('安裝與離線使用')
-  elem('strong',offline?'離線就緒':'尚未確認離線快取')
+  elem('strong',offline?'離線就緒':'尚未確認離線快取').id='offlineStatus'
   elem('p','在 iPad 的 Safari 點「分享」→「加入主畫面」。如有「以網頁 App 打開」，請保持啟用。')
   elem('p','從主畫面連網開啟一次，等這裡顯示「離線就緒」再匯入到主畫面版。Safari 分頁與主畫面版的圖庫可能分開。')
   elem('p','點選「匯入」從檔案選 JPEG、PNG、WebP、支援的 RAW 或其他瀏覽器可解碼的影像。向下捲動工具面板可調整更多參數。按住相片比較，雙指縮放，點兩下切換大小。')
   elem('p','相片與編輯記錄保存在本機。清除網站資料、移除 App 或裝置儲存空間不足可能使圖庫消失，請另存原檔並定期匯出。')
   button('重新檢查',async()=>{
-    try {const r=await navigator.serviceWorker.getRegistration();if(r)await r.update();showHelp()}
+    try {
+      const r=await navigator.serviceWorker.getRegistration()
+      if(!r)throw new Error()
+      await r.update()
+      elem('p',r.waiting||r.installing?'更新下載完成後，請關閉所有暗房視窗再重新開啟。':'已完成檢查。')
+    }
     catch{elem('p','目前無法連線。已下載的版本仍可繼續使用。')}
   })
   for(const [s,href] of [['LibRaw 與 JPEG 授權','./licenses.txt'],['Allura 字體授權','./assets/Allura-OFL.txt']]){
