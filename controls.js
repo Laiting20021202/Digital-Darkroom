@@ -9,7 +9,7 @@ const defaults = {
 const maskDefaults = {radius: .06, feather: .5, flow: 1, range: .18, opacity: 1, enabled: 1, 'color.0': 1, 'color.1': .5}
 const tools = {
   light: ['光線', 'M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0Z'],
-  profile: ['描述檔', 'M4 6h16v15H4ZM8 6V3h8v3M4 9h16M4 18h16M8 11v5m3-5v3'],
+  profile: ['底片', 'M4 6h16v15H4ZM8 6V3h8v3M4 9h16M4 18h16M8 11v5m3-5v3'],
   color: ['顏色', 'M17 8A5 5 0 1 1 7 8a5 5 0 1 1 10 0ZM13 15a5 5 0 1 1-10 0 5 5 0 1 1 10 0Zm8 0a5 5 0 1 1-10 0 5 5 0 1 1 10 0Z'],
   curve: ['曲線', 'M3 3v18h18M6 17C16 17 8 6 21 5'],
   effects: ['效果', 'M10 4Q10 13 2 13 10 13 10 22 10 13 18 13 10 13 10 4ZM18 2v6m-3-3h6'],
@@ -120,24 +120,23 @@ function curvePath(points) {
   return d
 }
 
-export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
+export function createControls(host,{change,action,aspect,isRaw,rawInfo,compareBase}) {
   host.classList.add('dc-host')
   const nav = el(host,'div','dc-nav')
-  const heading = el(nav,'div','dc-heading')
-  const headingText = el(heading,'strong')
-  el(heading,'span',null,'⌄')
-  const menu = select(heading,'編輯工具',Object.entries(tools).map(([key,[name]]) => [key,name]),'light',open)
-  const shortcuts=el(nav,'div','dc-shortcuts')
-  for(const k of ['color','curve','mask']) {
-    const b=button(shortcuts,'',()=>open(k),'dc-shortcut')
-    b.title=tools[k][0]
-    b.setAttribute('aria-label',tools[k][0])
-    icon(b,k)
-  }
-  const quickAuto=button(nav,'自動',()=>action('auto'),'dc-auto')
-  quickAuto.hidden=true
-  const back = button(nav,'完成',() => open('light'),'dc-done')
+  nav.setAttribute('role','group')
+  nav.setAttribute('aria-label','編輯工具')
+  const tabs = ['light','color','effects','profile'].map(key=>{
+    const b=button(nav,tools[key][0],()=>open(key),'dc-tab')
+    icon(b,key)
+    b.dataset.page=key
+    return b
+  })
+  const heading=el(nav,'div','dc-heading')
+  heading.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h8m4 0h6M3 12h2m4 0h12M3 18h11m4 0h3M15 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM9 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM18 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg>')
+  el(heading,'span',null,'更多')
+  const menu=select(heading,'更多編輯工具',Object.entries(tools).map(([key,[name]])=>[key,name]),'light',open)
   const pane = el(host,'div','dc-pane')
+  let baseShown=false
   let page = 'light', recipe = {}, structure, refreshers, maskCount=0
   let channel=0, node=0, parametric=0, colorMode=0, band=0, grade=0
   let group=0, favorites=Number(pref('stars',0)), amount=100
@@ -189,15 +188,13 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
   function open(key) {
     if (!Object.hasOwn(tools,key)) return
     page=key
+    baseShown=false
     node=0
     resetTool()
     pane.scrollTop=0
     menu.value=page
-    headingText.replaceChildren(tools[page][0])
-    icon(headingText,page)
-    quickAuto.hidden=!['profile','color','curve','effects','details','styles'].includes(page)
-    back.hidden=page==='light'
-    shortcuts.hidden=!back.hidden
+    for(const b of tabs) b.setAttribute('aria-pressed',b.dataset.page===page)
+    heading.classList.toggle('dc-selected',!tabs.some(b=>b.dataset.page===page))
   }
   function mode(parent,label,name) {
     const b=button(parent,label,()=>pickTool(name))
@@ -210,11 +207,12 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
     refreshers.push(()=>items.forEach((b,i)=>b.setAttribute('aria-pressed',get()===i)))
     return items
   }
-  function flag(label,key,access=globalAccess) {
-    const b=button(pane,label,()=>access.set(key,+!access.get(key),true),'dc-flag')
+  function flag(label,key,access=globalAccess,parent=pane) {
+    const b=button(parent,label,()=>access.set(key,+!access.get(key),true),'dc-flag')
     b.setAttribute('role','switch')
     el(b,'i').setAttribute('aria-hidden','true')
     refreshers.push(()=>b.setAttribute('aria-checked',!!access.get(key)))
+    return b
   }
   // Keep DOM nodes stable during gestures. Only changes to the visible set
   // of controls cause a pane rebuild, never the value of a moving slider.
@@ -257,8 +255,6 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
     return box
   }
   function drawLight() {
-    const profile=iconLink('profile')
-    refreshers.push(()=>profile.textContent=profileName(value('look'))+(value('film_print')?' · 沖印':''))
     const auto=row()
     run(auto,'自動','auto')
     run(auto,'自然增強','natural')
@@ -267,9 +263,6 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
     if(isRaw?.()) flag('RAW 亮部復原','recover')
     flag('HDR','hdr')
     if (value('hdr')) dial('亮部餘裕（EV）','headroom',1,4,.1)
-    for(const k of Object.keys(tools).slice(2)) if(k!=='curve') iconLink(k)
-  }
-  function drawProfiles() {
     if(isRaw?.()) {
       flag('RAW 自然顯色','raw_base')
       const info=rawInfo()
@@ -281,10 +274,31 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
             ()=>info.reference && value('camera_match')?2:value('raw_standard')?0:1,
             i=>change({raw_standard:+(i===0),camera_match:+(i===2)}))
         else section('中性校正')
-        note(source+' · '+wb+'。先按「自動」調整明暗，再選底片。')
+        note(source+' · '+wb)
       } else note(source+' · '+wb+'。開啟自然顯色可選擇 RAW 底色。')
     }
-    flag('Film Print · 底片沖印','film_print')
+    for(const k of ['details','optics','crop','mask','remove','styles']) iconLink(k)
+  }
+  function drawProfiles() {
+    const current=el(pane,'div','dc-profile-head'), title=el(current,'strong')
+    const starCurrent=star(current,()=>value('look'))
+    select(current,'底片分類',['全部底片','人像','日常','風景','電影','黑白','最愛'].map((s,i)=>[i,s]),group,v=>{
+      group=+v;render();pane.scrollTop=0
+    })
+    flag('沖印','film_print',globalAccess,current).setAttribute('aria-label','Film Print · 底片沖印')
+    const actions=el(pane,'div','dc-row dc-film-actions')
+    const compare=button(actions,'比較基礎調色',compareBase)
+    button(actions,'移除底片與沖印',()=>{change({look:0,look_amount:100,film_print:0});pane.scrollTop=0})
+    const strength=dial('總量','look_amount',0,200)
+    refreshers.push(()=>{
+      const look=value('look'), printing=value('film_print')
+      title.textContent=look?profileName(look):printing?'僅沖印':'無底片'
+      starCurrent.hidden=!look
+      strength.hidden=look===0||look===2
+      actions.hidden=!look&&!printing
+      compare.setAttribute('aria-pressed',baseShown)
+      compare.textContent=baseShown?'恢復底片效果':'比較基礎調色'
+    })
     if(value('film_print')) {
       section('負片調性')
       choices(['柔和日光','暖色日光'],()=>value('film_stock'),film_stock=>change({film_stock}))
@@ -293,7 +307,6 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
       sliders([['底片曝光（EV）','film_ev',-2,2,.05],['相紙曝光（EV）','paper_ev',-1,1,.05],['顆粒','film_grain',0],['光暈','film_halo',0]])
       note('相紙曝光越多，印出的照片越暗。選「中性」可單獨試印。')
     }
-    const current=el(pane,'div','dc-profile-head'), title=el(current,'strong')
     function star(parent,getId) {
       const b=button(parent,'',()=>{
         favorites^=1<<getId()
@@ -307,21 +320,15 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
         b.setAttribute('aria-pressed',on)
         b.textContent=on?'★':'☆'
       })
+      return b
     }
-    star(current,()=>value('look'))
-    const strength=dial('總量','look_amount',0,200)
-    refreshers.push(()=>{
-      title.textContent=profileName(value('look'))
-      strength.hidden=[0,2].includes(value('look'))
-    })
     const setLook=look=>{
-      const oldTop=grid.getBoundingClientRect().top
-      change(look?{look}:{look,look_amount:100})
-      // Keep the selected roll under the finger when the amount dial appears.
-      if(look>=3) pane.scrollTop+=grid.getBoundingClientRect().top-oldTop
+      const top=grid.getBoundingClientRect().top
+      const amount=value('look_amount')
+      change({look,look_amount:!look||(!amount&&look!==value('look'))?100:amount})
+      // Do not lose the current row when browsing further down the collection.
+      if(pane.scrollTop) pane.scrollTop+=grid.getBoundingClientRect().top-top
     }
-    choices(profiles,()=>value('look'),setLook)
-    select(current,'底片分類',['全部底片','人像','日常','風景','電影','黑白','最愛'].map((s,i)=>[i,s]),group,v=>{group=+v;render()})
     const grid=el(pane,'div','dc-films')
     for(let id=group===6?0:3; id<stocks.length+3; id++) {
       if(group===6?!(favorites & (1<<id)):group&&group!==Math.floor((id-3)/4)+1) continue
@@ -343,9 +350,12 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
       star(tile,()=>id)
     }
     if(!grid.childElementCount) note('點選星號收藏常用描述檔。')
+    section('基本描述檔')
+    choices(profiles,()=>value('look'),setLook)
+    note('選「中性」可保留沖印，移除底片與沖印會保留基礎調色。')
   }
   function drawColors() {
-    choices(['顏色','混合','分級'],()=>colorMode,i=>{colorMode=i;resetTool()})
+    choices(['基本','混合','分級'],()=>colorMode,i=>{colorMode=i;resetTool()})
     if(colorMode===0) {
       const white=row()
       run(white,'自動白平衡','wb')
@@ -704,14 +714,17 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
   const panels={light:drawLight,profile:drawProfiles,color:drawColors,curve:drawCurves,effects:drawEffects,
     details:drawDetails,optics:drawOptics,crop:drawCrop,mask:drawMasks,remove:drawMasks,styles:drawStyles}
   function layout() {
-    if(page==='profile') return [value('film_print'),!!isRaw?.(),rawInfo?.()?.reference,rawInfo?.()?.dngProfile,rawInfo?.()?.rawWB,value('raw_base'),value('hdr')].join('/')
-    if(page==='light') return value('hdr')+'/'+!!isRaw?.()
+    if(page==='profile') return value('film_print')
+    if(page==='light') return [!!isRaw?.(),rawInfo?.()?.reference,rawInfo?.()?.dngProfile,rawInfo?.()?.rawWB,value('raw_base'),value('hdr')].join('/')
     if(page==='color') return value('monochrome')
     if(page==='crop') return (recipe.guides?.length||0)+'/'+!!aspect?.()
     if(page==='mask'||page==='remove') return masks().map(m=>m.kind+':'+(m.parts||[]).map(p=>p.kind+(p.subtract?'-':'+')).join('')).join('/')
     return ''
   }
-  function refresh() { refreshers.forEach(f=>f()) }
+  function refresh() {
+    tabs[3].classList.toggle('dc-applied',!!(value('look')||value('film_print')))
+    refreshers.forEach(f=>f())
+  }
   function render() {
     const scroll=pane.scrollTop
     const active=document.activeElement
@@ -720,6 +733,7 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
     pane.dataset.page=page
     refreshers=[]
     pane.replaceChildren()
+    if(!tabs.some(b=>b.dataset.page===page)) section(tools[page][0])
     panels[page]()
     refresh()
     if(restoreFocus) {
@@ -758,9 +772,10 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
     if(layout()!==structure) render()
     else refresh()
   }
-  headingText.textContent=tools.light[0]
-  icon(headingText,'light')
-  back.hidden=true
+  tabs.forEach(b=>b.setAttribute('aria-pressed',b.dataset.page==='light'))
   render()
-  return {update,open,resetTool,finishTool,setBand}
+  function comparingBase(on) {
+    if(baseShown!==on) {baseShown=on;refresh()}
+  }
+  return {update,open,resetTool,finishTool,setBand,comparingBase}
 }
