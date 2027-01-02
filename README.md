@@ -2,9 +2,11 @@
 
 [![Build and test](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml/badge.svg)](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml)
 
-**0.24.1 · [直接開啟 Digital Darkroom 網頁版](https://laiting20021202.github.io/Digital-Darkroom/)**
+**0.24.2 · [直接開啟 Digital Darkroom 網頁版](https://laiting20021202.github.io/Digital-Darkroom/)**
 
-在原來使用的 Safari 開啟[更新入口](https://laiting20021202.github.io/Digital-Darkroom/update.html)。從「光線」開始，在「顏色」調白平衡，到「效果」檢查紋理、清晰度與去朦朧。完成基礎調色後再到「底片」選膠卷與沖印。「比較基礎調色」暫停底片和沖印，保留全部手調。舊 RAW 的車燈或反光若變成粉紅，更新後打開原來的照片，在「光線」點一次「自動」。這會一併開啟亮部復原並重新測光，按一次復原即可回到先前設定。
+在原來使用的 Safari 開啟[0.24.2 更新入口](https://laiting20021202.github.io/Digital-Darkroom/update-0.24.2.html)。留在新分頁，確認「光線」只有一個「自動」按鈕。先關閉其他暗房分頁，避免舊設定覆寫新調整。
+
+從「光線」開始，在「顏色」調白平衡，到「效果」檢查紋理、清晰度與去朦朧。完成基礎調色後再到「底片」選膠卷與沖印。「比較基礎調色」暫停底片和沖印，保留全部手調。舊 RAW 的車燈或反光若變成粉紅，更新後打開原來的照片，在「光線」點一次「自動」。這會一併開啟亮部復原並重新測光，按一次復原即可回到先前設定。
 
 iPad 以 Safari 開啟，點「分享 → 加入主畫面」。從主畫面開啟一次，等「⋯ → 安裝與離線使用」顯示「離線就緒」再匯入。點一次「匯入」即可從系統選取照片或檔案。要顯影 Sony .ARW 等原檔，建議從「檔案」選取，確認左下角顯示 RAW。支援本機 RAW 顯影、20 款膠卷描述檔、Film Print、觸控局部編輯及全尺寸輸出。可辨識內嵌標準 Display P3 或 Adobe RGB (1998) 描述檔的 JPEG，保留廣色域供編輯與輸出。畫面預覽為 sRGB。無需自備 Mac、安裝 Xcode 或付費加入開發者計畫。請保留獨立原檔，瀏覽器圖庫與原生版分開。詳見 [安裝、格式限制與重建方法](docs/PWA.md)。
 

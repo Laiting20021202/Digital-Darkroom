@@ -4,6 +4,7 @@ Requires playwright, numpy, Pillow and tifffile. Only generated photos are used.
 
 import argparse
 import io
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -85,6 +86,22 @@ def launch(page, url):
       return [m.display, new URL(m.start_url, link).href, navigator.serviceWorker.controller.scriptURL]
     }""")
     assert info[0] == 'standalone' and info[1].startswith(url) and info[2].startswith(url), info
+
+
+def check_update(ctx, url, original):
+    # Updating another tab must not discard the open editor or its work.
+    cmake = (Path(__file__).resolve().parents[2] / 'CMakeLists.txt').read_text()
+    version = re.search(r'project\(DigitalDarkroom VERSION (\d+\.\d+\.\d+)', cmake)[1]
+    tab = ctx.new_page()
+    tab.goto(url + 'update-' + version + '.html')
+    tab.wait_for_url(url)
+    notice = tab.locator('#updateNotice')
+    notice.wait_for(state='visible')
+    assert version in notice.inner_text() and '其他暗房分頁' in notice.inner_text()
+    notice.locator('button').tap()
+    assert notice.is_hidden()
+    wait_image(tab, want=original)
+    tab.close()
 
 
 def export(page, folder, fmt, space, *, quality=None, timeout=30_000):
@@ -388,12 +405,16 @@ def check_raw_detail(page, folder):
     recover.tap()
     assert recover.get_attribute('aria-checked') == 'false'
     advanced.tap()
+    hint = page.get_by_text('亮部復原已關閉', exact=False)
+    assert hint.is_visible()
     page.get_by_role('button', name='自動', exact=True).tap()
     wait_image(page, old=start)
     advanced.tap()
     assert recover.get_attribute('aria-checked') == 'true'
+    assert hint.is_hidden()
     page.tap('#undo')
     assert recover.get_attribute('aria-checked') == 'false'
+    assert hint.is_visible()
     page.tap('#undo')
     assert recover.get_attribute('aria-checked') == 'true'
     wait_image(page, want=start)
@@ -529,6 +550,8 @@ def exercise(ctx, url, folder):
     page.set_input_files('#files', png)
     wait_until(page, "document.getElementById('filename').textContent.includes('梯度') && document.getElementById('image').width===1440")
     start = wait_image(page)
+    check_update(ctx, url, start)
+    assert wait_image(page) == start
     check_zoom(page)
     fit(page, 390, 844)
     fit(page, 740, 415)

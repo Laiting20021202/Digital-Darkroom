@@ -2,6 +2,15 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.24.2 · 2027-01-03 · 舊分頁與粉紅反光複驗
+
+新截圖仍有並列的「自動」和「自然增強」、外露且關閉的 RAW 亮部復原。這是簡化前的光線面板。沒有在使用者的 iPad 上查看版本，不能只憑截圖判定是舊分頁、快取或更新失敗。這次對照 Lightroom 單鍵操作，保留舊設定，讓使用者從新版光線面板一次重新測光並復原亮部。
+
+- 獨立測試者以 Chrome 147 和 Linux WebKit 27.2 的隔離圖庫驗證。兩者都重現 0.24.0 仍在原分頁執行，另開帶查詢參數的首頁也可能看到舊版。新頁修正後在舊頁調高曝光，再重開，亮部復原被舊值覆寫。
+- 0.24.0 開著，從有版號的更新入口升級，核對畫面與其他分頁警告。390、635、1280 像素寬度可操作。先回傳舊版 worker 時沒有誤報成功，恢復新版後可重試。另測單一腳本混入舊版時拒絕安裝，舊離線檔案仍可用。
+- 受控 DNG 中性燈軌區域的洋紅像素占比在保留舊設定時為 59.91%，按「自動」後為 0%，復原後為 59.91%，重做與離線重開後為 0%。離線 JPEG 同區為 0%，原始檔逐位元相同。這是測試圖的特定區域，不能當作使用者原片的測量結果。
+- WebKit 另測舊圖庫中的 JPEG、套用 400H 與沖印的 DNG、Sony α7R II ARW。原設定和底片保留，ARW 可離線輸出 7968 × 5320、品質 100 的 JPEG。兩種引擎另測 6336 × 9504 合成 DNG 的自動、復原、重做與 100% 細節。沒有取得 DSC02089.ARW、相同條件的 Lightroom 匯出或實體 iPad。
+
 ## 0.24.1 · 2027-01-02 · 夜景燈軌和自動操作
 
 使用者的暗房截圖顯示 RAW 亮部復原關閉，路面反光和燈軌呈洋紅。Lightroom 截圖使用「以底片為靈感 06」，構圖、顯色和處理設定不完全相同。[Adobe 行動版操作說明](https://helpx.adobe.com/lightroom/mobile/adjust-light-and-color/apply-auto-settings.html)以一次 Auto 提供光色起點。這裡對照操作和症狀，沒有取得原始 DSC02089.ARW、同條件 Lightroom 匯出或實體 iPad。

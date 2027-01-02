@@ -1,10 +1,14 @@
-# Digital Darkroom 0.24.1 · 離線網頁版
+# Digital Darkroom 0.24.2 · 離線網頁版
 
 [在 Safari 開啟 Digital Darkroom](https://laiting20021202.github.io/Digital-Darkroom/)
 
 ## 更新舊版
 
-若底欄顯示 800% 卻沒有「1:1」，請先保留原檔、匯出未儲存的作品，在原本使用的 Safari 連網開啟[更新入口](https://laiting20021202.github.io/Digital-Darkroom/update.html)。更新頁會安裝新版並開啟暗房，舊分頁不會自行重載。點「⋯」核對版本。無須清除網站資料，清除可能刪掉圖庫。
+若「光線」同時有「自動」和「自然增強」，目前分頁仍使用舊版。先保留原檔並匯出尚未儲存的作品。請勿清除網站資料，以免刪除本機圖庫。
+
+1. 在原本的 Safari 連網開啟 [0.24.2 更新入口](https://laiting20021202.github.io/Digital-Darkroom/update-0.24.2.html)。如顯示「尚未確認」，請連網後點「重新檢查」。
+2. 等畫面自動回到編輯器，留在這個分頁並關閉其他暗房分頁。點「⋯」可核對版本。舊分頁不會自行重新載入，在舊分頁繼續編輯可能會覆寫較新的調整。
+3. 打開原照片，若 RAW 燈光偏粉紅，在「光線」按一次「自動」。這會同時重新測光並開啟亮部復原。可以復原，無須重新匯入。
 
 主畫面版可能使用獨立的儲存空間。請在該版本內開啟「⋯ → 安裝與離線使用 → 重新檢查」，有提示時點「更新並重新開啟」。更早的版本請在下載更新後關閉所有暗房視窗再開啟。舊配方不會自動重新測光，需要再次點「自動」。
 
@@ -71,7 +75,7 @@ python -m playwright install --with-deps chromium webkit
 python web/tests/pwa.py
 ```
 
-[GitHub Actions](../.github/workflows/pwa.yml) 負責乾淨編譯、執行瀏覽器驗收並保留靜態 ZIP。正式網址從 gh-pages 分支根目錄發布。驗收後只同步完整的 build/web 目錄到獨立發行分支，保留 .nojekyll，勿將整個 build、原始照片、編輯記錄或測試檔發布。每次更新要同時發布 sw.js 和其引用的檔案。發行後從正式網址重跑驗收。
+[GitHub Actions](../.github/workflows/pwa.yml) 負責乾淨編譯、執行瀏覽器驗收並保留靜態 ZIP。正式網址從 gh-pages 分支根目錄發布。驗收後只同步完整的 build/web 目錄到獨立發行分支，保留 .nojekyll，勿將整個 build、原始照片、編輯記錄或測試檔發布。每次更新要同時發布 sw.js 和其引用的檔案，含 pack.py 依 CMake 版本產生的更新頁和腳本。安裝時會驗證每個離線檔案的 SHA-256，若取得混合版本，舊的離線版會保留。發行後從正式網址重跑驗收。
 
 ```bash
 python web/tests/pwa.py https://laiting20021202.github.io/Digital-Darkroom/
