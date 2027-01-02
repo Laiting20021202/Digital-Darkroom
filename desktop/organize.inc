@@ -131,8 +131,11 @@ void change_version(int response) {
                 edit(next,-1400);
                 if(next!=photo.edits) throw std::runtime_error("此版本無法套用，已保留現行編輯");
             }
-        } else if(response==1) save_version(photo,name);
-        else if(response==2) rename_version(photo,saved_versions.at(version_index()-2),name);
+        } else if(response==1) {
+            if(name.find_first_not_of(' ')==std::string::npos)
+                name=Library::numbered_name("版本",saved_versions,&EditVersion::name);
+            save_version(photo,name);
+        } else if(response==2) rename_version(photo,saved_versions.at(version_index()-2),name);
         else if(response==3) {
             if(!confirming_delete) {
                 confirming_delete=true;
@@ -142,10 +145,10 @@ void change_version(int response) {
             delete_version(photo,saved_versions.at(version_index()-2));
         }
         gtk_window_destroy(GTK_WINDOW(inspector));
-        if(response>=1 && response<=3) versions_dialog();
+        if(response>=1 && response<=3) versions_dialog(response==3?"":name);
     } catch(const std::exception& ex) {text(inspector_status,ex.what());}
 }
-void versions_dialog() {
+void versions_dialog(const std::string& choice={}) {
     if(busy || !photo.lock || view.cropping) {notify("請先開啟相片並完成裁切");return;}
     try {saved_versions=edit_versions(photo);}
     catch(const std::exception& ex) {notify(ex.what(),true);return;}
@@ -153,9 +156,13 @@ void versions_dialog() {
     std::vector<std::string> names{"現行","原始"};
     for(auto& v:saved_versions) names.push_back((v.automatic?"自動　":"已命名　")+v.name);
     version_choices=inspector_choices(body,names);
+    for(size_t i=0;i<saved_versions.size();++i)
+        if(!saved_versions[i].automatic && saved_versions[i].name==choice)
+            gtk_drop_down_set_selected(GTK_DROP_DOWN(version_choices),i+2);
     version_preview=add(body,gtk_picture_new());
     gtk_widget_set_size_request(version_preview,230,158);
     version_name=inspector_field(body,"版本名稱","");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(version_name),"建立時留空自動編號");
     auto* row=box(body,6);
     auto action=[&](const char* name,int response) {
         auto* w=add(row,gtk_button_new_with_label(name),"compact");
@@ -180,6 +187,33 @@ void versions_dialog() {
 GtkWidget *folder_name{}, *destination_album{}, *missing_choice{}, *new_path{};
 std::vector<std::string> other_albums;
 Library::Paths missing_files;
+fs::path picked_replacement;
+void choose_replacement() {
+    auto* chooser=gtk_file_chooser_native_new("選擇相片的新位置",GTK_WINDOW(inspector),
+        GTK_FILE_CHOOSER_ACTION_OPEN,"選擇","取消");
+    gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(chooser),TRUE);
+    // Tie the native dialog to this inspector, including parent-window closure.
+    g_object_set_data_full(G_OBJECT(inspector),"replacement-dialog",chooser,+[](gpointer d){
+        gtk_native_dialog_destroy(GTK_NATIVE_DIALOG(d));
+        g_object_unref(d);
+    });
+    g_signal_connect(chooser,"response",G_CALLBACK(+[](GtkNativeDialog* d,int response,Editor* e){
+        if(response!=GTK_RESPONSE_ACCEPT) return;
+        g_autoptr(GFile) file=gtk_file_chooser_get_file(GTK_FILE_CHOOSER(d));
+        g_autofree char* path=file?g_file_get_path(file):nullptr;
+        if(!path || !g_file_test(path,G_FILE_TEST_IS_REGULAR)) {
+            text(e->inspector_status,"請選擇可讀取的本機相片檔案"); return;
+        }
+        // A display name can lose non-UTF-8 filename bytes. Keep the actual
+        // path until the entry is edited or a different missing photo selected.
+        g_autofree char* shown=g_filename_display_name(path);
+        gtk_editable_set_text(GTK_EDITABLE(e->new_path),shown);
+        e->picked_replacement=path;
+        gtk_editable_set_position(GTK_EDITABLE(e->new_path),-1);
+        text(e->inspector_status,"請核對新位置後按「確認重新連結」");
+    }),this);
+    gtk_native_dialog_show(GTK_NATIVE_DIALOG(chooser));
+}
 void organize_dialog() {
     if(busy || !library.reload()) return;
     auto* body=inspector_body("整理相簿與圖庫");
@@ -229,16 +263,32 @@ void organize_dialog() {
         }
         missing_choice=inspector_choices(body,labels);
         new_path=inspector_field(body,"新位置","");
-        gtk_entry_set_placeholder_text(GTK_ENTRY(new_path),"本機檔案完整路徑");
+        picked_replacement.clear();
+        gtk_entry_set_placeholder_text(GTK_ENTRY(new_path),"選擇檔案或輸入完整路徑");
+        g_signal_connect(new_path,"changed",G_CALLBACK(+[](GtkEditable*,Editor* e){
+            e->picked_replacement.clear();
+            text(e->inspector_status,"");
+        }),this);
+        g_signal_connect(missing_choice,"notify::selected",G_CALLBACK(+[](GtkDropDown*,GParamSpec*,Editor* e){
+            gtk_editable_set_text(GTK_EDITABLE(e->new_path),"");
+        }),this);
+        button(body,"document-open-symbolic","選擇檔案…","選擇相片的新位置",
+            G_CALLBACK(+[](GtkButton*,Editor* e){e->choose_replacement();}),this,"compact");
         auto* hint=label(body,"請核對檔名。未開啟過的相片缺少內容指紋，需自行確認。","muted");
         gtk_label_set_wrap(GTK_LABEL(hint),TRUE);
         gtk_label_set_max_width_chars(GTK_LABEL(hint),32);
         button(body,nullptr,"確認重新連結","不移動原圖",G_CALLBACK(+[](GtkButton*,Editor* e){
             try {
-                fs::path path=gtk_editable_get_text(GTK_EDITABLE(e->new_path));
+                auto path=e->picked_replacement;
+                if(path.empty()) path=gtk_editable_get_text(GTK_EDITABLE(e->new_path));
                 auto i=gtk_drop_down_get_selected(GTK_DROP_DOWN(e->missing_choice));
-                if(!path.is_absolute()) throw std::runtime_error("請輸入本機檔案的完整路徑");
-                if(!e->library.relink(e->missing_files.at(i),path,file_identity(path)))
+                if(!path.is_absolute()) throw std::runtime_error("請選擇本機相片或輸入完整路徑");
+                const auto& missing=e->missing_files.at(i);
+                auto id=file_identity(path);
+                // Previously unopened assets have no identity to verify. Reject
+                // unreadable replacements before moving catalog references.
+                if(e->library.metadata(missing).identity.empty()) dd::load_image(path);
+                if(!e->library.relink(missing,path,id))
                     throw std::runtime_error("無法重新連結。請核對檔案內容及圖庫是否已有記錄。");
                 gtk_window_destroy(GTK_WINDOW(e->inspector));
                 e->import({path});

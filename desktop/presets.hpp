@@ -2,6 +2,7 @@
 #include "session.hpp"
 #include "color_widgets.hpp"
 #include "looks.hpp"
+#include "library.hpp"
 #include <optional>
 
 struct Presets {
@@ -175,10 +176,12 @@ struct Presets {
         auto* name_row=box(create,4);
         entry=add(name_row,gtk_entry_new(),nullptr,true);
         gtk_editable_set_width_chars(GTK_EDITABLE(entry),9);
-        gtk_entry_set_placeholder_text(GTK_ENTRY(entry),"輸入預設名稱");
+        gtk_entry_set_placeholder_text(GTK_ENTRY(entry),"名稱，留空自動編號");
         button(name_row,nullptr,"儲存","將目前的調色存成新預設集",G_CALLBACK(+[](GtkButton*,Presets* p){
             p->attempt([&]{
                 std::string name=gtk_editable_get_text(GTK_EDITABLE(p->entry));
+                if(name.find_first_not_of(' ')==std::string::npos)
+                    name=Library::numbered_name("預設集",preset_names());
                 PresetOptions options;
                 options.group=gtk_editable_get_text(GTK_EDITABLE(p->group));
                 options.sections=0;
@@ -187,7 +190,7 @@ struct Presets {
                 save_preset(name,p->current(),options);
                 gtk_editable_set_text(GTK_EDITABLE(p->entry),"");
                 p->reload(name);
-                p->message("已儲存預設集",false);
+                p->message("已儲存預設集「"+name+"」",false);
             });
         }),this,"compact");
         groups=add(top,gtk_drop_down_new(nullptr,nullptr),"color-control");

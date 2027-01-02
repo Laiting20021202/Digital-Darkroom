@@ -48,6 +48,7 @@ window.darkroom { background: #121416; color: #edf0f2; font: 14px "Noto Sans CJK
   font-weight: 500; color: #d9e1e6; background: #2c3136; border-color: transparent;
   border-radius: 6px; box-shadow: none; font-feature-settings: "tnum";
 }
+.darkroom button.number.numeric-action { min-width: 26px; }
 .darkroom button.number.changed { color: #baf9e4; background: #25443d; }
 .darkroom button.number:hover { border-color: #6a807a; }
 .darkroom entry.value-entry {

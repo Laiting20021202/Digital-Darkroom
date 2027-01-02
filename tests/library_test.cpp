@@ -95,6 +95,18 @@ int main() {
     require(first.delete_album() && first.mark(a).stars==5,"delete album retains metadata");
     require(contents(a)=="original A" && contents(b)=="original B","originals unchanged");
 
+    // Empty touch submissions allocate against the latest locked catalog,
+    // even when another window creates an album or frees a number.
+    require(first.create("相簿 2") && first.add_files({a}),"manual numbered album");
+    require(second.create("") && second.selected_album()=="相簿 1","automatic album name");
+    require(first.create("") && first.selected_album()=="相簿 3","skip existing names");
+    require(second.delete_album() && first.create("") && first.selected_album()=="相簿 1","reuse a gap");
+    require(first.choose("相簿 2") && first.files()==Library::Paths{a},"keep existing album");
+    struct Item {std::string name;};
+    require(Library::numbered_name("版本",std::vector<Item>{{"版本 1"},{"版本 3"}},&Item::name)=="版本 2",
+            "numbered versions and lens profiles");
+    require(Library::numbered_name("預設集",std::vector<std::string>{"預設集 1","其他"})=="預設集 2",
+            "numbered presets");
     auto missing=dir/"輸入.jpg", relocated=dir/"搬移.jpg";
     std::ofstream(missing)<<"original C";
     require(first.remember({a,b,missing}) && first.identify(missing,"digest"),"record identity");
@@ -109,8 +121,11 @@ int main() {
     require(first.matches(missing) && !first.matches(a),"case-insensitive metadata search");
     first.clear_filters();
     fs::rename(missing,relocated);
+    auto before_relink=contents(Library::filename());
     require(first.assets(true)==Library::Paths{missing} && !first.relink(missing,relocated,"wrong") &&
-            first.relink(missing,relocated,"digest"),"relink only the selected content");
+            !first.relink(missing,dir,"digest") && !first.relink(missing,dir/"absent","digest") &&
+            contents(Library::filename())==before_relink && first.cover()==missing,"failed relink is non-destructive");
+    require(first.relink(missing,relocated,"digest"),"relink only the selected content");
     require(second.reload() && second.choose("山區") && second.cover()==relocated &&
             second.metadata(relocated)==m && second.day(relocated)=="2026:12:31","reopen catalog");
     require(second.create("已選") && second.choose("山區") && second.move_to("已選",{relocated}) &&

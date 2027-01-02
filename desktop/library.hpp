@@ -493,11 +493,25 @@ public:
         if (only_album && changed) changed();
         return true;
     }
+    // Use the first free number, including gaps left by deleted items. The
+    // storage layer still checks for collisions at the time of the write.
+    template<class Items,class Key=std::identity>
+    static std::string numbered_name(const char* prefix,const Items& items,Key key={}) {
+        std::set<std::string> used;
+        for(const auto& item:items) used.insert(std::invoke(key,item));
+        for(size_t i=1;;++i) {
+            auto name=prefix+std::string(" ")+std::to_string(i);
+            if(!used.contains(name)) return name;
+        }
+    }
     bool create(std::string name) {
         auto start=name.find_first_not_of(' ');
-        if (start==std::string::npos || !valid_name(name)) return fail("請輸入有效的相簿名稱，最多 64 個字");
-        name=name.substr(start,name.find_last_not_of(' ')-start+1);
+        if(!name.empty()) {
+            if(start==std::string::npos || !valid_name(name)) return fail("請輸入有效的相簿名稱，最多 64 個字");
+            name=name.substr(start,name.find_last_not_of(' ')-start+1);
+        }
         if (!change([&](Data& d) {
+            if(name.empty()) name=numbered_name("相簿",d.albums,[](const auto& item){return item.first;});
             if (!d.albums.emplace(name,Paths{}).second) throw std::runtime_error("已有同名相簿");
         })) return false;
         return choose(name);
@@ -620,7 +634,9 @@ private:
     }
 
     void create_entered() {
-        if (create(gtk_editable_get_text(GTK_EDITABLE(entry))))
+        std::string name=gtk_editable_get_text(GTK_EDITABLE(entry));
+        if(name.find_first_not_of(' ')==std::string::npos) name.clear();
+        if (create(name))
             gtk_editable_set_text(GTK_EDITABLE(entry),"");
     }
 
@@ -691,7 +707,7 @@ public:
         gtk_widget_set_visible(confirm,FALSE);
         line=row();
         entry=place(line,gtk_entry_new(),nullptr,true);
-        gtk_entry_set_placeholder_text(GTK_ENTRY(entry),"新相簿名稱");
+        gtk_entry_set_placeholder_text(GTK_ENTRY(entry),"相簿名稱，留空自動編號");
         gtk_entry_set_max_length(GTK_ENTRY(entry),64);
         gtk_editable_set_width_chars(GTK_EDITABLE(entry),12);
         g_signal_connect(entry,"activate",G_CALLBACK(+[](GtkEntry*,Library* self){self->create_entered();}),this);

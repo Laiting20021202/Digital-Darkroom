@@ -1,8 +1,8 @@
 #pragma once
 inline constexpr auto film_style=R"css(
 .darkroom .film-head { border-bottom: 1px solid rgba(168,184,190,.2); }
-.darkroom .film-head button, .darkroom button.film-entry { min-height: 29px; padding: 5px 10px; }
-.darkroom .film-head .value-entry { min-height: 20px; }
+.darkroom .film-head button:not(.number), .darkroom button.film-entry { min-height: 29px; padding: 5px 10px; }
+.darkroom .film-head .value-entry { min-height: 21px; }
 .darkroom .film-collection .film-series { color: #c7d1d6; font-weight: 600; font-size: 13px; margin: 10px 0 3px; }
 .darkroom button.film-tile {
   border-radius: 14px; border: 2px solid transparent; padding: 6px 1px 7px; color: #edf1f4;

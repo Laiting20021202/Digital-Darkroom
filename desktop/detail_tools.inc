@@ -90,15 +90,20 @@ void build_optics_tools(GtkWidget* group) {
             auto e=s->photo.edits; s->calibrations[i].apply(e); s->edit(e);
         }),this,"flat");
     lens_name=add(group,gtk_entry_new());
-    gtk_entry_set_placeholder_text(GTK_ENTRY(lens_name),"校正檔名稱");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(lens_name),"校正檔名稱，留空自動編號");
     gtk_entry_set_max_length(GTK_ENTRY(lens_name),28);
     button(group,nullptr,"儲存目前鏡頭校正","儲存手動畸變、邊角亮度與通道位移",
         G_CALLBACK(+[](GtkButton*,Editor* s){
             try {
-                save_lens_profile(gtk_editable_get_text(GTK_EDITABLE(s->lens_name)),s->photo.original.camera,s->photo.edits);
+                std::string name=gtk_editable_get_text(GTK_EDITABLE(s->lens_name));
+                if(name.find_first_not_of(' ')==std::string::npos)
+                    name=Library::numbered_name("校正檔",lens_profiles(),&LensProfile::name);
+                save_lens_profile(name,s->photo.original.camera,s->photo.edits);
                 s->reload_calibrations();
+                for(size_t i=0;i<s->calibrations.size();++i)
+                    if(s->calibrations[i].name==name) gtk_drop_down_set_selected(GTK_DROP_DOWN(s->lens_choice),i);
                 gtk_editable_set_text(GTK_EDITABLE(s->lens_name),"");
-                s->notify("已儲存本機鏡頭校正檔");
+                s->notify("已儲存校正檔「"+name+"」");
             } catch(const std::exception& error) {s->notify(error.what(),true);}
         }),this,"flat");
 }

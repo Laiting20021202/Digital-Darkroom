@@ -1,6 +1,8 @@
 #pragma once
 
 #include "style.hpp"
+#include "light.hpp"
+#include "glass.hpp"
 #include "film_style.hpp"
 #include "preview.hpp"
 #include "view.hpp"
@@ -25,10 +27,12 @@ namespace fs = std::filesystem;
 using namespace std::chrono_literals;
 
 namespace {
-void logo(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer) {
+void logo(GtkDrawingArea* icon, cairo_t* cr, int w, int h, gpointer) {
     cairo_translate(cr,w*.5,h*.5);
     cairo_scale(cr, std::min(w,h)/32.,std::min(w,h)/32.);
-    cairo_set_source_rgb(cr,.65,.93,.83);
+    auto* root=gtk_widget_get_root(GTK_WIDGET(icon));
+    if(root && gtk_widget_has_css_class(GTK_WIDGET(root),"light")) cairo_set_source_rgb(cr,.05,.44,.36);
+    else cairo_set_source_rgb(cr,.65,.93,.83);
     for(int i=0;i<6;++i) {
         cairo_move_to(cr,-6.7,-13.4);
         cairo_line_to(cr,6.8,-13.4);
@@ -70,6 +74,7 @@ struct Editor {
         return {float((a+.5)/im.width),float((b+.5)/im.height)};
     }
     void cancel_mask() {
+        if(cancel_stroke) gtk_widget_set_visible(cancel_stroke,FALSE);
         painting=false;
         local.cancel();
     }
@@ -128,6 +133,7 @@ struct Editor {
     fs::path destination;
     std::optional<dd::Format> format;
 
+    #include "appearance.inc"
     #include "compact.inc"
     #include "workspace.inc"
     #include "organize.inc"
@@ -178,7 +184,7 @@ struct Editor {
         color.set_target(picker==3?-1:picker);
         gtk_widget_set_visible(tabs,!view.cropping);
         gtk_widget_set_visible(tools,has && !reviewing && !gtk_widget_get_visible(stop_batch));
-        gtk_widget_set_visible(wb_done,picker==3);
+        gtk_widget_set_visible(gtk_widget_get_parent(wb_done),picker==3);
         gtk_widget_set_sensitive(wb_done,wb_draft.has_value());
         gtk_widget_set_sensitive(rating_bar,ready);
         gtk_widget_set_sensitive(tools,!busy);
@@ -271,6 +277,7 @@ struct Editor {
                     gtk_widget_set_tooltip_text(e.chart,buf);
                 } else gtk_widget_set_tooltip_text(e.chart,nullptr);
                 e.view.after=std::move(r->after);
+                gtk_widget_queue_draw(e.reflection);
                 e.view.before=std::move(r->before);
                 gtk_widget_queue_draw(e.chart);
                 gtk_widget_queue_draw(e.canvas);
@@ -410,10 +417,10 @@ struct Editor {
             if(!transfer.capture()) { notify("請先選擇要複製的設定"); return; }
             copied=photo.edits; copied_recipe=photo.recipe;
             gtk_widget_set_sensitive(transfer.paste,TRUE);
-            notify("已複製設定　·　Ctrl+V 貼上");
+            notify("已複製設定，可在其他相片貼上");
             return;
         }
-        if(!copied) { notify("請先用 Ctrl+C 複製調整"); return; }
+        if(!copied) { notify("請先選取要複製的設定"); return; }
         if(copied->process!=photo.edits.process || copied->v3!=photo.edits.v3 || copied->modern!=photo.edits.modern) {
             notify("顯影版本不同，請先將兩張升級後再貼上",true); return;
         }
@@ -428,7 +435,7 @@ struct Editor {
         picker=mode; picked=-1;
         view.compare=false;
         if(mode<0) notify("");
-        else notify(mode==3?"拖曳選取中性灰　·　完成套用，Esc 取消":"在相片上選色，任意方向拖曳調整　·　Esc 離開");
+        else notify(mode==3?"在相片上拖曳選取中性灰，點完成或取消":"在相片上拖曳調整，再點一次所選項目離開");
         refresh();
     }
 
@@ -724,7 +731,7 @@ struct Editor {
         auto* handle=gtk_window_handle_new();
         auto* bar=box(nullptr,5);
         gtk_widget_add_css_class(bar,"bar");
-        gtk_window_handle_set_child(GTK_WINDOW_HANDLE(handle),bar);
+        gtk_window_handle_set_child(GTK_WINDOW_HANDLE(handle),header_glass(bar));
         gtk_window_set_titlebar(GTK_WINDOW(window),handle);
         auto* mark=add(bar,gtk_drawing_area_new());
         gtk_widget_set_size_request(mark,31,31);
@@ -907,6 +914,7 @@ struct Editor {
         angle=add(page,gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL,-45,45,.1),"slider");
         gtk_range_set_round_digits(GTK_RANGE(angle),1);
         gtk_scale_set_has_origin(GTK_SCALE(angle),FALSE);
+        ColorSlider::install_steps(angle);
         gtk_accessible_update_property(GTK_ACCESSIBLE(angle),GTK_ACCESSIBLE_PROPERTY_LABEL,"水平校正",-1);
         g_signal_connect(angle,"value-changed",G_CALLBACK(+[](GtkRange* range,Editor* e){
             if(e->updating || !e->view.cropping) return;
@@ -1128,10 +1136,15 @@ struct Editor {
         wb=button(row,"color-select-symbolic",nullptr,"白平衡選擇器",G_CALLBACK(+[](GtkButton*,Editor* e){
             e->target(e->picker==3?-1:3);
         }),this,"flat",true);
-        for(int i:{4,5,6,7}) control(col,i);
-        wb_done=button(col,nullptr,"完成","套用白平衡選擇器",G_CALLBACK(+[](GtkButton*,Editor* e){
+        auto* white_actions=box(col,6);
+        gtk_box_set_homogeneous(GTK_BOX(white_actions),TRUE);
+        button(white_actions,nullptr,"取消","取消白平衡取樣",G_CALLBACK(+[](GtkButton*,Editor* e){
+            e->finish_wb(false);
+        }),this);
+        wb_done=button(white_actions,nullptr,"完成","套用白平衡選擇器",G_CALLBACK(+[](GtkButton*,Editor* e){
             e->finish_wb(true);
         }),this,"primary");
+        for(int i:{4,5,6,7}) control(col,i);
         for(auto& slider:sliders) slider.clipping=[this](bool active){set_clip(active);};
         auto* dynamic=group(basic);
         hdr=add(dynamic,gtk_check_button_new_with_label("在 HDR 模式中編輯"));
@@ -1184,6 +1197,7 @@ struct Editor {
                 e.view.draw(cr,w,h,e.photo,e.chart,scale,true);
                 if(e.local_active()) e.local.draw(cr,e.photo,e.view);
                 if(e.view.cropping) e.draw_guides(cr);
+                if(e.reviewing) draw_tool_glass(cr,e.canvas,e.rating_bar,e.view);
             },this,nullptr);
         welcome=box(nullptr,13,true);
         gtk_widget_set_halign(welcome,GTK_ALIGN_CENTER);
@@ -1209,7 +1223,14 @@ struct Editor {
         gtk_overlay_add_overlay(GTK_OVERLAY(overlay),message);
 
         build_review();
-        auto* bar=footer=box(column,4);
+        auto* bottom=add(column,gtk_overlay_new());
+        auto* bar=footer=box(nullptr,4);
+        gtk_overlay_set_child(GTK_OVERLAY(bottom),bar);
+        cancel_stroke=gtk_label_new("拖到這裡放開，取消本次筆畫");
+        gtk_widget_add_css_class(cancel_stroke,"cancel-stroke");
+        gtk_widget_set_can_target(cancel_stroke,FALSE);
+        gtk_widget_set_visible(cancel_stroke,FALSE);
+        gtk_overlay_add_overlay(GTK_OVERLAY(bottom),cancel_stroke);
         button(bar,"view-grid-symbolic",nullptr,"格點　G",G_CALLBACK(+[](GtkButton*,Editor* e){e->grid_mode(true);}),this,"flat");
         gtk_widget_add_css_class(bar,"foot");
         film_button=button(bar,"view-list-symbolic",nullptr,"顯示或隱藏底片顯示窗格  /",
@@ -1269,6 +1290,7 @@ struct Editor {
                 if(x<v.left || y<v.top || x>=v.left+v.width || y>=v.top+v.height) return;
                 e->start_x=x; e->start_y=y;
                 e->painting=e->local.begin(e->local_point(x,y),e->photo.original.width,e->photo.original.height);
+                gtk_widget_set_visible(e->cancel_stroke,e->painting);
                 return;
             }
             if(e->guiding()) {
@@ -1346,6 +1368,13 @@ struct Editor {
             } else if(tap) e->rate_mode(!e->reviewing);
             else if(e->pressable && !e->view.zoom && dy>100 && dy>2*std::abs(dx)) e->grid_mode(true);
             e->pressable=false;
+            if(e->painting) {
+                gtk_widget_set_visible(e->cancel_stroke,FALSE);
+                double x=e->start_x+dx; double y=e->start_y+dy-gtk_widget_get_height(e->canvas);
+                if(y>=0 && y<gtk_widget_get_height(e->footer) && x>=0 && x<gtk_widget_get_width(e->footer)) {
+                    e->cancel_mask(); e->notify("已取消筆畫"); return;
+                }
+            }
             if(std::exchange(e->painting,false) && !e->busy && e->local_active()) {
                 e->local.update(e->local_point(e->start_x+dx,e->start_y+dy));
                 e->local.end();
@@ -1402,14 +1431,15 @@ struct Editor {
     }
 
     void activate(GtkApplication* app) {
-        g_object_set(gtk_settings_get_default(),"gtk-application-prefer-dark-theme",TRUE,nullptr);
         window=gtk_application_window_new(app);
         gtk_window_set_title(GTK_WINDOW(window),"數位暗房 · Digital Darkroom");
         gtk_window_set_default_size(GTK_WINDOW(window),1360,860);
         gtk_widget_set_size_request(window,850,520);
         gtk_widget_add_css_class(window,"darkroom");
+        std::error_code appearance_error;
+        apply_theme(fs::is_regular_file(appearance_path(),appearance_error),false);
         auto* css=gtk_css_provider_new();
-        auto styles=std::string(theme)+film_style;
+        auto styles=std::string(theme)+light_style+film_style;
         gtk_css_provider_load_from_data(css,styles.c_str(),-1);
         gtk_style_context_add_provider_for_display(gtk_widget_get_display(window),GTK_STYLE_PROVIDER(css),
                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);

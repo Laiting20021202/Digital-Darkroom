@@ -2,6 +2,12 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.20.0 · 2027-01-02 · Ubuntu 預覽版
+
+Ubuntu Release 雙建置目錄測試各 15/15 通過，執行檔一致。DEB 與使用者目錄內安裝的程式 SHA-256 相同，執行版本 0.20.0。測試者用 850×520 和 1360×860 純指標驗收 5e1cf2f8。深淺色切換、重開後保留外觀與底片總量 160、白平衡取消、數值取消、相簿 1 和 2 自動命名通過。前一候選驗證拖到底欄取消新筆畫與繼續畫下一筆。切換主題前後主圖取樣區無像素差。另在隔離 Xvfb/Openbox 點按全螢幕，1360×860 → 1480×980 → 1360×860。
+
+獨立 GTK 測試檢查四類自動命名、選檔取消、錯誤照片、非圖檔防護與確認重新連結。三 RAW、三 JPEG、三 PNG 連續切換 320 次，峰值 323.32 MiB，後十輪同一張 RSS 為 237.49–237.64 MiB，九個來源雜湊不變。未驗實體多點觸控、桌面 portal 或螢幕鍵盤。數值微調的取消與確認在測試指標環境約 38×23 邏輯像素，手指觸控仍需放大驗收。
+
 ## 0.19.0 · 2027-01-02 · Ubuntu 預覽版
 
 Ubuntu Release 15/15、DEB 通過。20 款迴圈測試檢查保留手調、總量 0、個別風格、單調灰階、HDR 與儲存重開。測試者在 850×520 和 1360×860 以滑鼠先加對比 19，再換底片、調總量 100→160、長按比較、加星、篩選、復原與重做。主圖長按與原手調、重開與完成前取樣區均逐像素相同。流程 7 可升級後選底片，兩次復原回原設定。

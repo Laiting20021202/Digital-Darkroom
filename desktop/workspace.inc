@@ -214,7 +214,7 @@ void shortcut_menu(GtkWidget* bar) {
     auto* pop=gtk_popover_new();
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(workspace_options),pop);
     auto* col=box(nullptr,7,true); gtk_popover_set_child(GTK_POPOVER(pop),col);
-    label(col,"檢視選項","heading");
+    appearance_options(col);
     auto row=[&](GtkWidget* parent) {
         auto* r=box(parent,7);
         gtk_box_set_homogeneous(GTK_BOX(r),TRUE);
@@ -235,7 +235,7 @@ void shortcut_menu(GtkWidget* bar) {
         gtk_menu_button_popdown(GTK_MENU_BUTTON(e->workspace_options));
         e->rate_mode(!e->reviewing);
     }),this);
-    show_info=button(line,nullptr,"相片資訊","循環顯示檔名、尺寸、星等或隱藏",G_CALLBACK(+[](GtkButton*,Editor* e){
+    show_info=button(line,nullptr,"切換資訊覆疊","循環顯示檔名、尺寸、星等或隱藏",G_CALLBACK(+[](GtkButton*,Editor* e){
         gtk_menu_button_popdown(GTK_MENU_BUTTON(e->workspace_options));
         e->cycle_info();
     }),this);
