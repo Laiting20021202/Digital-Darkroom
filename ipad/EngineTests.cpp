@@ -30,6 +30,13 @@ void checkRender(const DDPhoto *photo, const DDRecipe *settings, const dd::Image
     std::vector<uint8_t> preview(w*h*4);
     check(dd_preview(photo,settings,0,h,preview.data()),"preview");
     check(!dd_preview(photo,settings,1,h,preview.data()),"reject excessive rows");
+    const int left=w/3, top=h/3, rw=w-left, rh=h-top;
+    std::vector<uint8_t> region(rw*rh*4);
+    check(dd_preview_region(photo,settings,left,top,rw,rh,region.data()),"zoom region");
+    check(!dd_preview_region(photo,settings,left+1,top,rw,rh,region.data()),"reject excessive columns");
+    for (int j=0;j<rh;++j)
+        check(std::equal(region.data()+4*rw*j,region.data()+4*rw*(j+1),
+                         preview.data()+4*(w*(top+j)+left)),"zoom differs from full frame");
     std::vector<uint16_t> srgb(3*w);
     std::vector<float> linear(3*w),rgba(4*w);
     std::vector<uint8_t> encoded(3*w);

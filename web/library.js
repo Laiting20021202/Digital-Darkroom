@@ -17,6 +17,8 @@ function transaction(stores,mode,run) {
     const req=run(name=>tx.objectStore(name))
     tx.onabort=()=>reject(tx.error||new Error('寫入中斷'))
     tx.oncomplete=()=>resolve(req?.result)
+    // All writes are already queued. Start committing before a fast tab close.
+    if(mode==='readwrite')tx.commit?.()
   })
 }
 export const read=(store,key)=>transaction([store],'readonly',get=>

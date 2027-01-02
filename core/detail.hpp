@@ -96,7 +96,7 @@ struct Filter {
 
 // FIFO tiles cover more than two 24 MP scanline bands, even for rotated
 // sources. A weak owner prevents old photos from being kept alive by a worker.
-class RawTiles {
+class SourceTiles {
     static constexpr int edge=128, capacity=128; // 24 MiB RGB per rendering thread
     struct Tile {
         int index=-1;
@@ -105,7 +105,7 @@ class RawTiles {
     std::array<Tile,capacity> slots;
     std::vector<int> index;
     int next=0,cols=0,bound_width=0,bound_height=0;
-    std::weak_ptr<const RawSource> owner;
+    std::weak_ptr<const void> owner;
     bool modern=false, recover=false;
     Filter filter{Edits{}};
 
@@ -116,17 +116,21 @@ class RawTiles {
         t.index=-1;
         int w=std::min(edge,im.width-x), h=std::min(edge,im.height-y);
         t.rgb.resize(edge*edge*3);
+        auto read=[&](int left,int top,int width,int height,float* dst) {
+            if(im.tiles) im.tiles->read(left,top,width,height,dst);
+            else read_raw_block(im,modern,left,top,width,height,dst,recover);
+        };
         if(filter.active()) {
             // Always include the same source neighborhood on both sides of a tile.
             const int left=std::max(0,x-3),top=std::max(0,y-3);
             const int sw=std::min(im.width,x+w+3)-left,sh=std::min(im.height,y+h+3)-top;
             std::vector<float> base(sw*sh*3);
-            read_raw_block(im,modern,left,top,sw,sh,base.data(),recover);
+            read(left,top,sw,sh,base.data());
             for(int j=0;j<h;++j) for(int i=0;i<w;++i) {
                 auto p=filter.apply(base.data(),sw,sh,x-left+i,y-top+j);
                 std::copy_n(p.data(),3,t.rgb.data()+3*(j*w+i));
             }
-        } else read_raw_block(im,modern,x,y,w,h,t.rgb.data(),recover);
+        } else read(x,y,w,h,t.rgb.data());
         t.index=id;
         index[id]=slot;
         next=(next+1)%capacity;
@@ -134,7 +138,9 @@ class RawTiles {
     }
 public:
     void bind(const Image& im,bool v3,const Filter& f,bool rebuild) {
-        if(owner.lock()==im.raw && modern==v3 && recover==rebuild && filter==f &&
+        std::shared_ptr<const void> source=im.raw;
+        if(im.tiles) source=im.tiles;
+        if(owner.lock()==source && modern==v3 && recover==rebuild && filter==f &&
            bound_width==im.width && bound_height==im.height) return;
         cols=(im.width+edge-1)/edge;
         index.assign(cols*((im.height+edge-1)/edge),-1);
@@ -142,7 +148,7 @@ public:
         next=0;
         bound_width=im.width;
         bound_height=im.height;
-        owner=im.raw;
+        owner=source;
         modern=v3; recover=rebuild;
         filter=f;
     }

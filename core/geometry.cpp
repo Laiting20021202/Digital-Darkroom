@@ -122,7 +122,7 @@ std::array<double,2> inverse(const Image& image,const Layout& l,double x,double 
 void render(const Image& image, const Edits& edits, const Layout& l,
             int x, int y, int count, std::uint16_t* out, float* linear=nullptr,bool hdr_output=false,float* scene=nullptr,bool reuse=false) {
     const int w = image.width, h = image.height;
-    if ((!out && !linear) || (!image.raw && std::size_t(w)*h*3 != image.rgb.size()) ||
+    if ((!out && !linear) || (!image.tiled() && std::size_t(w)*h*3 != image.rgb.size()) ||
         x < 0 || y < 0 || y >= l.crop.height || count < 1 || x > l.crop.width - count)
         throw std::invalid_argument("無效的影像資料或輸出範圍");
     const camera::Balance balance(image.camera,edits);
@@ -140,20 +140,20 @@ void render(const Image& image, const Edits& edits, const Layout& l,
     effects::Filter effects(edits,w,h);
     const bool resample=edits.geometry.angle || l.radial || l.project.bias ||
         l.sx!=1 || l.sy!=1 || l.tx || l.ty;
-    if (!resample && !edits.geometry.turns && !image.raw && !balance.active && !filter.active() && edits.locals.empty() &&
+    if (!resample && !edits.geometry.turns && !image.tiled() && !balance.active && !filter.active() && edits.locals.empty() &&
         !effects.active() && !edits.vignette && !edits.grain) {
         const float* row=image.rgb.data()+((y+l.top)*w+x+l.left)*3;
         if(scene) std::copy_n(row,3*count,scene);
         finish(row);
         return;
     }
-    thread_local detail::RawTiles tiles;
-    if(image.raw) tiles.bind(image,edits.v3,filter,edits.process>=10 && edits.recover);
+    thread_local detail::SourceTiles tiles;
+    if(image.tiled()) tiles.bind(image,edits.v3,filter,edits.process>=10 && edits.recover);
     effects::PixelCache<512> neighborhood;
     effects::PixelCache<16> resampled;
     auto detail=[&](int u,int v) { return filter.apply(image.rgb.data(),w,h,u,v); };
     auto base=[&](int u,int v) -> detail::RGB {
-        if(image.raw) return tiles.pixel(image,u,v);
+        if(image.tiled()) return tiles.pixel(image,u,v);
         if(filter.active()) return effects.active() ? neighborhood.get(u,v,w,detail) : detail(u,v);
         const auto* p=image.rgb.data()+(v*w+u)*3;
         return {p[0],p[1],p[2]};

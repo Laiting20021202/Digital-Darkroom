@@ -12,6 +12,7 @@
 namespace dd {
 
 struct RawSource;
+struct TileSource;
 
 using Matrix = std::array<std::array<float,3>,3>;
 struct Camera {
@@ -40,6 +41,9 @@ struct Image {
     bool wide_decode=false;
     Metadata metadata{};
     Input input=Input::raw;
+    // A decoded source can supply linear regions on demand for full-size output.
+    std::shared_ptr<const TileSource> tiles{};
+    bool tiled() const { return raw || tiles; }
 };
 
 struct Hsl {

@@ -112,6 +112,11 @@ std::array<float,3> sample(const dd::Image& image, double u, double v) {
     int x=std::min(image.width-1,int(u*image.width));
     int y=std::min(image.height-1,int(v*image.height));
 #ifdef __EMSCRIPTEN__
+    if (image.tiles) {
+        std::array<float,3> color;
+        image.tiles->read(x,y,1,1,color.data());
+        return color;
+    }
     if (image.raw) return dd::sample_linear(image,x,y,true);
 #endif
     auto p=&image.rgb[3*(y*image.width+x)];
@@ -297,20 +302,25 @@ int dd_adjust(const DDPhoto *p,const DDRecipe *r,const char *action,double amoun
     });
 }
 
-int dd_preview(const DDPhoto *p,const DDRecipe *r,int start,int count,uint8_t *rgba) {
+int dd_preview_region(const DDPhoto *p,const DDRecipe *r,int x,int y,int w,int h,uint8_t *rgba) {
     if (!p || !r || !rgba) return 0;
     return checked([&]{
         auto s=dd::output_size(p->image,r->edits.geometry);
-        require(validRows(start,count,s.height));
-        std::vector<uint16_t> row(3*s.width);
-        for (int y=start;y<start+count;y++) {
-            dd::render_row(p->image,r->edits,y,row.data());
-            for (int i=0;i<3*s.width;i+=3) {
+        require(validRows(x,w,s.width) && validRows(y,h,s.height));
+        std::vector<uint16_t> row(3*w);
+        for (int j=y;j<y+h;j++) {
+            dd::render_span(p->image,r->edits,x,j,w,row.data());
+            for (int i=0;i<3*w;i+=3) {
                 for (int c=0;c<3;c++) *rgba++=uint8_t((row[i+c]+128)/257);
                 *rgba++=255;
             }
         }
     });
+}
+
+int dd_preview(const DDPhoto *p,const DDRecipe *r,int start,int count,uint8_t *rgba) {
+    int w=0,h=0;
+    return dd_size(p,r,&w,&h) && dd_preview_region(p,r,0,start,w,count,rgba);
 }
 
 int dd_rows(const DDPhoto *p,const DDRecipe *r,int start,int count,int hdr,float *rgba) {

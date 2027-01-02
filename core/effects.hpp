@@ -104,33 +104,32 @@ public:
         }
 
         float gain=1;
-        if(e.texture || e.clarity || e.dehaze>0) {
-            float floor=std::max(0.f,std::min({c[0],c[1],c[2]}));
-            float dark=floor;
-            // Sparse symmetric support keeps cost bounded as source size grows.
-            // Suppress high-contrast transitions to limit visible light/dark halos.
+        if(e.texture || e.clarity) {
+            // A compact biweight rejects a strong edge from both sides. Use the
+            // darker level to keep the threshold symmetric across a silhouette.
             auto response=[&](int radius) {
-                float sum=0,range=.06f+.6f*light;
+                float sum=0;
                 for(int j=-1;j<=1;++j) for(int i=-1;i<=1;++i) {
                     if(!i && !j) continue;
-                    RGB p=at(i*radius,j*radius);
-                    float d=level-luma(p);
-                    sum+=d*(range*range)/(range*range+d*d);
-                    if(e.dehaze>0 && radius!=fine) dark=std::min({dark,p[0],p[1],p[2]});
+                    float other=luma(at(i*radius,j*radius));
+                    float d=level-other;
+                    float range=.05f+.3f*std::clamp(other,0.f,light);
+                    float weight=std::max(0.f,1-d*d/(range*range));
+                    sum+=d*weight*weight;
                 }
                 return sum*.125f;
             };
             if(e.texture) gain+=.013f*e.texture*response(fine)/(.034f+light);
-            if(e.clarity || e.dehaze>0) {
+            if(e.clarity) {
                 float coarse=.5f*(response(wide/2)+response(wide));
                 gain+=.014f*e.clarity*coarse/(.09f+light);
             }
-            // Invert a neutral atmospheric veil. Keep a transmission floor
-            // and account for both local and central dark-channel estimates.
-            if(e.dehaze>0) {
-                float veil=.007f*e.dehaze*std::min(.60f,.5f*(floor+std::max(0.f,dark)));
-                for(auto& v:c) v=(v-veil)/(1-veil/.85f);
-            }
+        }
+        if(e.dehaze>0) {
+            // Only the neutral component at this pixel can be atmospheric veil.
+            // A neighborhood minimum projects dark outlines into nearby sky.
+            float veil=.007f*e.dehaze*std::clamp(std::min({c[0],c[1],c[2]}),0.f,.60f);
+            for(auto& v:c) v=(v-veil)/(1-veil/.85f);
         }
         if(gain<1) gain=1/(2-gain); // Preserve the sign of near-black tones.
         if(e.dehaze<0) for(auto& v:c) v+=(-.003f*e.dehaze)*(.85f-v);

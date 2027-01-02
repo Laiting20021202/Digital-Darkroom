@@ -81,13 +81,15 @@ def launch(page, url):
     assert info[0] == 'standalone' and info[1].startswith(url) and info[2].startswith(url), info
 
 
-def export(page, folder, fmt, space):
+def export(page, folder, fmt, space, *, quality=None, timeout=30_000):
     page.tap('#export')
     page.select_option('#format', fmt)
     if space is not None:
         page.select_option('#space', str(space))
+    if quality is not None:
+        page.select_option('#quality', str(quality))
     page.tap('#saveExport')
-    page.wait_for_selector('#download[href^="blob:"]')
+    page.wait_for_selector('#download[href^="blob:"]', timeout=timeout)
     with page.expect_download() as download:
         page.tap('#download')
     path = folder / ('out-' + download.value.suggested_filename)
@@ -178,6 +180,45 @@ def check_raw_import(page, folder, dng):
     assert page.locator('#sourceType').text_content() == 'JPEG'
 
 
+def check_large_jpeg(page, folder):
+    # Above the former 54 MP limit. One-pixel stripes distinguish a true
+    # full-resolution render from a resized 1440 px preview.
+    size = (9504, 6336)
+    patches = [(32, 32), (4752, 3168), (9440, 6304)]
+    source = folder / 'large.jpg'
+    img = Image.new('L', size, 128)
+    for left, top in patches:
+        for x in range(left, left + 32):
+            img.paste(224 if x % 2 else 32, (x, top, x + 1, top + 16))
+    img.save(source, quality=100)
+    img.close()
+    choose_files(page, source)
+    assert page.locator('#filename').text_content() == source.name
+    path = export(page, folder, 'jpeg', 1, quality=100, timeout=120_000)
+    with Image.open(path) as out:
+        assert out.format == 'JPEG' and out.size == size, (out.format, out.size)
+        profile = ImageCms.getOpenProfile(io.BytesIO(out.info['icc_profile']))
+        assert 'Display P3' in ImageCms.getProfileName(profile)
+        out.draft('L', size)  # Decode only luminance, retaining every pixel.
+        for x, y in patches:
+            assert out.getpixel((x + 9, y + 8)) - out.getpixel((x + 8, y + 8)) > 130, (x, y)
+
+
+def check_zoom(page):
+    page.tap('#enlarge')
+    page.tap('#enlarge')
+    page.wait_for_selector('#detailImage:not([hidden])')
+    # The detail canvas only covers the visible region of the preview.
+    wait_until(page, """() => {
+      const detail = document.querySelector('#detailImage')
+      const preview = document.querySelector('#image')
+      const density = c => c.width / c.getBoundingClientRect().width
+      return !detail.hidden && detail.clientWidth > 0 && density(detail) > density(preview)
+    }""")
+    page.tap('#fit')
+    page.wait_for_selector('#detailImage[hidden]', state='attached')
+
+
 def exercise(ctx, url, folder):
     png, dng = fixtures(folder)
     page = ctx.new_page()
@@ -190,6 +231,7 @@ def exercise(ctx, url, folder):
     page.set_input_files('#files', png)
     wait_until(page, "document.getElementById('filename').textContent.includes('梯度') && document.getElementById('image').width===1440")
     start = wait_image(page)
+    check_zoom(page)
     fit(page, 390, 844)
     fit(page, 740, 415)
     fit(page, 820, 1180)
@@ -291,6 +333,7 @@ def exercise(ctx, url, folder):
     page.locator('.tile', has_text=png.name).tap()
     wait_image(page, want=result)
     check_raw_import(page, folder, dng)
+    check_large_jpeg(page, folder)
 
 
 def main():

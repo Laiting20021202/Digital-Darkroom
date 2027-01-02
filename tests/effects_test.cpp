@@ -194,6 +194,33 @@ void test_atmosphere() {
     check(clear[0]-clear[2]>base[0]-base[2] && clear[1]>clear[2],"veil color ordering");
 }
 
+void test_dehaze_silhouette() {
+    // Blue sky above an island with a flat summit and sloping sides. Check both
+    // preview and full-size radii without allocating a full 60 MP photograph.
+    for(int width:{1440,9504}) {
+        dd::Image im{width,129,{}};
+        int mid=width/2;
+        const std::array sky{.29f,.45f,.59f},rock{.08f,.25f,.44f};
+        im.rgb.reserve(3*width*im.height);
+        for(int y=0;y<im.height;++y) for(int x=0;x<width;++x) {
+            const auto& color=y<64+std::max(0,std::abs(x-mid)-16) ? sky:rock;
+            im.rgb.insert(im.rgb.end(),color.begin(),color.end());
+        }
+        dd::Edits e;
+        e.process=11; e.texture=12; e.dehaze=75; e.vignette=2;
+        const auto clear=sample(im,e,mid,16),dark=sample(im,e,mid,112);
+        int peak=0;
+        for(int y=32;y<96;++y) {
+            auto p=sample(im,e,mid,y);
+            auto ref=y<64 ? clear:dark;
+            for(int k=0;k<3;++k) peak=std::max(peak,std::abs(int(p[k])-ref[k]));
+        }
+        std::printf("dehaze silhouette width %d, peak edge error %.3f / 255\n",width,peak/257.);
+        check(peak<=257,"dehaze introduced a halo across the skyline");
+        check(clear[0]+10*257<sample(im,{},mid,16)[0],"dehaze stopped removing the veil");
+    }
+}
+
 void test_noise() {
     dd::Image im{131,101,{}};
     unsigned seed=12345;
@@ -248,4 +275,5 @@ int main() {
     test_tools();
     test_noise();
     test_atmosphere();
+    test_dehaze_silhouette();
 }

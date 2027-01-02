@@ -31,6 +31,8 @@ int dd_band(const DDPhoto *photo, const DDRecipe *recipe, double x, double y);
 int dd_adjust(const DDPhoto *photo, const DDRecipe *recipe, const char *action,
               double amount, double x, double y, void *context, DDWrite write);
 
+// Packed RGBA for a rectangle in edited, cropped output coordinates.
+int dd_preview_region(const DDPhoto *photo,const DDRecipe *recipe,int x,int y,int w,int h,uint8_t *rgba);
 // Buffers hold width * count packed RGBA pixels, starting at the requested row.
 int dd_preview(const DDPhoto *photo, const DDRecipe *recipe, int start, int count, uint8_t *rgba);
 int dd_rows(const DDPhoto *photo, const DDRecipe *recipe, int start, int count, int hdr, float *rgba);

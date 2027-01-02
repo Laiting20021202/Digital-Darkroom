@@ -2,6 +2,13 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.23.2 · 2027-01-02 · 大圖、邊界和放大細節
+
+- 0.23.1 在 Ubuntu 的 Chrome 147 和 WebKit 27.2 均能重現 9504 × 6336 JPEG 的匯出失敗。新版於離線狀態調整曝光並放大至 800% 後，兩端皆可匯出全圖 Display P3 JPEG、品質 100。兩份輸出逐位元相同。回讀全圖、ICC、量化表、各行列與 99 處細紋。另以相同尺寸套用紋理 +12、去朦朧 +75、暈映 +2，WebKit 全圖回讀通過。
+- 3840 × 2560 合成島嶼與灰階格紋測試，800% 預覽和 2 像素格紋的相關係數由 WebKit 0.160、Chrome 0.233 提高至 0.846、0.841。平移後為 0.829、0.832。曝光、比較、復原、直橫切換及縮回符合均通過。
+- 紋理 +12、去朦朧 +75 下，合成天空邊緣亮度比遠處高約 13 階的區域，從匯出成品的 19 像素寬縮至 0（閾值 2/255）。另在本機 2560 × 1707 海景 JPEG 重現並確認原有寬亮圈消失。未取得該海景的 9504 × 6336 原檔。
+- 舊版以 WebKit 點完曝光立刻關頁，6 次有 3 次未保存曝光。主動提交後同條件 6 次均保留。無法保證裝置強制終止時已完成寫入。Ubuntu CTest 16/16 通過。未在實體 iPad 量測速度或記憶體。
+
 ## 0.23.1 · 2027-01-02 · 單次點按匯入與 Sony RAW
 
 - 0.23.0 能開啟正常命名的 Sony α6000 和 α7 III ARW。重現失敗的條件包括 ARW 被標為 JPEG、DNG 缺少副檔名、存回圖庫後只有無名稱的 Blob。收到的海景附件為 JPEG，無法由附件推斷原始 RAW 失敗的確切原因。
