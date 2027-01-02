@@ -1,6 +1,19 @@
 static constexpr int current_process=11;
 GtkWidget *profile_choice{}, *profile_page{}, *camera_status{}, *recover{}, *save_default{}, *profile_fav{};
 ColorSlider look_amount;
+GtkWidget *print_section{}, *print_toggle{}, *print_expand{}, *print_controls{}, *print_stock{}, *print_paper{};
+struct PrintControl {
+    const char* name;
+    float dd::Edits::*field;
+    double low,high,step;
+};
+static constexpr PrintControl print_fields[]{
+    {"底片曝光（EV）",&dd::Edits::film_ev,-2,2,.05},
+    {"相紙曝光（EV）",&dd::Edits::paper_ev,-1,1,.05},
+    {"顆粒",&dd::Edits::film_grain,0,100,1},
+    {"光暈",&dd::Edits::film_halo,0,100,1}
+};
+std::array<ColorSlider,std::size(print_fields)> print_sliders;
 
 static bool reprepare(const dd::Edits& a,const dd::Edits& b) {
     return a.v3!=b.v3 || a.process!=b.process || a.recover!=b.recover;
@@ -13,6 +26,56 @@ bool transition(const dd::Edits& to) {
     return true;
 }
 #include "film_profiles.inc"
+
+void build_print_controls(GtkWidget* page) {
+    print_section=box(page,6,true);
+    auto* head=box(print_section,4);
+    print_toggle=add(head,gtk_check_button_new_with_label("Film Print · 底片沖印"),nullptr,true);
+    print_expand=add(head,gtk_toggle_button_new_with_label("展開"),"compact");
+    for(auto* b:{print_toggle,print_expand}) gtk_widget_set_size_request(b,-1,44);
+    print_controls=box(print_section,6,true);
+    gtk_widget_set_visible(print_controls,FALSE);
+    g_signal_connect(print_expand,"toggled",G_CALLBACK(+[](GtkToggleButton* b,Editor* e) {
+        bool expanded=gtk_toggle_button_get_active(b);
+        gtk_widget_set_visible(e->print_controls,expanded);
+        gtk_button_set_label(GTK_BUTTON(b),expanded?"收合":"展開");
+    }),this);
+    g_signal_connect(print_toggle,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Editor* e) {
+        bool on=gtk_check_button_get_active(b);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(e->print_expand),on);
+        if(e->updating || e->photo.edits.process<11) return;
+        auto edits=e->photo.edits; edits.film_print=on; e->edit(edits);
+    }),this);
+    auto menu=[&](const char* title,const char** items) {
+        auto* row=box(print_controls,6);
+        label(row,title,"caption",true);
+        auto* menu=add(row,gtk_drop_down_new_from_strings(items),"color-control");
+        gtk_widget_set_size_request(menu,-1,44);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(menu),GTK_ACCESSIBLE_PROPERTY_LABEL,title,-1);
+        g_signal_connect(menu,"notify::selected",G_CALLBACK(+[](GtkDropDown* d,GParamSpec*,Editor* e) {
+            if(e->updating || !e->photo.edits.film_print) return;
+            auto edits=e->photo.edits;
+            auto index=gtk_drop_down_get_selected(d);
+            if(index>1) return;
+            (GTK_WIDGET(d)==e->print_stock?edits.film_stock:edits.film_paper)=int(index);
+            e->edit(edits);
+        }),this);
+        return menu;
+    };
+    const char* stock[]={"柔和日光","暖色日光",nullptr};
+    const char* paper[]={"柔調","高反差",nullptr};
+    print_stock=menu("負片調性",stock);
+    print_paper=menu("相紙",paper);
+    for(size_t i=0;i<print_sliders.size();++i) {
+        const auto& c=print_fields[i];
+        print_sliders[i].build(print_controls,c.name,c.low,c.high,c.step,nullptr,[this,i](float v) {
+            if(!photo.edits.film_print) return;
+            auto edits=photo.edits; edits.*print_fields[i].field=v;
+            edit(edits,902+int(i));
+        });
+    }
+    Presets::note(print_controls,"相紙曝光越多，印出的照片越暗。可搭配描述檔，或選「中性」單獨試印。");
+}
 
 void profiles(GtkWidget* parent) {
     profile_page=box(nullptr,0,true);
@@ -62,6 +125,7 @@ void profiles(GtkWidget* parent) {
     gtk_widget_set_margin_start(page,12);gtk_widget_set_margin_end(page,12);
     gtk_widget_set_margin_bottom(page,12);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(profile_scroll),page);
+    build_print_controls(page);
     build_film_grid(page);
     recover=add(page,gtk_check_button_new_with_label("重建 RAW 亮部"));
     g_signal_connect(recover,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Editor* e){
@@ -74,7 +138,7 @@ void profiles(GtkWidget* parent) {
     gtk_label_set_max_width_chars(GTK_LABEL(camera_status),24);
     save_default=button(page,nullptr,"設為此相機的 RAW 預設設定","只對未儲存配方的新相片套用此描述檔",
         G_CALLBACK(+[](GtkButton*,Editor* e) {
-            if(save_camera_default(e->photo)) e->notify("已儲存此機型的描述檔與總量");
+            if(save_camera_default(e->photo)) e->notify("已儲存此機型的描述檔、總量與底片沖印");
             else e->notify("無法儲存此機型的預設設定",true);
         }),this);
     Presets::note(page,"本機顯影外觀。亮部重建只估算仍留有可用訊號的區域。色溫以相對值顯示。");
@@ -84,6 +148,7 @@ void profiles(GtkWidget* parent) {
     add(line,gtk_image_new_from_icon_name("view-grid-symbolic"));
     label(line,"描述檔",nullptr,true);
     profile_caption=label(line,"中性","accent");
+    gtk_label_set_ellipsize(GTK_LABEL(profile_caption),PANGO_ELLIPSIZE_MIDDLE);
     add(line,gtk_image_new_from_icon_name("go-next-symbolic"));
     gtk_accessible_update_property(GTK_ACCESSIBLE(profile_entry),GTK_ACCESSIBLE_PROPERTY_LABEL,"選擇描述檔  Shift+B",-1);
     g_signal_connect(profile_entry,"clicked",G_CALLBACK(+[](GtkButton*,Editor* e){e->go(12);}),this);
@@ -96,8 +161,17 @@ void refresh_profiles() {
     gtk_widget_set_sensitive(profile_reset,e.process>=10);
     gtk_widget_set_sensitive(profile_fav,e.process>=10);
     gtk_widget_set_visible(film_upgrade,e.process<11);
+    gtk_widget_set_sensitive(print_section,e.process>=11);
+    gtk_widget_set_sensitive(print_expand,e.film_print);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(print_toggle),e.film_print);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(print_stock),e.film_stock);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(print_paper),e.film_paper);
+    for(size_t i=0;i<print_sliders.size();++i) {
+        auto field=print_fields[i].field;
+        print_sliders[i].set(e.*field,dd::Edits{}.*field);
+    }
     gtk_drop_down_set_selected(GTK_DROP_DOWN(profile_choice),guint(e.look));
-    text(profile_caption,profile_name(int(e.look)));
+    text(profile_caption,std::string(profile_name(int(e.look)))+(e.film_print?" · 沖印":""));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(profile_fav),is_favorite(int(e.look)));
     for(int i=0;i<3;++i) {
         gtk_widget_set_sensitive(basic_favorites[i],e.process>=10);

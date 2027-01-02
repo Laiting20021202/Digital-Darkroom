@@ -215,12 +215,20 @@ int main() {
             require(save_edits(first));
             require(open_photo(copy,&first).edits==first.edits);
         }
+        first.edits.film_print=true; first.edits.film_stock=1; first.edits.film_paper=0;
+        first.edits.film_ev=.8f; first.edits.paper_ev=-.25f;
+        first.edits.film_grain=39; first.edits.film_halo=68;
+        require(save_edits(first));
+        require(open_photo(copy,&first).edits==first.edits);
         auto film=first.edits;
         save_preset("film-test",film);
         require(load_preset("film-test").look==film.look && load_preset("film-test").look_amount==187);
+        require(load_preset("film-test").print_settings()==film.print_settings());
+        require(preset_result(film,color,PresetOptions::color,100).print_settings()==film.print_settings());
+        require(preset_result(film,color,PresetOptions::detail,100).print_settings()==color.print_settings());
         auto old_color=color; old_color.process=10;
         try { preset_result(film,old_color,PresetOptions::all,100); return 1; } catch(const std::runtime_error&) {}
-        for(auto invalid:{"version=13","process=10","look=23","look_amount=201"}) {
+        for(auto invalid:{"version=13","process=10","look=23","look_amount=201","paper_ev=2","film_print=3","film_halo=-1"}) {
             require(save_edits(first));
             std::ofstream(first.recipe,std::ios::app)<<invalid<<"\n";
             try { open_photo(copy,&first); return 1; } catch(const std::runtime_error&) {}

@@ -162,7 +162,7 @@ void temporary(int group) {
     auto& b=photo.baseline;
     if(group<0) {
         if(tab==12) {
-            t.look=dd::Look::neutral; t.look_amount=100;
+            t.look=dd::Look::neutral; t.look_amount=100; t.film_print=false;
         } else if(!audition_edits) t=b;
         t.geometry=photo.edits.geometry;
     }

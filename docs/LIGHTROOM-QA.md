@@ -2,6 +2,15 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.22.0 · 2027-01-02 · iPad 原生專案與底片沖印
+
+Ubuntu 22.04 兩個 Release 目錄皆通過 16/16。Xvfb、GTK Cairo、關閉 GLX。850×520 及 1360×860 檢查描述檔捲動及 Film Print 連動。測試者以滑鼠將相紙由 −0.15 EV 改至 +0.32 EV，版本 15 重開後 448×336 的畫布相同。使用者安裝檔與 DEB 內執行檔逐位元相同。
+
+- 與 2b0310e 比較，關閉沖印的 23 個描述檔在測試圖上逐位元一致。測試者以 108 組設定對照前一輪 RGB 試作，共 2,747,844 個色彩通道樣本，8 位元誤差平均約 0.010，最大 1。相紙曝光增加時中灰均下降。未進行實拍負片色彩校準。
+- 測試者以 64×64 條紋影像及 32×32 預覽重現灰色選取偏移，修正前同一灰區為 188 與 137。儲存線性 RGB 樣本後，顏色與明度遮罩在兩個解析度均為 188。另以合成 DNG 複驗相機預設、舊預設與損壞參數回退。
+- Ubuntu 單核心、合成 6024×4024 線性輸入、暖調人像 400、Film Print、Adobe RGB 16 位元，分帶運算兩次為 3.212 與 3.211 秒，峰值約 283 MiB。沒有計入 Apple 解碼、UI 或最終檔案編碼。使用 Swift 6.0.3 驗證圖庫、預設及版本、21 組縮圖與銳利化、6 組 TIFF 和檔名保護。Linux 上的 Swift 橋接測試以測試用像素緩衝代替 CoreGraphics。
+- iPad 測試範圍見 [實機清單](IPAD.md)。尚未驗證實體相機 RAW、Apple Pencil、多點觸控、實機儲存壓力與實機全尺寸輸出，亦未完成 Lightroom 同圖盲測。
+
 ## 0.21.0 · 2027-01-02 · Ubuntu 預覽版
 
 Ubuntu 兩個 Release 建置目錄分別通過 15/15，執行檔一致。使用者目錄與 DEB 內執行檔的 SHA-256 相符。Xvfb/Cairo 關閉 GLX，在 1360×860 以同張 Sony RAW、暖調人像 400 及 Adobe RGB，切換深淺主題與頁面後，958×640 主圖連同邊緣逐像素相同。Openbox 以滑鼠切入 1480×980 全螢幕再返回。另以 1×／2×、橫直兩向與分隔比較開關覆蓋八種邊界條件。

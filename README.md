@@ -2,7 +2,13 @@
 
 [![Build and test](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml/badge.svg)](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml)
 
-**0.21.0 · Ubuntu 預覽版**。本機多張 RAW、JPEG、PNG 和 TIFF 匯入、無損編輯與全尺寸輸出。顯影、裁切、調色與匯出全程可用 CPU，桌面預設使用 Cairo。執行時不需要登入、網路或遠端運算。介面使用繁體中文，沒有上傳照片的功能。
+**0.22.0 · Ubuntu 與 iPad 原生專案**。本機多張 RAW、JPEG、PNG 和 TIFF 匯入、無損編輯與全尺寸輸出。顯影、裁切、調色與匯出全程可用 CPU，桌面預設使用 Cairo。執行時不需要登入、網路或遠端運算。介面使用繁體中文，沒有上傳照片的功能。
+
+## 0.22.0 · iPad 與 Film Print
+
+在版本庫根目錄執行 `python3 ipad/package.py`，開啟產生的 `build/iPad/DigitalDarkroom.swiftpm`。請參閱 [iPad 建置與觸控操作](docs/IPAD.md) 和 [驗收範圍](docs/LIGHTROOM-QA.md)。iPad 版採用 Apple 的 RAW 解碼，與 Ubuntu 共用 C++ 顯影。專案 ZIP 尚需編譯與簽署才能成為正式安裝包。
+
+兩個平台都可在「光線 → 描述檔 → Film Print · 底片沖印」選擇相紙、底片曝光、相紙曝光、顆粒與光暈。關閉時會恢復原有顯影外觀。已使用沖印參數的 Ubuntu 配方請用 0.22.0 或更新版本開啟。
 
 ## 只用點按開始修圖
 

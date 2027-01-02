@@ -1,6 +1,6 @@
 # 開發紀錄與跨機交接
 
-更新於 2027-01-02。基準版本為 0.21.0，主分支為 `main`。先在 Ubuntu 實用驗收，得到使用者確認之後，才以 Mac 建立 iPad 版本。優先讓兩個平台共用演算法與驗收樣本。
+更新於 2027-01-02。基準版本為 0.22.0，主分支為 `main`。已依使用者要求啟動 iPad 原生開發，透過同一個 C++ 核心維護兩個平台。
 
 ## 接手時先做的事
 
@@ -23,7 +23,7 @@ cmake --build build-core --parallel 3
 ctest --test-dir build-core --output-on-failure
 ```
 
-目前沒有 Xcode App 專案。Homebrew 產生的主機函式庫不能直接連入 iPad。iPad 階段應先為 iPhoneOS arm64 及模擬器分別產出可連結的相依庫，停用指向主機的 pkg-config 探測，以目標 SDK 建置核心，再以 SwiftUI 連接共用運算核心。匯入、預覽、編輯和全尺寸匯出均須能離線以 CPU 執行。
+iPad 請從原始碼根目錄執行 `python3 ipad/package.py`，再用 Xcode 開啟產生的 App Playground。詳細指令與實機驗收順序見 [iPad 開發說明](IPAD.md)。此途徑不用安裝 GTK、Homebrew 或 Ubuntu 的標頭檔。
 
 ## 模組責任
 
@@ -41,6 +41,15 @@ ctest --test-dir build-core --output-on-failure
 | [tests](../tests) | RAW、色彩與預覽、編解碼、編輯儲存及原像素顯示測試 |
 
 0.2.0 的相片在記憶體中佔用約 12 bytes/像素，另有解碼器、快取與畫布開銷。逐列輸出只控制輸出暫存，沒有解決整張 RAW 解碼與完整浮點影像所需的記憶體。大檔及不同 RAM 壓力的量測仍是下一個技術關卡。
+
+## 0.22.0 · 2027-01-02 · 原生 iPad 專案與 Film Print
+
+基於 2b0310e。使用者確認要移植整套修圖軟體，並將 Film Print 放入描述檔。以 SwiftUI 重建 iPad 觸控工作流程。面板與圖庫保留系統無障礙控制項，iPadOS 26 採原生玻璃，支援舊系統的材質回退。C++ 顯影橋將 Swift 稀疏配方轉為 Edits。每個編輯器只保留一份縮圖用的解碼器和最近使用的參數，暫時預覽不寫回圖庫。匯出獨立開啟原始複本，以帶狀緩衝處理。TIFF 分列寫入，JPEG 使用暫存像素檔後交給 ImageIO。Apple 解碼器會先去馬賽克，所以沒有呼叫原感光元件的 read_raw_block。
+
+- `ipad/App` 有本機圖庫、匯入、編輯器、觸控手勢、全尺寸輸出和模擬器檢查。`ipad/Engine` 放置 C 介面和型別轉換。`ipad/package.py` 僅複製明列的 Swift、橋接、render.cpp、geometry.cpp 和共用標頭。打包產物、測試影像及個人資料不進 Git。
+- `core/filmprint.hpp` 在既有基本顯影後及 HSL 與曲線前處理負片和相紙。密度顆粒依畫面位置產生。光暈在 `core/effects.hpp` 讀取左右上下的亮度，隨來源大小調整半徑。未啟用時保持 0.21.0 路徑。未變更沖印的 Ubuntu 配方保留 13 或 14，改過沖印參數才寫 15，顯影流程仍為 11。
+- `ipad/ModelChecks.swift`、`ipad/Tests/PhotoIO/main.swift` 可以在 Linux 或 macOS 以 swiftc 單獨編譯。CMake 的 ipad_engine 測試會重編與 iPad 相同的 C++ 子集，不連結第三方解碼器。GitHub 的 iPad editor 工作另以 Apple SDK 型別檢查、裝置和模擬器建置及模擬器啟動場景驗證。最終測試狀態請參照對應提交的工作記錄。
+- 影像、配方和暫存輸出依相片與批次分隔。切回格點時，若縮圖仍未落盤會另重建。色彩與亮度遮罩保存建立時的取樣，避免全尺寸輸出重新取樣造成選取漂移。
 
 ## 0.21.0 · 2027-01-02 · Ubuntu 預覽版
 

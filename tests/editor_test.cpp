@@ -191,6 +191,46 @@ int main() {
     ui.step(-1); ui.step(-1); ui.go(0);
     require(ui.photo.edits==stable,"parametric undo");
     auto settle=[&]{while(ui.view.dirty) g_main_context_iteration(nullptr,TRUE);};
+    ui.go(12);
+    resize(850,520); settle();
+    int print_width=gtk_widget_get_width(ui.canvas);
+    auto unprinted=ui.view.after.pixels;
+    require(!gtk_widget_get_visible(ui.print_controls) && !ui.photo.edits.film_print,"print off by default");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.print_toggle),TRUE);
+    resize(850,520); settle();
+    require(gtk_widget_get_mapped(ui.print_controls) && gtk_widget_get_width(ui.canvas)==print_width &&
+            gtk_widget_get_width(ui.print_controls)<=gtk_widget_get_width(ui.profile_scroll) &&
+            gtk_widget_get_height(ui.profile_scroll)>=44,"compact print panel clipped or shifted image");
+    require(ui.view.after.pixels!=unprinted,"print did not change the image");
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.print_stock),1);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.print_paper),0);
+    const float trial[]={.75f,-.25f,36,42};
+    for(size_t i=0;i<ui.print_sliders.size();i++)
+        gtk_range_set_value(GTK_RANGE(ui.print_sliders[i].scale),trial[i]);
+    g_signal_emit_by_name(ui.film_cards[1],"clicked");
+    auto printed=stable;
+    printed.look=dd::Look::portra400;
+    printed.film_print=true; printed.film_stock=1; printed.film_paper=0;
+    printed.film_ev=.75f; printed.paper_ev=-.25f; printed.film_grain=36; printed.film_halo=42;
+    require(ui.photo.edits==printed,"film print settings lost when selecting stock");
+    require(std::string(gtk_label_get_text(GTK_LABEL(ui.profile_caption)))=="暖調人像 400 · 沖印",
+            "print missing from profile summary");
+    ui.temporary(-1);
+    require(ui.view.temporary && !ui.view.temporary->film_print && ui.view.temporary->look==dd::Look::neutral,
+            "hold must bypass print and profile");
+    ui.clear_hold();
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.print_expand),FALSE);
+    require(!gtk_widget_get_visible(ui.print_controls) && ui.photo.edits==printed,"collapse disabled print");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.print_toggle),FALSE);
+    ui.step(-1);
+    require(ui.photo.edits==printed && gtk_widget_get_visible(ui.print_controls) &&
+            gtk_check_button_get_active(GTK_CHECK_BUTTON(ui.print_toggle)),"undo print bypass");
+    while(ui.pos) ui.step(-1);
+    settle();
+    require(ui.photo.edits==stable && ui.view.after.pixels==unprinted &&
+            ui.print_sliders[1].current==stable.paper_ev && !gtk_widget_get_visible(ui.print_controls),
+            "print undo changed original pixels or left stale controls");
+    ui.go(0); resize(1360,860);
     settle();
     auto before_looks=ui.view.after.pixels;
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.day_mode),TRUE);

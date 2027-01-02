@@ -30,9 +30,16 @@ struct RecipeLock {
 };
 
 namespace {
-constexpr int recipe_version=14,latest_process=11;
+constexpr int recipe_version=15,latest_process=11;
 // Keep the read and write schemas together. Unknown and incomplete records are
 // rejected before the editor can replace them with a partially restored recipe.
+template<class Field> void print_fields(dd::Edits& e, Field field) {
+    field("film_print",e.film_print,0,1);
+    field("film_stock",e.film_stock,0,1); field("film_paper",e.film_paper,0,1);
+    field("film_ev",e.film_ev,-2,2); field("paper_ev",e.paper_ev,-1,1);
+    field("film_grain",e.film_grain,0,100); field("film_halo",e.film_halo,0,100);
+}
+
 void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
     auto field=[&](const std::string& name, auto& value, double low, double high) {
         GError* err=nullptr;
@@ -201,6 +208,9 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
     field("flip_x",g.flip_x,0,1); field("flip_y",g.flip_y,0,1);
     field("constrain",g.constrain,0,1);
     field("optics",g.optics,0,1);
+    if(version<15) return;
+    print_fields(e,field);
+    if(e.film_print && e.process<11) throw std::runtime_error("底片沖印需要新版顯影");
 }
 dd::Edits read_settings(const fs::path& path) {
     dd::Edits edits;
@@ -229,6 +239,10 @@ bool save_camera_default(const Session& s) {
     KeyFile f(g_key_file_new(),g_key_file_unref);
     g_key_file_set_integer(f.get(),"default","profile",int(s.edits.look));
     g_key_file_set_double(f.get(),"default","amount",s.edits.look_amount);
+    auto copy=s.edits;
+    print_fields(copy,[&](const char* key,auto value,double,double){
+        g_key_file_set_double(f.get(),"default",key,double(value));
+    });
     return g_key_file_save_to_file(f.get(),path.c_str(),nullptr);
 }
 
@@ -270,6 +284,19 @@ Session open_photo(const fs::path& path, const Session* current) {
             double amount=g_key_file_get_double(f.get(),"default","amount",nullptr);
             if(profile>=0 && profile<=dd::last_look && amount>=0 && amount<=200) {
                 s.baseline.look=dd::Look(profile); s.baseline.look_amount=amount;
+                // Older camera defaults contain just the profile and amount.
+                bool complete=true;
+                dd::Edits print;
+                print_fields(print,[&](const char* key,auto& value,double low,double high) {
+                    GError* error=nullptr;
+                    double v=g_key_file_get_double(f.get(),"default",key,&error);
+                    if(error || !std::isfinite(v) || v<low || v>high ||
+                       (std::is_integral_v<std::remove_reference_t<decltype(value)>> && std::trunc(v)!=v))
+                        complete=false;
+                    else value=v;
+                    g_clear_error(&error);
+                });
+                if(complete) s.baseline.copy_print(print);
             }
         }
     }
@@ -302,7 +329,7 @@ static bool write_edits(const Session& photo,const PresetOptions* options) {
     KeyFile data(g_key_file_new(), g_key_file_unref);
     auto edits=photo.edits;
     // Keep recipes that do not use film profiles readable by 0.13–0.18.
-    int version=int(edits.look)>2?recipe_version:13;
+    int version=edits.print_settings()!=dd::Edits{}.print_settings()?15:(int(edits.look)>2?14:13);
     g_key_file_set_integer(data.get(),"edit","version",version);
     try { recipe_fields(data.get(),edits,version,false); }
     catch(const std::exception&) { return false; }
@@ -508,7 +535,7 @@ dd::Edits preset_result(const dd::Edits& src,dd::Edits dst,int sections,float am
     using P=PresetOptions;
     if(!std::isfinite(amount) || amount<0 || amount>100) throw std::runtime_error("總量需介於 0 至 100");
     if(!amount) return dst;
-    if((sections&P::color) && int(src.look)>2 && dst.process<11)
+    if((sections&P::color) && (int(src.look)>2 || src.film_print) && dst.process<11)
         throw std::runtime_error("底片描述檔需要先升級顯影");
     // Preserve the target's development process, local edits, lens calibration
     // and geometry at every amount, including 100%.
@@ -537,7 +564,7 @@ dd::Edits preset_result(const dd::Edits& src,dd::Edits dst,int sections,float am
                 dst.look_amount=src.look_amount*t;
             } else dst.look_amount*=1-t;
         }
-        if(t>=.5f) dst.monochrome=src.monochrome;
+        if(t>=.5f) { dst.monochrome=src.monochrome; dst.copy_print(src); }
         for(size_t i=0;i<src.hsl.size();++i) {
             auto& a=dst.hsl[i]; auto b=src.hsl[i];
             mix(a.hue,b.hue); mix(a.saturation,b.saturation); mix(a.luminance,b.luminance);
