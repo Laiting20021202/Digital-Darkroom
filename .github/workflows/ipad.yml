@@ -21,7 +21,13 @@ jobs:
         run: swiftc ipad/App/Models.swift ipad/ModelChecks.swift -o /tmp/model-checks && /tmp/model-checks
       - name: Verify streaming output
         run: swiftc -O ipad/App/PhotoIOStream.swift ipad/Tests/PhotoIO/main.swift -o /tmp/io-checks && /tmp/io-checks
-      - name: Assemble and validate the app playground
+      - name: Type-check native code against iPadOS
         run: |
           xcodebuild -version
-          bash ipad/test-apple.sh
+          bash ipad/test-apple.sh check
+      - name: Build unsigned iPad app for arm64
+        run: bash ipad/test-apple.sh device
+      - name: Build app for Simulator
+        run: bash ipad/test-apple.sh simulator
+      - name: Launch iPad, edit a fixture, reopen and export
+        run: bash ipad/test-apple.sh launch

@@ -2,25 +2,37 @@
 # Run from the checkout on a Mac with Xcode and an iOS simulator runtime.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-python3 ipad/package.py
+phase="${1:-all}"
+case "$phase" in
+    all) work="$(mktemp -d)" ;;
+    check|device|simulator|launch) work="${RUNNER_TEMP:?}/darkroom-checks"; mkdir -p "$work" ;;
+    *) exit 2 ;;
+esac
+if [[ "$phase" == check || "$phase" == all ]]; then python3 ipad/package.py; fi
 cd build/iPad/DigitalDarkroom.swiftpm
-work="$(mktemp -d)"
 cleanup() {
     if [[ -n "${udid:-}" ]]; then
         xcrun simctl shutdown "$udid" 2>/dev/null || :
         xcrun simctl delete "$udid" || :
     fi
-    rm -rf "$work"
+    if [[ "$phase" == all ]]; then rm -rf "$work"; fi
 }
 trap cleanup EXIT
+if [[ "$phase" == check || "$phase" == all ]]; then
 # Fail early on missing iPhoneOS API and C bridge changes.
 echo 'module DarkroomCore { header "Darkroom.h" export * }' > "$work/module.modulemap"
 cp Engine/include/Darkroom.h "$work"
 xcrun --sdk iphoneos swiftc -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios17.0 -swift-version 5 -I "$work" -typecheck -whole-module-optimization App/*.swift
 echo "DDCHECK iPadOS type check passed"
+fi
+if [[ "$phase" == device || "$phase" == all ]]; then
 xcodebuild -scheme DigitalDarkroom -destination 'generic/platform=iOS' -derivedDataPath "$work/device" CODE_SIGNING_ALLOWED=NO -quiet build
 echo "DDCHECK arm64 device build passed"
+fi
+if [[ "$phase" == simulator || "$phase" == all ]]; then
 xcodebuild -scheme DigitalDarkroom -destination 'generic/platform=iOS Simulator' -derivedDataPath "$work/simulator" CODE_SIGNING_ALLOWED=NO -quiet build
+fi
+if [[ "$phase" != launch && "$phase" != all ]]; then exit 0; fi
 app="$(find "$work/simulator/Build/Products" -name DigitalDarkroom.app -type d | head -1)"
 test -n "$app"
 platform="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys;print([x["identifier"] for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and ".iOS-" in x["identifier"]][-1])')"
