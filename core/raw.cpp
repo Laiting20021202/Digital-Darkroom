@@ -126,10 +126,7 @@ struct RawSource {
     }
 };
 
-Image open_raw(const std::filesystem::path& path) {
-    // The decoder alone can exceed the stack size of a mobile worker thread.
-    auto raw = std::make_unique<LibRaw>();
-    check(raw->open_file(path.string().c_str()));
+static Image unpack_raw(const std::unique_ptr<LibRaw>& raw) {
     auto& d = raw->imgdata;
     const auto& s = d.sizes;
     const auto& id = d.idata;
@@ -192,6 +189,24 @@ Image open_raw(const std::filesystem::path& path) {
         m.gps=std::abs(m.latitude)<=90 && std::abs(m.longitude)<=180;
     }
     return {s.flip&4 ? h:w,s.flip&4 ? w:h,{},std::move(source),std::move(camera),false,std::move(m)};
+}
+
+Image open_raw(const std::filesystem::path& path) {
+    // The decoder alone can exceed the stack size of a mobile worker thread.
+    auto raw = std::make_unique<LibRaw>();
+    check(raw->open_file(path.string().c_str()));
+    return unpack_raw(raw);
+}
+
+Image open_raw_buffer(void* bytes, std::size_t size) {
+    if (!bytes || !size) throw std::invalid_argument("RAW 檔案為空");
+    auto raw = std::make_unique<LibRaw>();
+#ifdef __EMSCRIPTEN__
+    // Cap decoder allocations independently of the worker's total Wasm heap.
+    raw->imgdata.rawparams.max_raw_memory_mb = 384;
+#endif
+    check(raw->open_buffer(bytes, size));
+    return unpack_raw(raw);
 }
 
 namespace {

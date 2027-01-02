@@ -194,6 +194,7 @@ HdrHistogram hdr_histogram(const Image& small,const Edits& e);
 void copy_original(const std::filesystem::path& source,const std::filesystem::path& dest);
 Image load_raw(const std::filesystem::path& path);
 Image open_raw(const std::filesystem::path& path);
+Image open_raw_buffer(void* bytes, std::size_t size);
 Image raw_preview(const Image& image,int longest_edge,bool v3,bool recover=false);
 std::array<float,3> sample_linear(const Image& image,int x,int y,bool v3);
 Image load_jpeg(const std::filesystem::path& path,bool wide=true);

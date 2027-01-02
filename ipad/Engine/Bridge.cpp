@@ -12,11 +12,14 @@
 #include <string_view>
 #include <type_traits>
 
+#ifndef __EMSCRIPTEN__
 // Apple has already demosaiced and oriented the input. The shared renderer
 // links this sensor-tile path, but a decoded DDPhoto never has an Image::raw.
 void dd::read_raw_block(const Image&, bool, int, int, int, int, float*, bool) {
     throw std::logic_error("Unexpected sensor tile in a decoded image");
 }
+
+#endif
 
 struct DDPhoto { dd::Image image; };
 struct DDRecipe { dd::Edits edits; std::vector<dd::Guide> guides; };
@@ -108,6 +111,9 @@ std::array<float,3> sample(const dd::Image& image, double u, double v) {
     require(u>=0 && u<=1 && v>=0 && v<=1);
     int x=std::min(image.width-1,int(u*image.width));
     int y=std::min(image.height-1,int(v*image.height));
+#ifdef __EMSCRIPTEN__
+    if (image.raw) return dd::sample_linear(image,x,y,true);
+#endif
     auto p=&image.rgb[3*(y*image.width+x)];
     return {p[0],p[1],p[2]};
 }

@@ -1,0 +1,46 @@
+name: Offline darkroom
+on:
+  push:
+    branches: [main, codex/offline-pwa]
+    paths: ['web/**', 'core/**', 'ipad/Engine/**', '.github/workflows/pwa.yml']
+  pull_request:
+    paths: ['web/**', 'core/**', 'ipad/Engine/**', '.github/workflows/pwa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build C++ engine and offline assets
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y liblcms2-dev libjpeg-dev libtiff-dev libpng-dev python3-venv
+          git clone --depth 1 --branch 4.0.15 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          cd "$RUNNER_TEMP/emsdk"
+          test "$(git rev-parse HEAD)" = 389a68bc35dcff7ebae4614e1615099dafda00d1
+          ./emsdk install 4.0.15
+          ./emsdk activate 4.0.15
+          source ./emsdk_env.sh
+          cd "$GITHUB_WORKSPACE"
+          bash web/build.sh
+      - name: Check offline RAW, editing and exports in Chromium and WebKit
+        run: |
+          python3 -m venv "$RUNNER_TEMP/qa"
+          source "$RUNNER_TEMP/qa/bin/activate"
+          python -m pip install playwright numpy Pillow tifffile
+          python -m playwright install --with-deps chromium webkit
+          python -m http.server 8765 --bind 127.0.0.1 --directory build &
+          server=$!
+          trap 'kill "$server"' EXIT
+          python web/tests/pwa.py
+          (cd build/web && zip -qr ../DigitalDarkroom-PWA.zip .)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: build/DigitalDarkroom-PWA.zip
+          archive: false
+          if-no-files-found: error

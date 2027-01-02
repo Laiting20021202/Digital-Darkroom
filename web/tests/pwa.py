@@ -1,0 +1,239 @@
+"""Run with python web/tests/pwa.py URL after serving the PWA under a subpath.
+Requires playwright, numpy, Pillow and tifffile. Only generated photos are used.
+"""
+
+import argparse
+import io
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import numpy as np
+import tifffile
+from PIL import Image, ImageCms
+from playwright.sync_api import sync_playwright
+
+
+def fixtures(folder):
+    # Odd dimensions, larger than the interactive preview to detect downscaled exports.
+    png = folder / '梯度.png'
+    y, x = np.ogrid[:1231, :2017]
+    pixels = np.empty((1231, 2017, 3), np.uint8)
+    pixels[:, :, 0] = 34 + x // 11
+    pixels[:, :, 1] = 8 + y // 6
+    pixels[:, :, 2] = 24 + (x + y) // 16
+    Image.fromarray(pixels).save(png)
+
+    # A no-thumbnail Bayer DNG. Orientation 6 rotates bright lower rows to the left.
+    dng = folder / 'rotation.dng'
+    bayer = np.full((128, 192), 500, np.uint16)
+    bayer[64:] = 2050
+    bayer[::2, ::2] //= 2
+    bayer[1::2, 1::2] = bayer[1::2, 1::2] * 3 // 4
+    matrix = [324045, -153710, -49853, -96927, 187600, 4156, 5564, -20403, 105720]
+    tags = [(274, 'H', 1, 6, False), (271, 's', 0, 'Darkroom', False),
+            (272, 's', 0, 'Test', False), (50708, 's', 0, 'Darkroom Test', False),
+            (50706, 'B', 4, (1, 4, 0, 0), False), (33421, 'H', 2, (2, 2), False),
+            (33422, 'B', 4, (0, 1, 1, 2), False), (50717, 'I', 1, 4096, False),
+            (50721, '2i', 9, [v for m in matrix for v in (m, 100000)], False),
+            (50728, '2I', 3, (1, 2, 1, 1, 3, 4), False), (50778, 'H', 1, 21, False)]
+    tifffile.imwrite(dng, bayer, photometric=32803, extratags=tags, metadata=None)
+    return png, dng
+
+
+# Read the actual displayed pixels rather than internal state or a fixture snapshot.
+PROBE = """() => {
+  const image = document.querySelector('#image')
+  if (!image?.clientWidth || !image.width || !image.height) return null
+  const tile = document.createElement('canvas')
+  tile.width = 19; tile.height = 13
+  const c = tile.getContext('2d')
+  c.drawImage(image, 0, 0, tile.width, tile.height)
+  const a = c.getImageData(0, 0, tile.width, tile.height).data
+  return a[3] ? Array.from(a).join(',') : null
+}"""
+
+
+def wait_until(page, expression, accept=bool):
+    # wait_for_function uses eval, which production CSP disallows.
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        value = page.evaluate(expression)
+        if accept(value):
+            return value
+        page.wait_for_timeout(75)
+    raise AssertionError(f'Timed out waiting for {expression[:60]}')
+
+
+def wait_image(page, old=None, want=None):
+    return wait_until(page, PROBE, lambda value: value and value != old and (not want or value == want))
+
+
+def launch(page, url):
+    page.goto(url)
+    wait_until(page, '!!navigator.serviceWorker?.controller')
+    info = page.evaluate("""async () => {
+      const link = document.querySelector('link[rel=manifest]').href
+      const m = await (await fetch(link)).json()
+      return [m.display, new URL(m.start_url, link).href, navigator.serviceWorker.controller.scriptURL]
+    }""")
+    assert info[0] == 'standalone' and info[1].startswith(url) and info[2].startswith(url), info
+
+
+def export(page, folder, fmt, space):
+    page.tap('#export')
+    page.select_option('#format', fmt)
+    if space is not None:
+        page.select_option('#space', str(space))
+    page.tap('#saveExport')
+    page.wait_for_selector('#download[href^="blob:"]')
+    with page.expect_download() as download:
+        page.tap('#download')
+    path = folder / ('out-' + download.value.suggested_filename)
+    download.value.save_as(path)
+    if page.locator('#exportDialog').is_visible():
+        page.tap('#exportDialog .dismiss')
+    return path
+
+
+def check_jpeg(path, size, color):
+    with Image.open(path) as img:
+        assert img.format == 'JPEG' and img.size == size, (img.format, img.size)
+        icc = ImageCms.getProfileName(ImageCms.getOpenProfile(io.BytesIO(img.info['icc_profile'])))
+        assert color.lower() in icc.lower(), icc
+        return np.asarray(img).astype(float)
+
+
+def fit(page, width, height):
+    page.set_viewport_size({'width': width, 'height': height})
+    page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+    for selector in ('#image', '#controls', '#export'):
+        box = page.locator(selector).bounding_box()
+        assert box and box['width'] > 1 and box['height'] > 1, (selector, box)
+        assert -.5 <= box['x'] <= width - box['width'] + .5, (selector, box)
+        assert -.5 <= box['y'] <= height - box['height'] + .5, (selector, box)
+
+
+def exercise(ctx, url, folder):
+    png, dng = fixtures(folder)
+    page = ctx.new_page()
+    launch(page, url)
+    page.wait_for_selector('#import:enabled')
+    page.set_input_files('#files', png)
+    wait_until(page, "document.getElementById('filename').textContent.includes('梯度') && document.getElementById('image').width===1440")
+    start = wait_image(page)
+    fit(page, 390, 844)
+    fit(page, 740, 415)
+    fit(page, 820, 1180)
+    fit(page, 1180, 820)
+    before = page.locator('#image').bounding_box()
+    page.locator('.dc-link', has_text='描述檔').tap()
+    assert page.locator('.dc-stock').count() == 20
+    page.get_by_role('button', name='暖調人像 400', exact=True).tap()
+    toned = wait_image(page, old=start)
+    page.get_by_role('switch', name='Film Print · 底片沖印').tap()
+    printed = wait_image(page, old=toned)
+    page.tap('#undo')
+    wait_image(page, want=toned)
+    page.tap('#redo')
+    wait_image(page, want=printed)
+    assert before == page.locator('#image').bounding_box(), 'image shifted while editing'
+
+    page.select_option('.dc-heading select', 'mask')
+    page.get_by_role('button', name='筆刷', exact=True).tap()
+    x = before['x'] + before['width'] / 2
+    y = before['y'] + before['height'] / 2
+    page.mouse.move(x - 28, y)
+    page.mouse.down()
+    page.mouse.move(x + 28, y, steps=8)
+    page.mouse.up()
+    # More strokes can arrive while a Film Print render is still in flight.
+    for n in range(1, 10):
+        u = before['x'] + n * before['width'] / 10
+        v = before['y'] + before['height'] * .75
+        page.mouse.move(u, v - 12)
+        page.mouse.down()
+        page.mouse.move(u, v + 12, steps=3)
+        page.mouse.up()
+    wait_until(page, '''document.querySelectorAll('select[aria-label="遮色片元件"] option').length === 10''')
+    slider = page.locator('#controls input[data-key=exposure]')
+    slider.scroll_into_view_if_needed()
+    box = slider.bounding_box()
+    page.touchscreen.tap(box['x'] + box['width'] * .72, box['y'] + box['height'] / 2)
+    result = wait_image(page, old=printed)
+    a, b = (np.fromstring(v, dtype=int, sep=',').reshape(13, 19, 4) for v in (printed, result))
+    assert np.all(a[0] == b[0]) and b[6, 9, 1] > a[6, 9, 1], 'brush must change only the painted region'
+    page.close()
+
+    ctx.set_offline(True)
+    page = ctx.new_page()
+    launch(page, url)
+    wait_image(page, want=result)
+    jpg = export(page, folder, 'jpeg', 2)
+    rgb = check_jpeg(jpg, (2017, 1231), 'Adobe')
+    assert rgb[615, 1008, 1] > rgb[615, 700, 1] + 5, 'brush disappeared from full-res export'
+    # Filling the JPEG destination repeatedly must not drop bytes at 64 KiB boundaries.
+    # A truncated entropy segment can still decode with plausible size and ICC.
+    assert jpg.stat().st_size > 2 * 65536
+    tiff = tifffile.imread(export(page, folder, 'tiff16', 2))
+    delta = np.abs(rgb[::4, ::4] - tiff[::4, ::4] / 257)
+    assert delta.mean() < 2 and np.quantile(delta, .99) < 8, (delta.mean(), delta.max())
+    page.set_input_files('#files', dng)
+    wait_until(page, "document.querySelector('#image').width===128 && document.querySelector('#image').height===192")
+    wait_image(page, old=result)
+    jpg = export(page, folder, 'jpeg', 0)
+    raw = check_jpeg(jpg, (128, 192), 'sRGB')
+    assert raw[96, 32].mean() > raw[96, 96].mean() + 30, 'wrong DNG orientation or tonal separation'
+    for fmt, dtype in [('tiff16', np.uint16), ('tiff32', np.float32)]:
+        path = export(page, folder, fmt, 1)
+        with tifffile.TiffFile(path) as tiff:
+            data = tiff.asarray()
+            assert data.shape == (192, 128, 3) and data.dtype == dtype, (data.shape, data.dtype)
+            assert data[96, 32].mean() > data[96, 96].mean() and np.isfinite(data).all()
+            icc = ImageCms.getProfileName(ImageCms.getOpenProfile(io.BytesIO(tiff.pages[0].tags[34675].value)))
+            assert 'Display P3' in icc and ('Linear' in icc) == (dtype == np.float32), icc
+            if dtype == np.float32:
+                # Match known, normalized Bayer values in linear green, away from the seam.
+                np.testing.assert_allclose(data[96, [32, 96], 1], np.array([2050, 500]) / 4096, atol=.002)
+    original = dng.read_bytes()
+    assert export(page, folder, 'original', None).read_bytes() == original
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('url', nargs='?', default='http://127.0.0.1:8765/web/')
+    parser.add_argument('--browsers', nargs='+', choices=('chromium', 'webkit'), default=['chromium', 'webkit'])
+    parser.add_argument('--chrome', action='store_true', help='Use system Chrome in place of bundled Chromium')
+    args = parser.parse_args()
+    url = args.url.rstrip('/') + '/'
+    with sync_playwright() as pw:
+        for name in args.browsers:
+            options = {'args': ['--disable-gpu']} if name == 'chromium' else {}
+            if args.chrome and name == 'chromium':
+                options['channel'] = 'chrome'
+            with tempfile.TemporaryDirectory() as folder:
+                # Origin-private file storage in WebKit needs a regular profile.
+                ctx = getattr(pw, name).launch_persistent_context(
+                    str(Path(folder) / 'profile'), is_mobile=True, has_touch=True,
+                    viewport={'width': 1180, 'height': 820}, accept_downloads=True, **options)
+                errors = []
+                ctx.on('weberror', lambda e: errors.append(str(e.error)))
+                ctx.on('request', lambda r: errors.append(r.url) if urlsplit(r.url).scheme in ('http', 'https') and
+                       (not r.url.startswith(url) or r.method != 'GET') else None)
+                try:
+                    exercise(ctx, url, Path(folder))
+                    assert not errors, errors
+                    print(name, ctx.browser.version, 'PASS')
+                except Exception:
+                    print(name, ctx.browser.version, 'errors:', errors)
+                    for page in ctx.pages:
+                        print('status:', page.locator('#status').all_text_contents())
+                    raise
+                finally:
+                    ctx.close()
+
+
+if __name__ == '__main__':
+    main()
