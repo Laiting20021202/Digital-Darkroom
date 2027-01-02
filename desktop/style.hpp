@@ -175,7 +175,20 @@ window.darkroom { background: #121416; color: #edf0f2; font: 14px "Noto Sans CJK
 .darkroom .edited { padding: 2px; background: rgba(14,18,22,.94); color: #fff; border: 1px solid rgba(255,255,255,.52); border-radius: 5px; }
 .darkroom .welcome { font-size: 20px; font-weight: 600; }
 .darkroom separator { background: #4a5157; }
-.darkroom .foot button { min-height: 19px; padding: 4px 9px; font-size: 12px; }
+.darkroom .foot button { min-height: 19px; padding: 4px 8px; font-size: 12px; }
+.darkroom .foot .frame-tools {
+  border: 1px solid rgba(255,255,255,.13); border-top-color: rgba(255,255,255,.22); border-radius: 16px;
+  background: linear-gradient(to bottom, rgba(255,255,255,.08), rgba(255,255,255,.03));
+}
+.darkroom .foot .frame-tools button { padding: 3px 8px; background: transparent; border-color: transparent; box-shadow: none; }
+.darkroom .foot .frame-tools button:hover { background: rgba(255,255,255,.1); }
+.darkroom .foot .frame-tools button:checked { background: #294c42; color: #b7f9e4; border-color: #528779; }
+.darkroom .foot .frame-tools separator { margin: 6px 0; }
+.darkroom .foot.narrow { padding-left: 5px; padding-right: 5px; }
+.darkroom .foot.narrow button { padding-left: 5px; padding-right: 5px; }
+.darkroom .foot.narrow .frame-tools button { padding-left: 5px; padding-right: 5px; }
+.darkroom .group.condensed { padding-top: 5px; padding-bottom: 5px; }
+.darkroom .group.condensed button.compact { padding: 2px 5px; }
 .darkroom .look-tabs button {
   border: none; border-bottom: 2px solid #373c40; border-radius: 0; box-shadow: none;
   padding: 3px 6px 6px; color: #abb5bb; background: transparent;

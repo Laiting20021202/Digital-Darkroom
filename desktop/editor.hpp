@@ -2,7 +2,7 @@
 
 #include "style.hpp"
 #include "preview.hpp"
-#include "glass.hpp"
+#include "view.hpp"
 #include "color.hpp"
 #include "adjust.hpp"
 #include "local_panel.hpp"
@@ -127,6 +127,7 @@ struct Editor {
     fs::path destination;
     std::optional<dd::Format> format;
 
+    #include "compact.inc"
     #include "workspace.inc"
     #include "organize.inc"
     #include "multiselect.inc"
@@ -161,6 +162,9 @@ struct Editor {
     void sync_buttons() {
         bool has=photo.original.width>0, ready=has&&!busy&&!view.cropping&&!gtk_widget_get_visible(grid);
         gtk_widget_set_sensitive(open,!busy&&!view.cropping);
+        gtk_widget_set_sensitive(view_actions,ready);
+        for(auto* action:{prev_light,prev_all})
+            gtk_widget_set_sensitive(action,previous_settings.has_value() && !audition_edits);
         gtk_widget_set_sensitive(catalog,!busy&&!view.cropping);
         gtk_widget_set_visible(stop_batch,batch_job.valid() || selection_job.valid());
         gtk_widget_set_sensitive(grid,!busy);
@@ -172,7 +176,7 @@ struct Editor {
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(wb),picker==3);
         color.set_target(picker==3?-1:picker);
         gtk_widget_set_visible(tabs,!view.cropping);
-        gtk_widget_set_visible(tools,has && !reviewing);
+        gtk_widget_set_visible(tools,has && !reviewing && !gtk_widget_get_visible(stop_batch));
         gtk_widget_set_visible(wb_done,picker==3);
         gtk_widget_set_sensitive(wb_done,wb_draft.has_value());
         gtk_widget_set_sensitive(rating_bar,ready);
@@ -213,8 +217,11 @@ struct Editor {
         const auto& geometry=view.cropping ? crop_result():photo.edits.geometry;
         auto size=dd::output_size(photo.original,geometry);
         static constexpr const char* kinds[]={"RAW","JPEG","PNG","TIFF"};
-        text(info,std::string(kinds[int(photo.original.input)])+"    "+std::to_string(size.width)+
-                   " × "+std::to_string(size.height)+(photo.edits.hdr?"    ·    HDR → SDR":"    ·    sRGB"));
+        auto pixels=std::to_string(size.width)+" × "+std::to_string(size.height);
+        full_info=std::string(kinds[int(photo.original.input)])+"    "+pixels+
+                  (photo.edits.hdr?"    ·    HDR → SDR":"    ·    sRGB");
+        text(info,compact_width?pixels:full_info);
+        gtk_widget_set_tooltip_text(info,full_info.c_str());
     }
 
     void stop_preview() {
@@ -301,7 +308,7 @@ struct Editor {
             if(unsaved) notify("無法儲存編輯紀錄，請檢查磁碟空間與權限",true);
         }
         if(photo.original.width) film.mark(current,photo);
-        text(status,unsaved?"編輯尚未儲存":photo.original.width?"本機編輯":"");
+        refresh_status();
         return !unsaved;
     }
 
@@ -336,7 +343,7 @@ struct Editor {
             e.save_timer=0; e.persist();
             return G_SOURCE_REMOVE;
         },this);
-        text(status,"儲存中…");
+        refresh_status();
         refresh(index>=0);
         if(tab==7) presets.enter_looks();
     }
@@ -958,15 +965,21 @@ struct Editor {
         auto* section=histogram=box(panel,11,true);
         gtk_widget_add_css_class(section,"group");
         auto* top=box(section,6);
+        histogram_expand=add(top,gtk_toggle_button_new(),"compact");
+        gtk_accessible_update_property(GTK_ACCESSIBLE(histogram_expand),GTK_ACCESSIBLE_PROPERTY_LABEL,"色階分佈圖",-1);
+        g_signal_connect(histogram_expand,"toggled",G_CALLBACK(+[](GtkToggleButton*,Editor* e){
+            e->refresh_histogram();
+        }),this);
         label(top,"色階分佈圖","heading",true);
         hist_label=label(top,"RGB","smallcaps");
         chart=add(section,gtk_drawing_area_new(),"chart");
         gtk_widget_set_size_request(chart,-1,92);
+        refresh_histogram();
         gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(chart),
             [](GtkDrawingArea*,cairo_t* cr,int w,int h,gpointer p){
                 static_cast<Editor*>(p)->draw_histogram(cr,w,h);
             },this,nullptr);
-        clip=button(top,nullptr,"剪裁","J　標記暗部藍、亮部紅、同時達界紫",G_CALLBACK(+[](GtkButton*,Editor* e){
+        clip=button(top,nullptr,"剪裁警示","J　標記暗部藍、亮部紅、同時達界紫",G_CALLBACK(+[](GtkButton*,Editor* e){
             e->view.clipping=!e->view.clipping; e->refresh();
         }),this,"number",true);
         upgrade=button(panel,nullptr,"升級顯影","套用新版顯影，保留舊設定備份，可復原",G_CALLBACK(+[](GtkButton*,Editor* e){
@@ -1168,23 +1181,7 @@ struct Editor {
                 e.view.draw(cr,w,h,e.photo,e.chart,scale,true);
                 if(e.local_active()) e.local.draw(cr,e.photo,e.view);
                 if(e.view.cropping) e.draw_guides(cr);
-                draw_tool_glass(cr,e.canvas,e.tools,e.view);
             },this,nullptr);
-        tools=box(nullptr,2);
-        gtk_widget_add_css_class(tools,"glass-tools");
-        gtk_widget_set_halign(tools,GTK_ALIGN_CENTER);
-        gtk_widget_set_valign(tools,GTK_ALIGN_END);
-        gtk_overlay_add_overlay(GTK_OVERLAY(overlay),tools);
-        crop_button=button(tools,"edit-cut-symbolic","裁切","裁切與拉直  C",G_CALLBACK(+[](GtkButton*,Editor* e){
-            e->toggle_crop(true);
-        }),this,nullptr,true);
-        add(tools,gtk_separator_new(GTK_ORIENTATION_VERTICAL));
-        button(tools,"object-rotate-left-symbolic",nullptr,"向左旋轉  Ctrl+[",G_CALLBACK(+[](GtkButton*,Editor* e){
-            e->rotate(-1);
-        }),this);
-        button(tools,"object-rotate-right-symbolic",nullptr,"向右旋轉  Ctrl+]",G_CALLBACK(+[](GtkButton*,Editor* e){
-            e->rotate(1);
-        }),this);
         welcome=box(nullptr,13,true);
         gtk_widget_set_halign(welcome,GTK_ALIGN_CENTER);
         gtk_widget_set_valign(welcome,GTK_ALIGN_CENTER);
@@ -1209,7 +1206,7 @@ struct Editor {
         gtk_overlay_add_overlay(GTK_OVERLAY(overlay),message);
 
         build_review();
-        auto* bar=box(column,5);
+        auto* bar=footer=box(column,4);
         button(bar,"view-grid-symbolic",nullptr,"格點　G",G_CALLBACK(+[](GtkButton*,Editor* e){e->grid_mode(true);}),this,"flat");
         gtk_widget_add_css_class(bar,"foot");
         film_button=button(bar,"view-list-symbolic",nullptr,"顯示或隱藏底片顯示窗格  /",
@@ -1217,9 +1214,23 @@ struct Editor {
         previous=button(bar,"go-previous-symbolic",nullptr,"上一張  ←",
             G_CALLBACK(+[](GtkButton*,Editor* e){e->select(e->film.neighbor(e->requested,-1));}),this,"flat");
         count=label(bar,"","caption");
+        gtk_label_set_ellipsize(GTK_LABEL(count),PANGO_ELLIPSIZE_MIDDLE);
         next=button(bar,"go-next-symbolic",nullptr,"下一張  →",
             G_CALLBACK(+[](GtkButton*,Editor* e){e->select(e->film.neighbor(e->requested,1));}),this,"flat");
+        tools=box(bar,1);
+        gtk_widget_add_css_class(tools,"frame-tools");
+        crop_button=button(tools,"edit-cut-symbolic","裁切","裁切與拉直  C",G_CALLBACK(+[](GtkButton*,Editor* e){
+            e->toggle_crop(true);
+        }),this,nullptr,true);
+        add(tools,gtk_separator_new(GTK_ORIENTATION_VERTICAL));
+        rotate_left=button(tools,"object-rotate-left-symbolic",nullptr,"向左旋轉  Ctrl+[",G_CALLBACK(+[](GtkButton*,Editor* e){
+            e->rotate(-1);
+        }),this);
+        rotate_right=button(tools,"object-rotate-right-symbolic",nullptr,"向右旋轉  Ctrl+]",G_CALLBACK(+[](GtkButton*,Editor* e){
+            e->rotate(1);
+        }),this);
         info=label(bar,"","muted");
+        gtk_widget_set_margin_start(info,6);
         gtk_label_set_ellipsize(GTK_LABEL(info),PANGO_ELLIPSIZE_END);
         spinner=add(bar,gtk_spinner_new());
         stop_batch=button(bar,nullptr,"停止批次","完成這張後停止",G_CALLBACK(+[](GtkButton*,Editor* e){
@@ -1401,10 +1412,24 @@ struct Editor {
         g_object_unref(css);
         header();
         auto* body=workspace=box(nullptr);
-        gtk_window_set_child(GTK_WINDOW(window),body);
+        auto* layer=gtk_overlay_new();
+        gtk_window_set_child(GTK_WINDOW(window),layer);
+        gtk_overlay_set_child(GTK_OVERLAY(layer),body);
+        // GTK can hide the entire title bar when fullscreen.
+        auto* leave=box(nullptr);
+        gtk_widget_set_halign(leave,GTK_ALIGN_START);
+        gtk_widget_set_valign(leave,GTK_ALIGN_START);
+        gtk_widget_add_css_class(leave,"glass-tools");
+        auto* exit_full=button(leave,"view-restore-symbolic",nullptr,"離開全螢幕",G_CALLBACK(+[](GtkButton*,Editor* e){
+            e->fullscreen();
+        }),this);
+        gtk_widget_set_size_request(exit_full,40,40);
+        gtk_overlay_add_overlay(GTK_OVERLAY(layer),leave);
+        g_object_bind_property(window,"fullscreened",leave,"visible",G_BINDING_SYNC_CREATE);
         stage(body);
         sidebar(body);
         build_grid(body);
+        watch_window_size();
         library.reload();
         update_filter();
         auto* tracking=gtk_event_controller_legacy_new();
@@ -1486,10 +1511,7 @@ struct Editor {
             else if(shift && !ctrl && key==GDK_KEY_e) e->open_delivery();
             else if(ctrl && !shift && key==GDK_KEY_s) e->deliver(dd::Format::jpeg);
             else if(!ctrl && key==GDK_KEY_g) e->grid_mode(true);
-            else if(!ctrl && key==GDK_KEY_f) {
-                if(gtk_window_is_fullscreen(GTK_WINDOW(e->window))) gtk_window_unfullscreen(GTK_WINDOW(e->window));
-                else gtk_window_fullscreen(GTK_WINDOW(e->window));
-            }
+            else if(!ctrl && key==GDK_KEY_f) e->fullscreen();
             else if(!ctrl && key==GDK_KEY_e) e->go(0);
             else if(!ctrl && key==GDK_KEY_m) e->go(5);
             else if(!ctrl && key==GDK_KEY_h) e->go(11);
@@ -1500,7 +1522,7 @@ struct Editor {
             else if(key==GDK_KEY_i) e->cycle_info();
             else if(!ctrl && key==GDK_KEY_numbersign) { if(e->held) e->clear_hold(); else e->temporary(-1); }
             else if(ctrl && !e->legacy_keys && key==GDK_KEY_0)
-                gtk_widget_set_visible(e->histogram,!gtk_widget_get_visible(e->histogram));
+                e->toggle_histogram();
             else if(ctrl && !e->legacy_keys && key>=GDK_KEY_1 && key<=GDK_KEY_5) {
                 constexpr auto panels=std::to_array<int>({0,9,6,4,10}); e->go(panels[key-GDK_KEY_1]);
             }

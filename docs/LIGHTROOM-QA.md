@@ -2,6 +2,12 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.18.0 · 2027-01-02 · Ubuntu 預覽版
+
+Ubuntu 15/15、DEB 通過。獨立測試者以 e2c284d6 在 Xvfb/Cairo 的 850×520、1360×860 全程用指標點按、拖曳及捲動。裁切、旋轉、縮放、左手編輯、展收色階圖和首列風格均通過。自然增強 60→92 長按比較、套用及換片後套用先前光色通過。格點 B 至 D 連選正好三張，清除及全選通過。未接觸實體觸控螢幕，無視窗管理員的 Xvfb 未驗全螢幕切換。
+
+三 RAW、三 JPEG、三 PNG 共 320 次切換，來源雜湊相符，程序峰值 320.70 MiB，後十輪每次回同一張的 RSS 為 234.57–234.77 MiB。此為一般切圖測試。
+
 ## 0.17.0 · 2027-01-02 · Ubuntu 預覽版
 
 Ubuntu 15/15、DEB 通過。測試者實測 0134c183，Sony 先手調對比 +22，總量 60→0→100→0、取消、重開、套用、復原及擋下試看中匯出皆正確。Nikon 初版陰影增加 28、自然飽和度增加 4，收斂後分別增加 11、0。

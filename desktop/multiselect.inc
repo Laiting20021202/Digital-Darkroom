@@ -42,11 +42,15 @@ void select_visible(bool on) {
 }
 void pick_controls(GtkWidget* head) {
     select_toggle=button(head,nullptr,"選取","長按縮圖或按住 Ctrl 點選",G_CALLBACK(+[](GtkButton*,Editor* e){
-        e->chosen.clear(); e->anchor=size_t(-1); e->refresh_selection();
+        e->chosen.clear(); e->anchor=size_t(-1);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(e->range_mode),FALSE);
+        e->refresh_selection();
     }),this,"compact",true);
     selection_bar=box(grid,5);
     gtk_widget_set_visible(selection_bar,FALSE);
     selection_count=label(selection_bar,"","caption",true);
+    range_mode=add(selection_bar,gtk_toggle_button_new_with_label("連選"),"compact");
+    gtk_widget_set_tooltip_text(range_mode,"點選起點，再點終點選取整段相片");
     button(selection_bar,nullptr,"全選","選取全部篩選結果",G_CALLBACK(+[](GtkButton*,Editor* e){e->select_visible(true);}),this,"compact");
     button(selection_bar,nullptr,"清除","取消選取",G_CALLBACK(+[](GtkButton*,Editor* e){e->select_visible(false);}),this,"compact");
     button(selection_bar,nullptr,"加入相簿","加入目前的相簿",G_CALLBACK(+[](GtkButton*,Editor* e){

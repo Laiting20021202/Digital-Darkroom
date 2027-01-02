@@ -55,6 +55,40 @@ int main() {
         g_signal_emit_by_name(ui.keys,"key-pressed",k,0,mods,&done);
         return bool(done);
     };
+    auto resize=[&](int w,int h) {
+        gtk_window_set_default_size(GTK_WINDOW(ui.window),w,h);
+        for(int i=0;i<95;++i) {
+            while(g_main_context_iteration(nullptr,FALSE)) {}
+            g_usleep(1500);
+        }
+    };
+    require(gtk_widget_is_ancestor(ui.tools,ui.footer),"crop controls cover image");
+    resize(850,520);
+    require(ui.compact_width && ui.compact_height && !gtk_widget_get_visible(ui.chart),"narrow layout");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.histogram_expand),TRUE);
+    require(gtk_widget_get_visible(ui.chart),"expand small histogram");
+    g_signal_emit_by_name(ui.show_graph,"clicked");
+    require(!gtk_widget_get_visible(ui.histogram),"touch hide histogram");
+    resize(1360,860);
+    require(!ui.compact_width && !ui.compact_height && !gtk_widget_get_visible(ui.histogram),"manual visibility survives resizing");
+    g_signal_emit_by_name(ui.show_graph,"clicked");
+    g_signal_emit_by_name(ui.show_info,"clicked");
+    require(gtk_widget_get_visible(ui.info_overlay),"touch show info");
+    ui.cycle_info(); ui.cycle_info(); ui.cycle_info();
+    g_signal_emit_by_name(ui.review_action,"clicked");
+    require(ui.reviewing,"touch review");
+    ui.rate_mode(false);
+    ui.grid_mode(true);
+    g_signal_emit_by_name(ui.select_toggle,"clicked");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.range_mode),TRUE);
+    for(int index:{0,2}) {
+        auto* child=gtk_flow_box_get_child_at_index(GTK_FLOW_BOX(ui.flow),index);
+        g_signal_emit_by_name(gtk_flow_box_child_get_child(child),"clicked");
+    }
+    require(ui.chosen.size()==3,"touch range select");
+    g_signal_emit_by_name(ui.select_toggle,"clicked");
+    require(ui.chosen.empty() && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui.range_mode)),"range selection ended");
+    ui.grid_mode(false);
     key(GDK_KEY_1);
     require(ui.library.mark(a).stars==1 && !ui.view.zoom,"iOS 1 means rate");
     key(GDK_KEY_2,GDK_CONTROL_MASK);

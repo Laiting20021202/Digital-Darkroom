@@ -18,7 +18,7 @@ void refresh_info() {
     std::string stars=std::to_string(m.stars)+" ★    "+(m.flag>0?"已挑選":m.flag<0?"已拒絕":"未標註");
     text(rating_text,stars);
     text(info_overlay,info_mode==1?gtk_label_get_text(GTK_LABEL(file)):
-        info_mode==2?gtk_label_get_text(GTK_LABEL(info)):stars);
+        info_mode==2?full_info:stars);
     gtk_widget_set_visible(info_overlay,info_mode!=0);
 }
 void cycle_info() {info_mode=(info_mode+1)%4; refresh_info();}
@@ -77,7 +77,7 @@ void fill_grid() {
             if(g_object_steal_data(G_OBJECT(b),"long-picked")) return;
             auto flags=GPOINTER_TO_UINT(g_object_steal_data(G_OBJECT(b),"press-flags"));
             if(e->selecting() || (flags&(GDK_CONTROL_MASK|GDK_SHIFT_MASK))) {
-                e->toggle_pick(i,flags&GDK_SHIFT_MASK); return;
+                e->toggle_pick(i,(flags&GDK_SHIFT_MASK) || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(e->range_mode))); return;
             }
             e->grid_mode(false); e->select(i);
         }),this);
@@ -197,17 +197,56 @@ void finish_wb(bool apply) {
     if(apply && draft) edit(*draft);
     notify(""); refresh();
 }
+GtkWidget *show_graph{}, *show_info{}, *review_action{}, *prev_light{}, *prev_all{}, *range_mode{}, *view_actions{};
+void fullscreen() {
+    if(gtk_window_is_fullscreen(GTK_WINDOW(window))) gtk_window_unfullscreen(GTK_WINDOW(window));
+    else gtk_window_fullscreen(GTK_WINDOW(window));
+}
 void shortcut_menu(GtkWidget* bar) {
     workspace_options=add(bar,gtk_menu_button_new(),"compact");
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(workspace_options),"open-menu-symbolic");
-    gtk_widget_set_tooltip_text(workspace_options,"檢視選項與鍵盤快速鍵");
+    gtk_widget_set_tooltip_text(workspace_options,"檢視、外觀與先前調整");
     auto* pop=gtk_popover_new();
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(workspace_options),pop);
     auto* col=box(nullptr,7,true); gtk_popover_set_child(GTK_POPOVER(pop),col);
     label(col,"檢視選項","heading");
-    button(col,nullptr,"格點　G","格點",G_CALLBACK(+[](GtkButton*,Editor* e){
+    auto row=[&](GtkWidget* parent) {
+        auto* r=box(parent,7);
+        gtk_box_set_homogeneous(GTK_BOX(r),TRUE);
+        return r;
+    };
+    auto* line=row(col);
+    button(line,nullptr,"格點 / 編輯","切換相片瀏覽方式",G_CALLBACK(+[](GtkButton*,Editor* e){
         gtk_menu_button_popdown(GTK_MENU_BUTTON(e->workspace_options));
         e->grid_mode(!gtk_widget_get_visible(e->grid));
+    }),this);
+    button(line,nullptr,"全螢幕","進入或離開全螢幕",G_CALLBACK(+[](GtkButton*,Editor* e){
+        gtk_menu_button_popdown(GTK_MENU_BUTTON(e->workspace_options));
+        e->fullscreen();
+    }),this);
+    auto* actions=view_actions=box(col,7,true);
+    line=row(actions);
+    review_action=button(line,nullptr,"資訊與評等","切換評等模式",G_CALLBACK(+[](GtkButton*,Editor* e){
+        gtk_menu_button_popdown(GTK_MENU_BUTTON(e->workspace_options));
+        e->rate_mode(!e->reviewing);
+    }),this);
+    show_info=button(line,nullptr,"相片資訊","循環顯示檔名、尺寸、星等或隱藏",G_CALLBACK(+[](GtkButton*,Editor* e){
+        gtk_menu_button_popdown(GTK_MENU_BUTTON(e->workspace_options));
+        e->cycle_info();
+    }),this);
+    show_graph=button(actions,nullptr,"顯示 / 隱藏色階分佈圖","切換色階分佈圖",G_CALLBACK(+[](GtkButton*,Editor* e){
+        gtk_menu_button_popdown(GTK_MENU_BUTTON(e->workspace_options));
+        e->toggle_histogram();
+    }),this);
+    label(actions,"套用先前相片的調整","heading");
+    line=row(actions);
+    prev_light=button(line,nullptr,"光色與效果","保留目前構圖與遮色片",G_CALLBACK(+[](GtkButton*,Editor* e){
+        gtk_menu_button_popdown(GTK_MENU_BUTTON(e->workspace_options));
+        e->apply_previous(false);
+    }),this);
+    prev_all=button(line,nullptr,"全部編輯","含裁切、光學及遮色片",G_CALLBACK(+[](GtkButton*,Editor* e){
+        gtk_menu_button_popdown(GTK_MENU_BUTTON(e->workspace_options));
+        e->apply_previous(true);
     }),this);
     auto* left=add(col,gtk_check_button_new_with_label("左手編輯"));
     g_signal_connect(left,"toggled",G_CALLBACK(+[](GtkCheckButton* w,Editor* e){
@@ -216,5 +255,4 @@ void shortcut_menu(GtkWidget* bar) {
     }),this);
     auto* old=add(col,gtk_check_button_new_with_label("使用 v0.7 鍵位（0／1 縮放、R 裁切）"));
     g_signal_connect(old,"toggled",G_CALLBACK(+[](GtkCheckButton* w,Editor* e){e->legacy_keys=gtk_check_button_get_active(w);}),this);
-    label(col,"0–5  評等　P / U / X  旗標\nR  資訊與評等　I  資訊覆疊\nE  編輯　C  裁切　F  全螢幕\nM  遮色片　H  移除　Shift+P  預設集\nCtrl+0  色階分佈圖　Ctrl+1–5  編輯面板\nShift+E  匯出為　長按相片  調整前","caption");
 }

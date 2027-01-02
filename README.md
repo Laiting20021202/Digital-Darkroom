@@ -2,7 +2,7 @@
 
 [![Build and test](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml/badge.svg)](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml)
 
-**0.17.0 · Ubuntu 預覽版**。本機多張 RAW、JPEG、PNG 和 TIFF 匯入、無損編輯與全尺寸輸出。顯影、裁切、調色與匯出全程可用 CPU，桌面預設使用 Cairo。執行時不需要登入、網路或遠端運算。介面使用繁體中文，沒有上傳照片的功能。
+**0.18.0 · Ubuntu 預覽版**。本機多張 RAW、JPEG、PNG 和 TIFF 匯入、無損編輯與全尺寸輸出。顯影、裁切、調色與匯出全程可用 CPU，桌面預設使用 Cairo。執行時不需要登入、網路或遠端運算。介面使用繁體中文，沒有上傳照片的功能。
 
 ### 0.8.0 使用方式
 
@@ -39,6 +39,10 @@ Shift+E 開「匯出為」。底部固定提供 JPEG、TIFF 16 和 HDR TIFF 32�
 ### 0.17.0 使用方式
 
 打開「光線 → 自然增強」，拖動總量，按住主圖比較。點「套用」保留結果或「取消」返回原編輯。套用後可在光線和顏色面板繼續細調。
+
+### 0.18.0 使用方式
+
+底欄可裁切和旋轉。右上角「☰」切換全螢幕、色階分佈圖、資訊、評等、左手編輯，或套用前一張的調整。格點點「選取」，點第一張、開啟「連選」、點最後一張。
 
 ## 在 Ubuntu 開始使用
 
