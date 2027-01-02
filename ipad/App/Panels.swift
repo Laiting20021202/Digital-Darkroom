@@ -148,7 +148,7 @@ struct EditorPanels: View {
         if trial == "natural" {
             trialControls("自然增強")
         } else {
-            launch(.profile, subtitle: FilmLibrary.name(Int(recipe["look"])))
+            launch(.profile, subtitle: FilmLibrary.name(Int(recipe["look"])) + (recipe["film_print"] == 1 ? " · 沖印" : ""))
             HStack {
                 run("自動", "auto").frame(maxWidth: .infinity)
                 Button("自然增強") { begin("natural") }.frame(maxWidth: .infinity, minHeight: 44)

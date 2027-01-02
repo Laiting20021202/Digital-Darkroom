@@ -65,6 +65,7 @@ private func histogram(_ image: CGImage) -> [Double] {
     var opening: Task<Void,Never>?
     private var lastChange: (String, Date)?
     private var displayingID: UUID?
+    private var thumbnailPending = false
     var index: Int? { catalog.photos.firstIndex { $0.id == current } }
     var photo: Photograph? { index.map { catalog.photos[$0] } }
     var targets: [Photograph] {
@@ -121,6 +122,10 @@ private func histogram(_ image: CGImage) -> [Double] {
     func showGrid() {
         trial = nil; comparing = false; tool = ""
         opening?.cancel(); renderTask?.cancel()
+        if thumbnailPending, let photo {
+            regenerate([photo])
+            thumbnailPending = false
+        }
         save(); selected = []; grid = true
         image = nil; engine = nil; bins = []
     }
@@ -146,6 +151,7 @@ private func histogram(_ image: CGImage) -> [Double] {
                 try await Task.sleep(for:.milliseconds(450))
                 if let data = Self.thumb(frame) {
                     try data.write(to:thumbnail,options:.atomic)
+                    thumbnailPending = false
                     revision += 1
                 }
             } catch { if !Task.isCancelled { message = error.localizedDescription } }
@@ -177,6 +183,7 @@ private func histogram(_ image: CGImage) -> [Double] {
         guard let index else { return }
         if !new.masks.indices.contains(selectedMask) { selectedMask = -1 }
         recipe = new; trial = nil
+        thumbnailPending = true
         catalog.photos[index].recipe = new
         scheduleSave(); render()
     }
@@ -250,11 +257,11 @@ private func histogram(_ image: CGImage) -> [Double] {
                     let photo = try await Task.detached {
                         let scoped = source.startAccessingSecurityScopedResource()
                         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-                        let name = source.lastPathComponent == ".dd-preview.jpg" ? "photo.jpg" : source.lastPathComponent
+                        let name = source.lastPathComponent
                         var item = Photograph(id:UUID(),name:name,info:"")
                         let dest = item.url(in:root)
                         let fs = FileManager.default
-                        try fs.createDirectory(at:item.folder(in:root),withIntermediateDirectories:true)
+                        try fs.createDirectory(at:dest.deletingLastPathComponent(),withIntermediateDirectories:true)
                         do {
                             guard try source.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]).isRegularFile == true,
                                   try source.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink != true

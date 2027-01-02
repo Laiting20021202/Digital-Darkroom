@@ -18,7 +18,6 @@ echo 'module DarkroomCore { header "Darkroom.h" export * }' > "$work/module.modu
 cp Engine/include/Darkroom.h "$work"
 xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.0 -swift-version 5 -I "$work" -typecheck App/*.swift
 echo "DDCHECK iPadOS type check passed"
-[[ -f App/DarkroomApp.swift ]] || exit 0
 xcodebuild -scheme DigitalDarkroom -destination 'generic/platform=iOS' -derivedDataPath "$work/device" CODE_SIGNING_ALLOWED=NO -quiet build
 echo "DDCHECK arm64 device build passed"
 xcodebuild -scheme DigitalDarkroom -destination 'generic/platform=iOS Simulator' -derivedDataPath "$work/simulator" CODE_SIGNING_ALLOWED=NO -quiet build

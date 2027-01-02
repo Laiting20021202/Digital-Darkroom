@@ -176,6 +176,12 @@ final class Engine: @unchecked Sendable {
         position(recipe, x: x, y: y, toOutput: true)
     }
 
+    func sample(x: Double, y: Double) -> [Double] {
+        var rgb = [Float](repeating: 0, count: 3)
+        guard dd_sample(photo, x, y, &rgb) != 0 else { return [] }
+        return rgb.map { Double($0) }
+    }
+
     func band(_ recipe: Recipe, x: Double, y: Double) -> Int {
         (try? withSettings(recipe) { Int(dd_band(photo, $0, x, y)) }) ?? -1
     }

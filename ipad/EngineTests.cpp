@@ -67,6 +67,22 @@ int main() {
     }
     check(dd_load(p,src.data(),0,10) && dd_load(p,src.data()+40*w,10,h-10),"decode strips");
     check(!dd_load(p,src.data(),-1,1) && !dd_load(p,src.data(),0,h+1),"input bounds");
+    // The swatch picked on a downsized preview may differ from the original
+    // pixel at the same location. Full-size export must retain that swatch.
+    float sampled[3];
+    check(dd_sample(p,.75,.5,sampled) && !dd_sample(p,-1,0,sampled),"source sampling");
+    for (int kind : {5,6}) {
+        Fields range{{"kind",kind},{"x",0},{"y",0},{"exposure",1},{"range",.1},
+                     {"sample.0",sampled[0]},{"sample.1",sampled[1]},{"sample.2",sampled[2]}};
+        auto selected=recipe({});
+        check(dd_mask(p,selected.get(),0,&range,read,nullptr,0),"restore sampled mask");
+        dd::Edits reference;
+        reference.process=11;
+        auto& mask=reference.locals.emplace_back();
+        mask.kind=dd::LocalKind(kind); mask.exposure=1; mask.range=.1f;
+        mask.sample={sampled[0],sampled[1],sampled[2]};
+        checkRender(p,selected.get(),image,reference);
+    }
     check(!recipe({{"look",23}}) && !recipe({{"film_ev",2.1}}) &&
           !recipe({{"exposure",NAN}}) && !recipe({{"splits.1",90}}),"reject invalid settings");
     dd::Edits e;

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -188,8 +189,12 @@ int dd_mask(const DDPhoto *p,DDRecipe *r,int child,void *ctx,DDRead read,const f
         get("sx",m.source.x,0,1); get("sy",m.source.y,0,1);
         get("radius",m.radius,.0001,1); get("feather",m.feather,0,1);
         get("flow",m.flow,0,1); get("angle",m.angle,-180,180); get("range",m.range,.0001,1);
-        if (m.kind==dd::LocalKind::color || m.kind==dd::LocalKind::luminance)
+        if (m.kind==dd::LocalKind::color || m.kind==dd::LocalKind::luminance) {
+            // New masks persist the preview swatch. Older records only have
+            // the location, so sample the source for their missing channels.
             m.sample=sample(p->image,m.a.x,m.a.y);
+            for (int i=0;i<3;++i) get("sample."+std::to_string(i),m.sample[i],-65504,65504);
+        }
         m.path=points(xy,count,512);
         if (child) {
             auto patch=[](const dd::MaskPart& v) {
@@ -229,6 +234,14 @@ int dd_position(const DDPhoto *p,const DDRecipe *r,int toOutput,double x,double 
     return checked([&]{
         auto xy=position(p->image,r->edits.geometry,toOutput,x,y);
         *u=xy[0]; *v=xy[1];
+    });
+}
+
+int dd_sample(const DDPhoto *p,double x,double y,float *rgb) {
+    if (!p || !rgb) return 0;
+    return checked([&]{
+        auto color=sample(p->image,x,y);
+        std::copy(color.begin(),color.end(),rgb);
     });
 }
 
@@ -315,6 +328,11 @@ int dd_encode(const float *rgba,int pixels,int space,float ceiling,int bits,void
     return checked([&]{
         // D65 matrices derived from the primaries in core/codecs.cpp.
         // Using channel differences preserves exact neutral values.
+        auto *dst=static_cast<uint8_t*>(out);
+        auto emit=[&](auto value) {
+            std::memcpy(dst,&value,sizeof(value));
+            dst+=sizeof(value);
+        };
         for (int i=0;i<pixels;i++,rgba+=4) {
             float r=rgba[0]-rgba[1], b=rgba[2]-rgba[1], g=rgba[1];
             dd::tone::RGB c{rgba[0],g,rgba[2]};
@@ -323,16 +341,13 @@ int dd_encode(const float *rgba,int pixels,int space,float ceiling,int bits,void
             c=dd::tone::destination(c,dd::Space(space),bits==32?ceiling:1.f);
             for (float v : {c.r,c.g,c.b}) {
                 if (bits==32) {
-                    *static_cast<float*>(out)=v; out=static_cast<float*>(out)+1;
+                    emit(v);
                 } else {
                     v=dd::tone::unit(v);
                     double y=space==2 ? std::pow(v,256./563.) :
                         (v<=.0031308f ? 12.92*v : 1.055*std::pow(v,1./2.4)-.055);
-                    if (bits==16) {
-                        *static_cast<uint16_t*>(out)=uint16_t(y*65535+.5); out=static_cast<uint16_t*>(out)+1;
-                    } else {
-                        *static_cast<uint8_t*>(out)=uint8_t(y*255+.5); out=static_cast<uint8_t*>(out)+1;
-                    }
+                    if (bits==16) emit(uint16_t(y*65535+.5));
+                    else emit(uint8_t(y*255+.5));
                 }
             }
         }

@@ -15,7 +15,7 @@ for path in [*sorted((base / 'App').glob('*.swift')), base / 'Engine/Bridge.cpp'
 for path in [core / 'geometry.cpp', core / 'render.cpp', *sorted(core.glob('*.hpp'))]:
     files[Path('Engine/core') / path.name] = path
 assert all(p.is_file() for p in files.values())
-assert (base / "App/Studio.swift").is_file()
+assert (base / "App/DarkroomApp.swift").is_file()
 for dest, src in files.items():
     result = package / dest
     result.parent.mkdir(parents=True, exist_ok=True)

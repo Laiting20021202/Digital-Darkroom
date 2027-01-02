@@ -25,6 +25,8 @@ int dd_mask(const DDPhoto *photo, DDRecipe *recipe, int child, void *context, DD
 int dd_size(const DDPhoto *photo, const DDRecipe *recipe, int *width, int *height);
 int dd_position(const DDPhoto *photo, const DDRecipe *recipe, int toOutput,
                 double x, double y, double *u, double *v);
+// Normalized, uncropped coordinates. Returns three linear source channels.
+int dd_sample(const DDPhoto *photo, double x, double y, float *rgb);
 int dd_band(const DDPhoto *photo, const DDRecipe *recipe, double x, double y);
 int dd_adjust(const DDPhoto *photo, const DDRecipe *recipe, const char *action,
               double amount, double x, double y, void *context, DDWrite write);

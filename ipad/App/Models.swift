@@ -71,7 +71,7 @@ struct Photograph: Codable, Identifiable, Equatable {
     var recipe = Recipe()
     var versions: [NamedEdit] = []
     func folder(in root: URL) -> URL { root.appendingPathComponent(id.uuidString, isDirectory:true) }
-    func url(in root: URL) -> URL { folder(in:root).appendingPathComponent(name) }
+    func url(in root: URL) -> URL { folder(in:root).appendingPathComponent("Original",isDirectory:true).appendingPathComponent(name) }
     func thumbnail(in root: URL) -> URL { folder(in:root).appendingPathComponent(".dd-preview.jpg") }
     var displayName: String { title.isEmpty ? name : title }
 }
