@@ -12,9 +12,9 @@
 <title>Digital Darkroom · 數位暗房</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon-192.png"><link rel="apple-touch-icon" href="./icon-180.png">
-<link rel="stylesheet" href="./app.css"><link rel="stylesheet" href="./controls.css">
+<link rel="stylesheet" href="./app.css?v=0.24.2"><link rel="stylesheet" href="./controls.css?v=0.24.2">
 <link rel="preload" as="font" href="./assets/Allura.woff2" type="font/woff2" crossorigin>
-<script type="module" src="./app.js"></script>
+<script type="module" src="./app.js?v=0.24.2"></script>
 </head>
 <body>
 <header id="bar">
@@ -31,6 +31,7 @@
   <button id="options" data-icon="more" aria-label="編輯與設定"></button>
   <button id="export" data-icon="share" aria-label="匯出為" class="primary">匯出</button>
 </header>
+<div id="updateNotice" role="status" hidden><span></span><button>知道了</button></div>
 <main>
   <section id="stage">
     <div id="viewport">

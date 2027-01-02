@@ -255,6 +255,10 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo,compareB
   }
   function drawLight() {
     run(pane,'自動','auto')
+    if(isRaw?.()){
+      const hint=note('亮部復原已關閉。若燈光偏粉紅，點「自動」可開啟復原並重新測光。')
+      refreshers.push(()=>hint.hidden=!!value('recover'))
+    }
     sliders(lights)
     icon(lightLink('曲線',()=>open('curve')),'curve')
     const more=lightLink('進階',()=>{
@@ -267,7 +271,6 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo,compareB
     if(!advanced) return
     if(isRaw?.()) {
       flag('RAW 亮部復原','recover')
-      note('按「自動」會開啟亮部復原。')
     }
     flag('HDR','hdr')
     if (value('hdr')) dial('亮部餘裕（EV）','headroom',1,4,.1)

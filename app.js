@@ -5,6 +5,7 @@ import {rawLimit, readBytes, readFailure} from './codec.js'
 import * as db from './library.js'
 
 const $=id=>document.getElementById(id)
+const release='0.24.2'
 const paths={
   grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   install:'M12 2v12m-5-5 5 5 5-5M3 15v5h18v-5',
@@ -525,6 +526,45 @@ function theme(name){
   document.documentElement.dataset.theme=name
   document.querySelector('meta[name="theme-color"]').content=name==='dark'?'#171719':'#e7e5e2'
 }
+function showUpdateResult(){
+  let info
+  try{
+    info=JSON.parse(sessionStorage.getItem('darkroom-update'))
+    sessionStorage.removeItem('darkroom-update')
+  }catch{return}
+  if(!info)return
+  if(info.version!==release)return notify('目前分頁仍在使用 '+release+' 版，請重新檢查更新。',9000)
+  if(!info.otherEditors)return notify('已開啟 '+release+' 版，請在此分頁編輯。',6500)
+  const notice=$('updateNotice')
+  notice.querySelector('span').textContent='已開啟 '+release+' 版。請先匯出其他暗房分頁中未儲存的作品，再關閉那些分頁，避免舊設定覆寫調整。'
+  notice.hidden=false
+  notice.querySelector('button').onclick=()=>notice.hidden=true
+}
+function offerUpdate(){
+  if(transient.size||!writable)elem('p','請先匯出未儲存的相片，再關閉所有暗房視窗並重新開啟。')
+  else button('更新並重新開啟',()=>location.assign('./update.html'),content,'primary')
+}
+function watchUpdates(r){
+  const sw=navigator.serviceWorker
+  let controller=sw.controller
+  function available(){
+    $('options').classList.add('has-update')
+    $('options').title='有新版本 · 編輯與設定'
+  }
+  sw.addEventListener('controllerchange',()=>{
+    if(controller)available()
+    controller=sw.controller
+  })
+  function check(){
+    const next=r.installing
+    if(r.waiting)available()
+    if(next&&r.active)next.addEventListener('statechange',()=>{
+      if(next.state==='installed')available()
+    })
+  }
+  r.addEventListener('updatefound',check)
+  check()
+}
 async function start(){
   $('install').hidden=!!navigator.standalone||matchMedia('(display-mode: standalone)').matches
   $('install').onclick=showHelp
@@ -533,7 +573,7 @@ async function start(){
   if('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'})
       .then(()=>navigator.serviceWorker.ready)
-      .then(()=>{offline=true;document.body.dataset.offline='ready';if($('offlineStatus'))$('offlineStatus').textContent='離線就緒';$('options').title='離線就緒 · 編輯與設定'})
+      .then(r=>{offline=true;document.body.dataset.offline='ready';if($('offlineStatus'))$('offlineStatus').textContent='離線就緒';$('options').title='離線就緒 · 編輯與設定';watchUpdates(r)})
       .catch(()=>notify('離線檔案尚未下載完成，請檢查網路或儲存空間。',6000))
   }
   const demo=record('demo','蔚藍海岸 · 示範照.webp')
@@ -553,6 +593,7 @@ async function start(){
     notify('無法還原上一張相片。已保留圖庫記錄，請選取其他相片。',6000)
   }
   if(!writable)storageError()
+  else if(current&&(!recent||current.id===recent))showUpdateResult()
 }
 start().catch(error)
 
@@ -632,6 +673,7 @@ function versions(global){
 }
 function showOptions(){
   modal('編輯與設定')
+  if($('options').classList.contains('has-update'))offerUpdate()
   const row=elem('div');row.className='row'
   button('儲存版本',()=>versions(false),row)
   button('我的預設集',()=>versions(true),row)
@@ -656,7 +698,7 @@ function showOptions(){
     theme(v);options.theme=v;setting('options',options);requestPreview()
   })
   button('安裝與離線使用',showHelp)
-  elem('small','Digital Darkroom　0.24.1　·　'+(offline?'離線就緒':'尚未確認離線快取'))
+  elem('small','Digital Darkroom　'+release+'　·　'+(offline?'離線就緒':'尚未確認離線快取'))
 }
 function showHelp(){
   modal('安裝與離線使用')
@@ -671,10 +713,8 @@ function showHelp(){
       const r=await navigator.serviceWorker.getRegistration()
       if(!r)throw new Error()
       await r.update()
-      if(r.waiting||r.installing) {
-        if(transient.has(current?.id)||!writable)elem('p','請先匯出未儲存的相片，再關閉所有暗房視窗並重新開啟。')
-        else button('更新並重新開啟',()=>location.assign('./update.html'),content,'primary')
-      } else elem('p','已完成檢查。')
+      if(r.waiting||r.installing||$('options').classList.contains('has-update'))offerUpdate()
+      else elem('p','已完成檢查。')
     }
     catch{elem('p','目前無法連線。已下載的版本仍可繼續使用。')}
   })
