@@ -136,7 +136,7 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo,compareB
   el(heading,'span',null,'更多')
   const menu=select(heading,'更多編輯工具',Object.entries(tools).map(([key,[name]])=>[key,name]),'light',open)
   const pane = el(host,'div','dc-pane')
-  let baseShown=false
+  let baseShown=false, advanced=false
   let page = 'light', recipe = {}, structure, refreshers, maskCount=0
   let channel=0, node=0, parametric=0, colorMode=0, band=0, grade=0
   let group=0, favorites=Number(pref('stars',0)), amount=100
@@ -146,12 +146,10 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo,compareB
   const masks = () => recipe.masks || []
   const isRepair = k => k===3 || k===4
   const layerIDs = () => masks().flatMap((m,i) => isRepair(m.kind)===(page==='remove') ? [i] : [])
-  const iconLink = (key,title='') => {
-    const b=button(pane,tools[key][0],()=>open(key),'dc-link')
-    icon(b,key)
-    const label = el(b,'small',null,title)
+  const lightLink = (label,click) => {
+    const b=button(pane,label,click,'dc-link')
     el(b,'span','dc-arrow','›').setAttribute('aria-hidden','true')
-    return label
+    return b
   }
   const section = name => el(pane,'h3','dc-subtitle',name)
   const note = text => el(pane,'p','dc-note',text)
@@ -189,6 +187,7 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo,compareB
     if (!Object.hasOwn(tools,key)) return
     page=key
     baseShown=false
+    advanced=false
     node=0
     resetTool()
     pane.scrollTop=0
@@ -255,12 +254,21 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo,compareB
     return box
   }
   function drawLight() {
-    const auto=row()
-    run(auto,'自動','auto')
-    run(auto,'自然增強','natural')
+    run(pane,'自動','auto')
     sliders(lights)
-    iconLink('curve')
-    if(isRaw?.()) flag('RAW 亮部復原','recover')
+    icon(lightLink('曲線',()=>open('curve')),'curve')
+    const more=lightLink('進階',()=>{
+      advanced=!advanced
+      render()
+      if(advanced) pane.querySelector('[aria-expanded]').scrollIntoView({block:'start'})
+    })
+    more.prepend(heading.querySelector('svg').cloneNode(true))
+    more.setAttribute('aria-expanded',advanced)
+    if(!advanced) return
+    if(isRaw?.()) {
+      flag('RAW 亮部復原','recover')
+      note('按「自動」會開啟亮部復原。')
+    }
     flag('HDR','hdr')
     if (value('hdr')) dial('亮部餘裕（EV）','headroom',1,4,.1)
     if(isRaw?.()) {
@@ -277,7 +285,6 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo,compareB
         note(source+' · '+wb)
       } else note(source+' · '+wb+'。開啟自然顯色可選擇 RAW 底色。')
     }
-    for(const k of ['details','optics','crop','mask','remove','styles']) iconLink(k)
   }
   function drawProfiles() {
     const current=el(pane,'div','dc-profile-head'), title=el(current,'strong')

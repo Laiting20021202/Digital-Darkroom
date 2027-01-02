@@ -243,7 +243,9 @@ function rawView(edge,recover) {
 async function handle(job) {
   const {file,recipe={},type,key}=job
   M=await ready
-  const recover=!!(recipe.recover??1)
+  // Auto must measure the same recovered RAW pixels it will display. Keep
+  // the input recipe intact so the returned patch also records undo/redo.
+  const recover=(type==='adjust' && job.action==='auto') || !!(recipe.recover??1)
   const edge=type==='export'?0:type==='detail'?job.edge:1440
   if(!source || key==null || key!==source.key || (!source.raw && edge!==source.edge)) {
     dropSource()

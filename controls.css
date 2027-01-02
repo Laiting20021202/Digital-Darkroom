@@ -52,8 +52,8 @@
   padding:3px 1px; border-bottom:1px solid var(--line);
 }
 .dc-link svg {flex:none}
-.dc-link small {margin-left:auto; font-size:12px; color:var(--muted); font-weight:420; text-align:right}
-.dc-arrow {font:22px/1 system-ui; color:var(--muted); transform:translateY(-1px)}
+.dc-arrow {margin-left:auto; font:22px/1 system-ui; color:var(--muted); transform:translateY(-1px)}
+.dc-link[aria-expanded=true] .dc-arrow {transform:rotate(90deg)}
 .dc-pane .dc-flag {justify-content:space-between}
 .dc-flag i {background:var(--line); width:43px; height:25px; border-radius:20px; flex-shrink:0; padding:3px}
 .dc-flag i::before {content:''; display:block; width:19px; height:19px; border-radius:50%; background:#fff; box-shadow:0 1px 4px #0004; transition:transform .16s}
