@@ -10,13 +10,13 @@ namespace dd::detail {
 using RGB=std::array<float,3>;
 
 template<class Difference>
-inline float raw_gain(float center,int radius,Difference difference) {
+inline float raw_gain(float center,int radius,bool standard,Difference difference) {
     float gain=1;
     auto ramp=[](float x){ x=std::clamp(x,0.f,1.f);return x*x*(3-2*x);};
     // One-pixel detail and broader relief share a luminance gain.
-    // Reject strong edges on both sides and damp sub-noise differences.
     if(center>.001f && center<1.f) {
         float noise=.0018f+.021f*center, range=.018f+.43f*center;
+        float boost=ramp((center-.006f)*20);
         auto band=[&](int r,float strength,float damping) {
             float a=difference(-r,0),b=difference(r,0);
             float u=difference(0,-r),v=difference(0,r);
@@ -24,15 +24,45 @@ inline float raw_gain(float center,int radius,Difference difference) {
             float weight=std::max(0.f,1-energy/(range*range));
             return (a+b+u+v)*weight*weight*(strength*ramp(energy/(6*noise*noise)-.5f)-damping);
         };
-        float boost=ramp((center-.006f)*20);
-        gain+=.25f*(band(1,.55f*boost,.15f)+(boost ? band(radius,.21f*boost,0):0))*
-              ramp((1-center)*3)/(.012f+center);
+        float change;
+        if(!standard || !boost) {
+            change=.25f*(band(1,.55f*boost,.15f)+(boost ? band(radius,.21f*boost,0):0));
+        } else {
+            float fine=.25f*(difference(-1,0)+difference(1,0)+difference(0,-1)+difference(0,1));
+            change=-.15f*fine*(1-ramp(std::abs(fine)/noise-1));
+            // Require structure on both sides. Subtract the central residual
+            // so an isolated noisy pixel cannot count as broad relief.
+            auto ridge=[&](float a,float b) {
+                if(a*b<=0) return 0.f;
+                float d=std::min(std::abs(a),std::abs(b));
+                float signal=std::max(0.f,d-std::abs(fine));
+                float peak=std::max(std::abs(a),std::abs(b));
+                float weight=ramp((d/noise-2.f)*.5f)*(1-ramp(2*peak/range-1));
+                return std::copysign(std::min(signal,.25f*range)*weight,a);
+            };
+            float dx=ridge(difference(-radius,0),difference(radius,0));
+            float dy=ridge(difference(0,-radius),difference(0,radius));
+            float bound=std::max(std::abs(dx),std::abs(dy));
+            change+=boost*.32f*std::clamp(dx+dy,-bound,bound);
+            // Steepen a soft transition along its strongest gradient only
+            // inside the edge. A flat flank or a hard step gets no overshoot.
+            float a=difference(-2,0), b=difference(2,0);
+            float u=difference(0,-2), v=difference(0,2);
+            if(std::abs(u-v)>std::abs(a-b)) { a=u; b=v; }
+            if(a*b<0) {
+                if(a<b) std::swap(a,b);
+                float edge=ramp(((a-b)/noise-4.f)/6.f);
+                change+=boost*edge*std::clamp(.34f*(a+b),-.55f*a,-.55f*b);
+            }
+        }
+        gain+=change*ramp((1-center)*3)/(.012f+center);
     }
     return gain;
 }
 
 struct Filter {
     int raw_radius=0;
+    bool raw_standard=false;
     float color, noise, sharp, radius, mask;
     float texture, range, contrast, chroma_range, smoothness;
 
@@ -60,7 +90,7 @@ struct Filter {
         const float* c=at(0,0);
         const float center=luma(c);
         if(raw_radius) {
-            float gain=raw_gain(center,raw_radius,[&](int i,int j){return center-luma(at(i,j));});
+            float gain=raw_gain(center,raw_radius,raw_standard,[&](int i,int j){return center-luma(at(i,j));});
             if(gain<1) gain=1/(2-gain);
             return {c[0]*gain,c[1]*gain,c[2]*gain};
         }

@@ -140,7 +140,7 @@ void render(const Image& image, const Edits& edits, const Layout& l,
     };
     if(reuse && scene) { finish(scene); return; }
     detail::Filter filter(edits);
-    effects::Filter effects(edits,w,h,raw,!image.tiled()&&!filter.active()?image.rgb.data():nullptr);
+    effects::Filter effects(edits,w,h,raw,!image.tiled()&&!filter.active()?image.rgb.data():nullptr,hdr_output);
     if(image.tiled()) effects.cache_raw_detail(filter);
     const bool resample=edits.geometry.angle || l.radial || l.project.bias ||
         l.sx!=1 || l.sy!=1 || l.tx || l.ty;

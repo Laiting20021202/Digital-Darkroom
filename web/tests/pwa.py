@@ -377,6 +377,30 @@ def check_raw_detail(page, folder):
     assert page.locator('#sourceType').text_content() == 'RAW'
     page.select_option('.dc-heading select', 'profile')
     start = wait_image(page)
+    standard = page.get_by_role('button', name='標準顯色', exact=True)
+    assert standard.get_attribute('aria-pressed') == 'true'
+    page.get_by_role('button', name='中性校正', exact=True).tap()
+    wait_image(page, old=start)
+    page.tap('#undo')
+    wait_image(page, want=start)
+    assert standard.get_attribute('aria-pressed') == 'true'
+    # A zero amount on the Styles page must not disable the Light action.
+    page.select_option('.dc-heading select', 'styles')
+    amount = page.locator('input[data-key=amount]')
+    amount.scroll_into_view_if_needed()
+    box = amount.bounding_box()
+    page.touchscreen.tap(box['x']+1, box['y']+box['height']/2)
+    assert amount.input_value() == '0'
+    page.select_option('.dc-heading select', 'light')
+    natural = page.get_by_role('button', name='自然增強', exact=True)
+    natural.tap()
+    enhanced = wait_image(page, old=start)
+    natural.tap()
+    wait_until(page, "document.querySelector('#status').textContent.includes('沒有額外調整')")
+    assert wait_image(page) == enhanced
+    page.tap('#undo')
+    wait_image(page, want=start)
+    page.select_option('.dc-heading select', 'profile')
     base = page.get_by_role('switch', name='RAW 自然顯色')
     assert base.get_attribute('aria-checked') == 'true'
     base.tap()

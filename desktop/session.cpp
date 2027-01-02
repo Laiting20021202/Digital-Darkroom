@@ -30,7 +30,7 @@ struct RecipeLock {
 };
 
 namespace {
-constexpr int recipe_version=17,latest_process=11;
+constexpr int recipe_version=18,latest_process=11;
 // Keep the read and write schemas together. Unknown and incomplete records are
 // rejected before the editor can replace them with a partially restored recipe.
 template<class Field> void print_fields(dd::Edits& e, Field field) {
@@ -216,6 +216,7 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
         field("camera_match",e.camera_match,0,1);
     }
     if(version>=17) field("highlight_curve",e.highlight_curve,0,1);
+    if(version>=18) field("raw_standard",e.raw_standard,0,1);
 }
 dd::Edits read_settings(const fs::path& path) {
     dd::Edits edits;
@@ -245,6 +246,7 @@ bool save_camera_default(const Session& s) {
     g_key_file_set_integer(f.get(),"default","profile",int(s.edits.look));
     g_key_file_set_double(f.get(),"default","amount",s.edits.look_amount);
     g_key_file_set_boolean(f.get(),"default","camera_match",s.edits.raw_base && s.edits.camera_match);
+    g_key_file_set_boolean(f.get(),"default","raw_standard",s.edits.raw_base && s.edits.raw_standard && !s.edits.camera_match);
     auto copy=s.edits;
     print_fields(copy,[&](const char* key,auto value,double,double){
         g_key_file_set_double(f.get(),"default",key,double(value));
@@ -292,6 +294,9 @@ Session open_photo(const fs::path& path, const Session* current) {
                 s.baseline.look=dd::Look(profile); s.baseline.look_amount=amount;
                 s.baseline.camera_match=s.original.camera.reference.valid &&
                     g_key_file_get_boolean(f.get(),"default","camera_match",nullptr);
+                // Saved camera defaults without this key used neutral rendering.
+                s.baseline.raw_standard=!s.baseline.camera_match &&
+                    g_key_file_get_boolean(f.get(),"default","raw_standard",nullptr);
                 // Older camera defaults contain just the profile and amount.
                 bool complete=true;
                 dd::Edits print;
@@ -342,6 +347,7 @@ static bool write_edits(const Session& photo,const PresetOptions* options) {
     int version=edits.print_settings()!=dd::Edits{}.print_settings()?15:(int(edits.look)>2?14:13);
     if(edits.raw_base || edits.camera_match) version=16;
     if(edits.highlight_curve) version=17;
+    if(edits.raw_standard) version=18;
     g_key_file_set_integer(data.get(),"edit","version",version);
     try { recipe_fields(data.get(),edits,version,false); }
     catch(const std::exception&) { return false; }
@@ -571,6 +577,7 @@ dd::Edits preset_result(const dd::Edits& src,dd::Edits dst,int sections,float am
     if((sections&P::light) && t>=.5f && dst.process>=11) {
         dst.raw_base=src.raw_base;
         dst.camera_match=src.camera_match;
+        dst.raw_standard=src.raw_standard;
         dst.highlight_curve=src.highlight_curve;
     }
     if(sections&P::color) {

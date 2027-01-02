@@ -152,6 +152,7 @@ struct Edits {
     bool raw_base=false;
     bool highlight_curve=false; // v17 RAW light controls, opt in on new edits
     bool camera_match=false;
+    bool raw_standard=false; // v18, SDR rendering independent of the film look
     bool film_print=false;
     int film_stock=0, film_paper=1;
     float film_ev=0, paper_ev=-.15f, film_grain=24, film_halo=25;

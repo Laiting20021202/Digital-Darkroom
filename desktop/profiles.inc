@@ -1,5 +1,7 @@
 static constexpr int current_process=11;
-GtkWidget *profile_choice{}, *profile_page{}, *camera_status{}, *recover{}, *raw_base{}, *camera_match{}, *save_default{}, *profile_fav{};
+GtkWidget *profile_choice{}, *profile_page{}, *camera_status{}, *recover{}, *raw_base{}, *raw_modes{}, *save_default{}, *profile_fav{};
+static constexpr const char* rendering_names[]={"標準顯色","中性校正","機內顯色"};
+std::array<GtkWidget*,3> renderings{};
 ColorSlider look_amount;
 GtkWidget *print_section{}, *print_toggle{}, *print_expand{}, *print_controls{}, *print_stock{}, *print_paper{};
 struct PrintControl {
@@ -130,11 +132,18 @@ void profiles(GtkWidget* parent) {
         if(e->updating) return;
         auto edits=e->photo.edits; edits.raw_base=gtk_check_button_get_active(b); e->edit(edits);
     }),this);
-    camera_match=add(page,gtk_check_button_new_with_label("機內顯色"));
-    g_signal_connect(camera_match,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Editor* e){
-        if(e->updating) return;
-        auto edits=e->photo.edits; edits.camera_match=gtk_check_button_get_active(b); e->edit(edits);
-    }),this);
+    raw_modes=segments(page);
+    auto set_rendering=G_CALLBACK(+[](GtkToggleButton* b,Editor* e){
+        if(e->updating || !gtk_toggle_button_get_active(b)) return;
+        auto edits=e->photo.edits;
+        edits.raw_standard=choice(b)==0;
+        edits.camera_match=choice(b)==2;
+        e->edit(edits);
+    });
+    for(size_t i=0;i<renderings.size();++i) {
+        renderings[i]=selector(raw_modes,rendering_names[i],renderings[0],int(i),set_rendering,this);
+        gtk_widget_set_size_request(renderings[i],-1,44);
+    }
     build_print_controls(page);
     build_film_grid(page);
     recover=add(page,gtk_check_button_new_with_label("重建 RAW 亮部"));
@@ -193,9 +202,12 @@ void refresh_profiles() {
     }
     gtk_check_button_set_active(GTK_CHECK_BUTTON(recover),e.recover);
     gtk_check_button_set_active(GTK_CHECK_BUTTON(raw_base),e.raw_base);
-    gtk_widget_set_visible(raw_base,bool(photo.original.raw) && cam.valid && e.process>=11);
-    gtk_check_button_set_active(GTK_CHECK_BUTTON(camera_match),e.camera_match);
-    gtk_widget_set_visible(camera_match,cam.reference.valid && e.raw_base && !e.hdr);
+    const bool raw=photo.original.raw && cam.valid && e.process>=11;
+    gtk_widget_set_visible(raw_base,raw);
+    gtk_widget_set_visible(raw_modes,raw && e.raw_base && !e.hdr);
+    gtk_widget_set_visible(renderings[2],cam.reference.valid);
+    int mode=e.camera_match ? (cam.reference.valid?2:1) : (e.raw_standard?0:1);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(renderings[mode]),TRUE);
     gtk_widget_set_visible(recover,bool(photo.original.raw));
     gtk_widget_set_sensitive(recover,e.process>=10);
     gtk_widget_set_sensitive(save_default,e.process>=10);
@@ -203,7 +215,7 @@ void refresh_profiles() {
     look_amount.set(e.look_amount,100);
     gtk_widget_set_sensitive(look_amount.row,e.process>=10 && (e.look==dd::Look::color || int(e.look)>=3));
     const char* source=cam.dng_profile==2?"DNG 雙光源矩陣":cam.dng_profile==1?"DNG 單光源矩陣":"相機矩陣";
-    const char* base=!e.raw_base?"":e.camera_match && cam.reference.valid && !e.hdr?"機內顯色 · ":"中性校正 · ";
+    std::string base=!e.raw_base?"":e.hdr?"HDR · ":std::string(rendering_names[mode])+" · ";
     text(camera_status,!photo.original.raw?"已顯影影像 · 相對色溫":cam.model+"  ·  "+base+source+" · "+
         (cam.wb_applied?"已套用白平衡":cam.valid && cam.as_shot?"拍攝白平衡":"估算白平衡"));
 }

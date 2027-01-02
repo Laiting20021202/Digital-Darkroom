@@ -53,7 +53,7 @@ void begin_natural() {
     }
 }
 void build_natural(GtkWidget* head,GtkWidget* light) {
-    natural_button=button(head,nullptr,"自然增強","依目前構圖試調光線與自然飽和度",G_CALLBACK(+[](GtkButton*,Editor* e){
+    natural_button=button(head,nullptr,"自然增強","依構圖試調光線、色彩與 RAW 細節",G_CALLBACK(+[](GtkButton*,Editor* e){
         if(e->natural_goal) e->end_natural(false); else e->begin_natural();
     }),this,"compact",true);
     natural_panel=box(light,4,true);

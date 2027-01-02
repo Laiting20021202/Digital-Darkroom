@@ -2,6 +2,36 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.23.9 · 2027-01-02 · 黃底紅字的明暗分離與柔邊
+
+[Adobe 的描述檔說明](https://blog.adobe.com/en/publish/2018/04/03/april-lightroom-adobe-camera-raw-releases-new-profiles)區分 Adobe Color 的顏色、對比與 Adobe Neutral 的低反差起點。[RAW 預設](https://blog.adobe.com/en/publish/2020/06/16/streamline-edits-with-the-improved-raw-defaults)也包含銳化及降噪。[Texture 說明](https://blog.adobe.com/en/publish/2019/05/14/from-the-acr-team-introducing-the-texture-control)說明不同尺寸的結構需要分開處理。0.23.8 預設中性，舊自然增強會重新讀取調過的畫面、抬陰影並壓亮部，沒有調整紋理和清晰度。在 Sony α7R II 連按四次，顯示亮度中位數從 199 逐次降到 187、176、171、167。
+
+**使用者提供的左右截圖**　以招牌上的 114 個特徵內點配準，暗房至 Lightroom 的縮放比約 0.903。以同位置色塊內部的 8 位元 Y′ 中位數量測，暗房／Lightroom 的紅字為 83／79、黃底 137／159、淺色區 152／183。黃底和紅字相差 54／80。263 組對應橫向剖面的 10% 至 90% 邊緣寬度中位數為 4.55／3.22 截圖像素。兩邊縮放和顯影設定不同，截圖也經壓縮。未實際操作 Lightroom，沒有 DSC02085.ARW 和相同條件的參考匯出，以上只用於定位差異。
+
+**獨立測試者的合成 RAW**　另以 1200 × 800 Bayer DNG 的黃底、紅條及細紋測試。下列數值採 CIELAB 明度，與截圖的 Y′ 單位不同。
+
+| 黃底與紅條的 L* 差 | 0.23.8 | 0.23.9 |
+| --- | ---: | ---: |
+| 初開 | 29.7 | 34.7 |
+| 自然增強 | 27.8 | 36.1 |
+| 自動再自然增強 | 20.4 | 33.8 |
+
+「自然增強」後黃底細紋的明度標準差由 2.26 提高到 3.37。另一組柔邊測試中，一道中暗階過渡寬度由 4.42 收至 3.51 像素，第二輪測得邊緣外溢最多 1 個 8 位元階級。強反差硬邊和夜景另測，不以銳利度單獨決定成敗。
+
+**實拍 RAW 按一次自然增強**　Chromium 輸出縮至 768 × 512，取每個 8 × 8 灰階區塊標準差的平均值衡量局部對比。另將影像與同檔機內 JPEG 縮至 192 × 120、去除四邊各兩像素，再取逐點 ΔE00 中位數。後者只衡量外觀接近程度，受相機風格和構圖誤差影響，不能推論色卡準確度或 Lightroom 相似度。
+
+| 實拍樣本 | 局部對比 0.23.8 → 0.23.9 | 與機內 JPEG 的 ΔE00 中位數 0.23.8 → 0.23.9 |
+| --- | ---: | ---: |
+| Canon 果籃 | 7.68 → 9.28 | 5.46 → 3.34 |
+| Sony α6000 溪谷 | 22.05 → 24.91 | 3.46 → 2.86 |
+| Sony α7R II 黑貓 | 8.71 → 9.56 | 7.57 → 5.23 |
+| Sony α7 III 樹林 | 19.00 → 23.79 | 4.08 → 3.57 |
+| Nikon 極光 | 3.31 → 3.19 | 3.65 → 2.57 |
+
+極光暗處仍比機內偏紅，黑貓照片中的高亮物件仍偏黃。兩版 Linux WebKit 在 DPR 2、248% 下，Sony α7 III 的 1602 × 1972 局部顯影與全尺寸 TIFF16 同位置相比，最大通道差折算均約 0.502 個 8 位元階級。該區相鄰水平像素的 Y′ 絕對差第 90 百分位從 23.44 升到 31.57。此測試確認該視窗取得原圖細節，無法保證所有 iPad 記憶體狀態下的表現。
+
+獨立測試者在 WebKit 390／635 像素寬複驗按鈕高度至少 44 像素、無橫向溢位，另測鍵盤焦點、切換底色、舊機型預設、重按及撤銷。切回中性後測試樣本與舊版初開逐像素相同。WebKit 1280 × 860、DPR 2，Sony α7 III 按自然增強到首次更新畫面三次中位由 0.27 增至 0.73 秒，含操作與輪詢時間。
+
 ## 0.23.8 · 2027-01-02 · 亮窗與沖印後的亮部響應
 
 依 Adobe 的[亮部與白色操作](https://helpx.adobe.com/lightroom/mobile/adjust-light-and-color/adjust-light-in-photos.html)驗證向左壓亮部、向右提亮與獨立白點控制。[Lightroom 自動設定](https://helpx.adobe.com/lightroom/mobile/adjust-light-and-color/apply-auto-settings.html)會一併調整飽和度和自然飽和度。暗房的中性 RAW 保留先校正、再套風格的流程，兩個飽和度歸零。未取得原始 DSC02085.ARW、同圖 Lightroom 匯出或實機 iPad。未直接執行 Lightroom。

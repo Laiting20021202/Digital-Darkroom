@@ -182,6 +182,7 @@ void raw_defaults(const Image& im,Edits& e) {
     const auto& camera=im.camera;
     if(e.process<11 || !camera.valid || e.raw_base) return;
     e.raw_base=true;
+    e.raw_standard=true;
     e.highlight_curve=true;
     // A camera JPEG can include a creative look. Its fitted curves are opt-in.
     e.camera_match=false;
@@ -264,7 +265,10 @@ bool auto_light_color(const Image& im,Edits& e) {
                 const float band=band_mean(880,980,1.f);
                 key=std::min(white,band+.40f);
                 const float lift=.35f+.45f*tone::smooth((.027f-mid)/.018f);
-                limit=std::max(lift,std::log2(.30f/band));
+                // Standard already lifts upper midtones. Keep broad lit
+                // surfaces below its shoulder instead of metering twice.
+                const float diffuse=e.raw_standard && !e.camera_match ? .19f : .30f;
+                limit=std::max(lift,std::log2(diffuse/band));
             }
             ev*=.55f+.45f*tone::smooth((key-.30f)/.55f);
             // Return part of the withheld lift to shadows, not the windows.
@@ -666,13 +670,23 @@ Edits natural_target(const Image& small,const Edits& base) {
     for(const auto& layer:base.locals) if(layer.enabled) parts+=1+layer.parts.size();
     while(edge>16 && parts*edge*edge>262144) edge/=2;
     auto meter=preview(small,edge);
+    const bool raw=small.camera.valid && base.raw_base && base.process>=11 && !base.hdr;
+    Edits probe=base;
+    if(raw) {
+        // Read the calibrated rendition before film or our own adjustments.
+        // This keeps a second tap from opening shadows and closing highlights again.
+        probe.look=Look::neutral;
+        probe.film_print=false;
+        probe.exposure=probe.contrast=probe.shadows=probe.highlights=0;
+        probe.whites=probe.blacks=probe.vibrance=probe.texture=probe.clarity=0;
+    }
     auto [width,height]=output_size(meter,base.geometry);
     using Histogram=std::array<unsigned,256>;
     Histogram light{},peak{},color{};
     std::vector<std::uint16_t> row(3*width);
     unsigned visible=0,warm=0,bright=0;
     for(int y=0;y<height;++y) {
-        render_row(meter,base,y,row.data());
+        render_row(meter,probe,y,row.data());
         for(int x=0;x<width;++x) {
             const auto* p=row.data()+3*x;
             tone::RGB c{p[0]/65535.f,p[1]/65535.f,p[2]/65535.f};
@@ -711,6 +725,28 @@ Edits natural_target(const Image& small,const Edits& base) {
     // modest lift in low-key scenes, but preserve the full backlight correction.
     const float shadowDetail=tone::smooth((dark-.06f)/.10f);
     Edits result=base;
+    if(raw) {
+        // Aim for bounded absolute settings. Keep stronger or opposite manual
+        // choices, in particular the window protection chosen by RAW Auto.
+        auto raise=[](float& value,float goal) {
+            if(value>=0) value=std::max(value,std::round(goal));
+        };
+        const float body=tone::smooth((upper-.18f)/.36f);
+        const float strength=body*(1-.55f*intense);
+        const float room=tone::smooth((.94f-upper)/.26f);
+        if(!base.exposure) result.exposure=.01f*std::round(12*room*daylight*shadows);
+        raise(result.contrast,(7+10*flat)*strength);
+        raise(result.shadows,(4*shadows+5*backlit)*body);
+        raise(result.whites,10*headroom*body);
+        if(result.blacks<=0)
+            result.blacks=std::min(result.blacks,-std::round(8*strength*tone::smooth(quantile(light,n,.02f)/.16f)));
+        raise(result.texture,12*body);
+        raise(result.clarity,(10+10*flat)*body);
+        if(visible && !base.monochrome && base.look!=Look::mono &&
+           !(is_film_mono(base.look) && base.look_amount>=100))
+            raise(result.vibrance,14*strength*tone::smooth(vivid/.08f)*(1-.65f*warm/visible));
+        return result;
+    }
     // Add small, bounded deltas. A pronounced manual choice reduces the
     // automatic contribution instead of being reset to a scene preset.
     auto adjust=[](float& value,float delta) {
@@ -740,7 +776,8 @@ Edits natural_amount(const Edits& base,const Edits& target,float percent) {
     Edits result=base;
     float t=std::clamp(percent,0.f,100.f)*.01f;
     for(auto field:{&Edits::exposure,&Edits::contrast,&Edits::highlights,
-                    &Edits::shadows,&Edits::whites,&Edits::vibrance})
+                    &Edits::shadows,&Edits::whites,&Edits::blacks,&Edits::vibrance,
+                    &Edits::texture,&Edits::clarity})
         result.*field=std::lerp(base.*field,target.*field,t);
     return result;
 }

@@ -36,7 +36,7 @@ inline float smooth(float t) {
 // outside a crop. Every neighbor comes directly from the underlying detail stage.
 class Filter {
     const Edits& e;
-    bool raw_base;
+    bool raw_base, raw_standard;
     const float* direct;
     int w,h,fine,wide;
     float center_x,center_y,inverse_radius2;
@@ -47,8 +47,10 @@ class Filter {
                std::min(0.f,std::max(p[0],p[2])-p[1]);
     }
 public:
-    Filter(const Edits& settings,int width,int height,bool raw=true,const float* linear=nullptr)
-        : e(settings), raw_base(raw && e.raw_base), direct(linear), w(width), h(height),
+    Filter(const Edits& settings,int width,int height,bool raw=true,const float* linear=nullptr,bool hdr_output=false)
+        : e(settings), raw_base(raw && e.raw_base),
+          raw_standard(raw_base && e.process>=11 && e.raw_standard && !e.camera_match && !e.hdr && !hdr_output),
+          direct(linear), w(width), h(height),
           fine(std::clamp((std::max(w,h)+800)/1600,1,5)),
           wide(std::clamp((std::max(w,h)+100)/200,4,32)),
           center_x(.5f*(w-1)),center_y(.5f*(h-1)),
@@ -70,6 +72,7 @@ public:
     void cache_raw_detail(detail::Filter& filter) {
         if(raw_base && !filter.active() && !manual() && e.locals.empty()) {
             filter.raw_radius=wide/2;
+            filter.raw_standard=raw_standard;
             raw_base=false;
         }
     }
@@ -82,7 +85,7 @@ public:
         float gain=1;
         if(raw_base) {
             float center=luma(c);
-            gain=detail::raw_gain(center,wide/2,[&](int i,int j) {
+            gain=detail::raw_gain(center,wide/2,raw_standard,[&](int i,int j) {
                 if(!direct) return center-luma(at(i,j));
                 auto p=direct+3*(std::clamp(y+j,0,h-1)*w+std::clamp(x+i,0,w-1));
                 return center-luma({p[0],p[1],p[2]});

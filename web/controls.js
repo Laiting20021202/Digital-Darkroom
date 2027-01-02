@@ -157,7 +157,7 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
   const section = name => el(pane,'h3','dc-subtitle',name)
   const note = text => el(pane,'p','dc-note',text)
   const row = () => el(pane,'div','dc-row')
-  const run = (parent,label,name) => button(parent,label,() => action(name,{amount:name==='natural'||name.startsWith('style') ? amount : 100}))
+  const run = (parent,label,name) => button(parent,label,() => action(name,{amount:page==='styles' ? amount : 100}))
   const sliders = specs => specs.forEach(args => dial(...args))
   const globalAccess = {get:value, set(key,v,done) {
     const patch={[key]:v}
@@ -276,8 +276,10 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
       const source=['相機矩陣','DNG 單光源矩陣','DNG 雙光源矩陣'][info.dngProfile||0]
       const wb=['估算白平衡','拍攝白平衡','已套用白平衡'][info.rawWB||0]
       if(value('raw_base')) {
-        if(info.reference && !value('hdr'))
-          choices(['中性校正','機內顯色'],()=>+!!value('camera_match'),camera_match=>change({camera_match}))
+        if(!value('hdr'))
+          choices(info.reference?['標準顯色','中性校正','機內顯色']:['標準顯色','中性校正'],
+            ()=>info.reference && value('camera_match')?2:value('raw_standard')?0:1,
+            i=>change({raw_standard:+(i===0),camera_match:+(i===2)}))
         else section('中性校正')
         note(source+' · '+wb+'。先按「自動」調整明暗，再選底片。')
       } else note(source+' · '+wb+'。開啟自然顯色可選擇 RAW 底色。')

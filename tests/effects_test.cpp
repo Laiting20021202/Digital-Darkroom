@@ -200,13 +200,17 @@ void test_raw_detail() {
         float v=x>=128+y ? .68f : .18f;
         if(x==16) v+=.002f;
         if(x==32 || std::abs(x-50)<=2 || std::abs(x-96)<=4) v+=.025f;
+        if(x>=175) v=.24f+.17f*std::erf((x-192+.41f)/(1.4f*std::sqrt(2.f)));
         im.rgb.insert(im.rgb.end(),3,v);
     }
     dd::Edits plain;
     plain.process=11;
     auto raw=plain;
     raw.raw_base=true;
+    auto standard=raw;
+    standard.raw_standard=true;
     check(sample(im,raw,32,16)==sample(im,plain,32,16),"RAW detail applied without camera data");
+    check(sample(im,standard,50,16)==sample(im,plain,50,16),"standard profile on non-RAW");
     im.camera.valid=true;
     for(int i=0;i<3;++i) im.camera.from_rgb[i][i]=im.camera.to_rgb[i][i]=1;
     // Measure scene light before the camera tone curve changes the slope.
@@ -225,8 +229,32 @@ void test_raw_detail() {
     std::printf("RAW noise %.3f, narrow and broad contrast %.3f %.3f\n",ratio(16),ratio(32),ratio(50));
     check(ratio(16)<1 && ratio(16)>.8,"unexpected RAW noise response");
     check(ratio(32)>1.10 && ratio(32)<1.35 && ratio(50)>1.04,"RAW texture and local contrast");
-    for(int x=125;x<165;++x)
-        check(level(raw,x)==level(plain,x),"RAW halo across a strong diagonal");
+    for(int x=125;x<165;++x) for(const auto& e:{raw,standard})
+        check(level(e,x)==level(plain,x),"RAW halo across a strong diagonal");
+    auto width=[&](const dd::Edits& e) {
+        float prev=level(e,180),lo=0,hi=0;
+        for(int x=181;x<=204;++x) {
+            float next=level(e,x);
+            if(e.raw_standard) check(next>=prev-1e-6f,"halo in RAW edge transition");
+            auto crossing=[&](float target,float& pos) {
+                if(prev<target && next>=target) pos=x-1+(target-prev)/(next-prev);
+            };
+            crossing(.104f,lo);
+            crossing(.376f,hi);
+            prev=next;
+        }
+        check(lo>0 && hi>lo,"missing RAW edge");
+        return hi-lo;
+    };
+    std::printf("RAW 10-90%% edge width %.3f -> %.3f px\n",width(raw),width(standard));
+    check(width(standard)<.85f*width(raw),"standard RAW did not resolve the soft edge");
+    check(level(standard,16)<level(plain,16),"standard RAW amplified flat-field noise");
+    check(level(standard,50)>level(raw,50),"standard RAW lost mid-scale relief");
+    auto other=standard;
+    other.camera_match=true;
+    check(level(other,50)==level(raw,50),"standard detail leaked into camera matching");
+    other=standard; other.hdr=true;
+    check(level(other,50)==level(raw,50),"standard detail leaked into HDR");
     struct Tiles final : dd::TileSource {
         const dd::Image& im;
         explicit Tiles(const dd::Image& image):im(image){}
@@ -241,12 +269,20 @@ void test_raw_detail() {
     std::vector<std::uint16_t> full(3*im.width),part(full.size());
     auto manual=raw;
     manual.texture=20; manual.clarity=10;
-    for(const auto& e:{raw,plain,manual,raw}) {
+    auto manualStandard=manual;
+    manualStandard.raw_standard=true;
+    manualStandard.sharpening=10;
+    check(level(manualStandard,50)!=level(standard,50),"standard suppressed manual detail");
+    for(const auto& e:{raw,standard,plain,manual,manualStandard,standard,raw}) {
         dd::render_row(im,e,16,full.data());
         for(int x=0;x<im.width;x+=17)
             dd::render_span(tiled,e,x,16,std::min(17,im.width-x),part.data()+3*x);
         check(full==part,"RAW detail changed at tile or partial span boundary");
     }
+    std::vector<float> oldRow(full.size()),newRow(full.size());
+    dd::render_float_row(tiled,raw,16,oldRow.data(),true);
+    dd::render_float_row(tiled,standard,16,newRow.data(),true);
+    check(newRow==oldRow,"standard RAW detail leaked into floating-point export");
 }
 
 void test_dehaze_silhouette() {

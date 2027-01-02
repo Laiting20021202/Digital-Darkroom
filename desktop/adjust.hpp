@@ -62,7 +62,7 @@ inline bool use_highlight_curve(const dd::Edits& e,float value) {
 
 struct Transfer {
     static constexpr const char* names[]{"曝光度","對比","亮部","陰影","色溫","色調","自然飽和度","飽和度",
-        "白色","黑色","雜訊減少","色彩雜訊減少","銳化","半徑","銳化遮色片","曲線","顏色混合與黑白","顏色分級","效果","光學","HDR","描述檔","重建 RAW 亮部"};
+        "白色","黑色","雜訊減少","色彩雜訊減少","銳化","半徑","銳化遮色片","曲線","顏色混合與黑白","顏色分級","效果","光學","HDR","描述檔","RAW 顯色與亮部復原"};
     std::array<GtkWidget*,std::size(names)> checks{};
     std::array<bool,std::size(names)> copied{};
     std::function<std::pair<dd::Edits,dd::Edits>()> modified;
@@ -99,7 +99,8 @@ struct Transfer {
         }
         changed[20]=e.hdr!=base.hdr || e.headroom!=base.headroom;
         changed[21]=e.print_settings()!=base.print_settings() || e.look!=base.look || e.look_amount!=base.look_amount;
-        changed[22]=e.recover!=base.recover || e.raw_base!=base.raw_base || e.camera_match!=base.camera_match;
+        changed[22]=e.recover!=base.recover || e.raw_base!=base.raw_base ||
+                    e.camera_match!=base.camera_match || e.raw_standard!=base.raw_standard;
         for(size_t i=0;i<checks.size();++i)
             gtk_check_button_set_active(GTK_CHECK_BUTTON(checks[i]),
                 mode==0 || (mode==1 && changed[i]) || (mode==2 && i!=19));
@@ -126,7 +127,10 @@ struct Transfer {
         }
         if(selected(20)) { dst.hdr=src.hdr; dst.headroom=src.headroom; }
         if(selected(21)) { dst.copy_print(src); dst.look=src.look; dst.look_amount=src.look_amount; }
-        if(selected(22)) { dst.recover=src.recover; dst.raw_base=src.raw_base; dst.camera_match=src.camera_match; }
+        if(selected(22)) {
+            dst.recover=src.recover; dst.raw_base=src.raw_base;
+            dst.camera_match=src.camera_match; dst.raw_standard=src.raw_standard;
+        }
         return dst;
     }
 

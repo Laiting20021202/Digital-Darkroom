@@ -142,6 +142,7 @@ int main() {
     require(!ui.view.temporary && ui.pos==0,"temporary does not write");
     key(GDK_KEY_b,GDK_SHIFT_MASK);
     require(ui.tab==12 && ui.photo.edits.process==Editor::current_process,"profile shortcut");
+    require(!gtk_widget_get_visible(ui.raw_modes),"JPEG should not offer RAW rendering");
     gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.profile_choice),1);
     require(ui.photo.edits.look==dd::Look::color,"profile choice");
     ui.step(-1); ui.go(0);
@@ -284,6 +285,8 @@ int main() {
         settle();
         require(ui.photo.edits==stable && !ui.pos && ui.audition_edits==dd::natural_amount(stable,goal,amount),
                 "natural edits must not accumulate or save");
+        require(ui.sliders[9].current==ui.audition_edits->blacks && !gtk_widget_get_sensitive(ui.sliders[9].row),
+                "black point follows natural preview");
         if(!amount) require(ui.view.after.pixels==before_looks && !gtk_widget_get_sensitive(ui.natural_apply),"natural at zero");
     }
     auto half=ui.view.after.pixels;

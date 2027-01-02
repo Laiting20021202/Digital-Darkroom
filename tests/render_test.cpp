@@ -388,7 +388,7 @@ static void check_raw_rendering() {
     im.camera.reference.valid=true;
     dd::raw_defaults(im,base);
     require(!base.camera_match);
-    require(base.raw_base && base.highlight_curve && !base.exposure && base.look==dd::Look::neutral);
+    require(base.raw_base && base.raw_standard && base.highlight_curve && !base.exposure && base.look==dd::Look::neutral);
     auto natural=dd::tone::Basic(base);
     require(natural.tone(.01f,1)<.01f && natural.tone(.12f,1)>.25f);
     require(natural.tone(2,4)==2);
@@ -438,6 +438,48 @@ static void check_raw_rendering() {
     film.raw_base=false;
     dd::render_row(im,film,0,b);
     require(std::equal(a,a+300,b));
+}
+
+static void check_standard_rendering() {
+    dd::Image im{100,1,std::vector<float>(300,.025f)};
+    im.camera.valid=true;
+    im.camera.to_rgb=im.camera.from_rgb={{{1,0,0},{0,1,0},{0,0,1}}};
+    dd::Edits standard; standard.process=11;
+    dd::raw_defaults(im,standard);
+    auto neutral=standard; neutral.raw_standard=false;
+    dd::tone::Basic s(standard),n(neutral);
+    float previous=-1;
+    for(int i=0;i<=1000;++i) {
+        float p[]{i*.002f,i*.002f,i*.002f};
+        auto v=s.apply(p);
+        require(v.r>previous && v.r<1 && std::abs(v.r-v.g)+std::abs(v.r-v.b)<1e-6f);
+        require(s.apply(p,4).r==n.apply(p,4).r);
+        previous=v.r;
+    }
+    // Dark red lettering on diffuse yellow, with a small bright light.
+    const float yellow[]{.20f,.13f,.047f},red[]{.108f,.030f,.031f};
+    require(s.apply(yellow).luma()-s.apply(red).luma()>n.apply(yellow).luma()-n.apply(red).luma());
+    for(int x=72;x<99;++x) std::copy_n(x%2?yellow:red,3,im.rgb.data()+3*x);
+    std::fill_n(im.rgb.data()+297,3,1.f);
+    auto a=standard;
+    require(dd::auto_light_color(im,a) && a.exposure<.65f);
+    auto adjusted=dd::natural_target(im,a);
+    require(adjusted.exposure==a.exposure && adjusted.highlights==a.highlights);
+    require(dd::natural_target(im,adjusted)==adjusted);
+    auto goal=dd::natural_target(im,standard);
+    require(goal.contrast>0 && goal.texture>0 && goal.clarity>0 && goal.blacks<=0);
+    require(dd::natural_target(im,goal)==goal);
+    require(dd::natural_amount(standard,goal,0)==standard);
+    require(dd::natural_amount(standard,goal,100)==goal);
+    auto half=dd::natural_amount(standard,goal,50);
+    require(2*half.texture==goal.texture && 2*half.clarity==goal.clarity && 2*half.blacks==goal.blacks);
+    auto film=standard;
+    film.look=goal.look=dd::Look::velvia50;
+    film.film_print=goal.film_print=true;
+    require(dd::natural_target(im,film)==goal);
+    film.clarity=-20; film.contrast=40; film.exposure=-.35f;
+    auto manual=dd::natural_target(im,film);
+    require(manual.clarity==-20 && manual.contrast==40 && manual.exposure==film.exposure);
 }
 
 static void check_raw_highlights() {
@@ -760,6 +802,7 @@ int main() {
     check_auto_meter();
     check_camera_reference();
     check_raw_rendering();
+    check_standard_rendering();
     check_raw_highlights();
     check_camera();
     check_tone();

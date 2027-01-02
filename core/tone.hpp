@@ -228,11 +228,12 @@ struct Basic {
     const CameraReference* reference=nullptr;
     RGB gain;
     float contrast, shadows, highlights, whites, blacks, saturation, vibrance, knee;
-    bool shaping, chroma, wide, raw_base, highlight_curve;
+    bool shaping, chroma, wide, raw_base, highlight_curve, standard;
     explicit Basic(const Edits& e,bool balanced=false,bool raw=true,const CameraReference* camera=nullptr): film(e) {
         wide=e.process>=11;
         raw_base=wide && raw && e.raw_base;
         highlight_curve=raw_base && e.highlight_curve;
+        standard=raw_base && e.raw_standard && !e.camera_match && !e.hdr;
         if(raw_base && e.camera_match && camera && camera->valid) reference=camera;
         gain={std::exp2(e.temperature*.006f+e.tint*.002f),std::exp2(-e.tint*.004f),
               std::exp2(-e.temperature*.006f+e.tint*.002f)};
@@ -329,6 +330,13 @@ struct Basic {
                 peak_ratio+=.85f*(1-pale)*std::clamp(c.high()/y-1,0.f,5.f);
             }
             float adjusted=tone(y,ceiling,peak_ratio);
+            // A display rendering, after calibration and before film. Increase
+            // midtone separation without moving black or driving lamps to white.
+            if(standard && ceiling==1) {
+                float t=adjusted;
+                float lift=(.40f*smooth((t-.065f)/.36f)-.075f)*(1-smooth((t-.53f)/.45f));
+                adjusted+=t*(1-t)*lift;
+            }
             if(y<=1e-10f) return {adjusted,adjusted,adjusted};
             float f=adjusted/y;
             c={c.r*f,c.g*f,c.b*f};
@@ -353,15 +361,23 @@ struct Basic {
                 y=c.luma();
             }
         }
-        if(chroma) {
+        const bool color_base=standard && ceiling==1;
+        if(chroma || color_base) {
             float amount=saturation;
-            if(vibrance) {
+            if(vibrance || color_base) {
                 float range=c.high()-c.low();
                 float relative=unit(range/std::max(.001f,c.high()));
                 // Protect warm skin hues and taper the boost on vivid colors.
                 float warm=smooth((c.r-c.g)/(.001f+range)*4)*smooth((c.g-c.b)/(.001f+range)*4);
                 float weight=(1-.84f*relative)*(1-.60f*warm);
                 amount=(1+amount)*(1+vibrance*weight)-1;
+                if(color_base) {
+                    // Keep near-neutral noise, skin and already vivid channels
+                    // out of the boost. Share the manual gamut shoulder below.
+                    float color=smooth((relative-.10f)/.26f)*(1-smooth((relative-.69f)/.30f));
+                    float light=smooth(y/.065f)*(1-smooth((y-.43f)/.45f));
+                    amount=(1+amount)*(1+.13f*color*light*(1-.45f*warm))-1;
+                }
             }
             if(amount>0 && y>0 && y<ceiling) {
                 if(wide) amount*=.65f+.35f*smooth(y/.015f);

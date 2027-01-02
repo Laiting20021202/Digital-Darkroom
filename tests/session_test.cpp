@@ -261,7 +261,24 @@ int main() {
         require(preset_result(film,color,PresetOptions::detail,100).print_settings()==color.print_settings());
         auto old_color=color; old_color.process=10;
         try { preset_result(film,old_color,PresetOptions::all,100); return 1; } catch(const std::runtime_error&) {}
-        for(auto invalid:{"version=13","process=10","look=23","look_amount=201","paper_ev=2","film_print=3","film_halo=-1","raw_base=2","highlight_curve=2"}) {
+        require(!open_photo(copy,&first).edits.raw_standard);
+        std::ofstream(first.recipe,std::ios::app)<<"version=18\n";
+        try { open_photo(copy,&first); return 1; } catch(const std::runtime_error&) {}
+        first.edits.camera_match=false;
+        first.edits.raw_standard=true;
+        auto standard=first.edits;
+        require(save_edits(first) && open_photo(copy,&first).edits==standard);
+        save_version(first,"標準顯色");
+        require(load_version(first,{"標準顯色",false})==standard);
+        require(fields.apply(standard,film)==film);
+        fields.copied[22]=true;
+        require(fields.apply(standard,film)==standard && fields.apply(film,standard)==film);
+        save_preset("standard",standard);
+        require(load_preset("standard").raw_standard);
+        require(preset_result(standard,film,PresetOptions::light,49)==film);
+        require(preset_result(standard,film,PresetOptions::light,50)==standard);
+        require(preset_result(film,standard,PresetOptions::light,100)==film);
+        for(auto invalid:{"version=13","process=10","look=23","look_amount=201","paper_ev=2","film_print=3","film_halo=-1","raw_base=2","highlight_curve=2","raw_standard=2"}) {
             require(save_edits(first));
             std::ofstream(first.recipe,std::ios::app)<<invalid<<"\n";
             try { open_photo(copy,&first); return 1; } catch(const std::runtime_error&) {}
