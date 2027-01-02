@@ -35,6 +35,7 @@ struct Camera {
     std::array<float,3> white{1,1,1};
     std::array<float,2> fallback_wb{};
     CameraReference reference{};
+    int dng_profile=0; // number of illuminants used by the embedded ForwardMatrix transform
 };
 
 struct Metadata {

@@ -6,6 +6,8 @@
 #include <map>
 #include <stdexcept>
 
+struct DDPhoto { dd::Image image; }; // Same decoded input as the web codec.
+
 namespace {
 void check(bool pass, const char *what) {
     if (!pass) throw std::runtime_error(what);
@@ -45,6 +47,51 @@ void checkBands() {
     check(sample(0)!=blue,"HSL should reflect white balance and profile");
     check(!dd_band_weights(photo.get(),r.get(),.5,.5,nullptr),"reject missing weights");
 }
+
+void checkRawWhite() {
+    using RGB=std::array<float,3>;
+    constexpr int w=15,h=9;
+    DDPhoto photo{{w,h,std::vector<float>(w*h*3)}};
+    auto& im=photo.image;
+    im.camera.valid=true;
+    for(int k=0;k<3;++k) im.camera.to_rgb[k][k]=im.camera.from_rgb[k][k]=1;
+    const RGB warm{.28f,.22f,.20f},cool{.16f,.24f,.30f},spot{.29f,.24f,.20f};
+    auto fill=[&](RGB a,RGB b) {
+        for(int i=0;i<w*h;++i)
+            std::copy_n((i%w<w/2?a:b).data(),3,im.rgb.data()+3*i);
+    };
+    auto r=recipe({{"look",4},{"film_print",1},{"raw_base",1},{"temperature",20},{"tint",15}});
+    Fields patch;
+    auto pick=[&](double x=.5,double y=.5) {
+        patch.clear();
+        return dd_adjust(&photo,r.get(),"sample",100,x,y,&patch,write);
+    };
+    auto matches=[&](RGB color) {
+        dd::Edits e;
+        e.process=11;
+        return dd::white_balance(im,color,e) && patch==Fields{{"temperature",e.temperature},{"tint",e.tint}};
+    };
+    fill(warm,warm);
+    std::copy_n(spot.data(),3,im.rgb.data()+3*(w*h/2));
+    check(pick() && matches(warm),"RAW WB follows a single noisy pixel or changes film settings");
+    float sample[3];
+    check(dd_sample(&photo,.5,.5,sample) && std::equal(spot.begin(),spot.end(),sample),"mask swatch was averaged");
+    im.camera.valid=false;
+    check(pick() && matches(spot),"ordinary image lost single-pixel WB");
+    im.camera.valid=true;
+    fill(warm,cool);
+    check(!pick() && patch.empty(),"mixed illuminants accepted");
+    r=recipe({{"flip_x",1}});
+    check(pick(0,0) && matches(cool) && pick(1,1) && matches(warm),"flipped RAW corner WB");
+    for(float level:{.004f,1.f}) {
+        RGB gray{level,level,level};
+        fill(gray,gray);
+        check(!pick() && patch.empty(),"dark or saturated RAW WB accepted");
+    }
+    fill(warm,warm);
+    im.camera.white[0]=.282f;
+    check(!pick() && patch.empty(),"camera-channel clipping missed");
+}
 void checkRender(const DDPhoto *photo, const DDRecipe *settings, const dd::Image& image, const dd::Edits& e) {
     auto s=dd::output_size(image,e.geometry);
     int w=0,h=0;
@@ -82,6 +129,7 @@ void checkRender(const DDPhoto *photo, const DDRecipe *settings, const dd::Image
 
 int main() {
     checkBands();
+    checkRawWhite();
     constexpr int w=48,h=36;
     check(!dd_photo(0,h) && !dd_photo(12001,10000),"reject invalid dimensions");
     std::unique_ptr<DDPhoto,decltype(&dd_release_photo)> photo(dd_photo(w,h),dd_release_photo);

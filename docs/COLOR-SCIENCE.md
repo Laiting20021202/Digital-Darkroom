@@ -11,15 +11,27 @@
 | 選底片描述檔再沖印 | [顯影核心](../core/tone.hpp)和「Film Print」分開處理描述檔與沖印。底片及相紙曝光可獨立調整，保留其他手動設定。 | 可在同一曝光下換紙、比較、撤銷。這些是設計的色調模型，未用實物底片光譜校正。 |
 | 匯出至不同色域 | 線性運算可保留負值與高於白點的分量。新版部分光色調整使用 BT.2020 原色，輸出時依目的色域的亮度權重向中性軸收斂，並嵌入 ICC。 | 對超出 SDR 色域的顏色，避免逐通道硬切造成色偏。這條 RGB 路徑未保證感知色相絕對不變。預覽為 SDR sRGB。 |
 
+## 從感光資料到可編輯的底色
+
+Adobe [DNG 1.7.1 第 5、6 章](https://helpx.adobe.com/content/dam/help/en/camera-raw/digital-negative/jcr_content/root/content/flex/items/position/position-par/download_section_733958301/download-1/DNG_Spec_1_7_1_0.pdf#page=99)定義從感光讀數、黑白位、白平衡到標準色度的公開流程。[Adobe 的描述檔說明](https://blog.adobe.com/en/publish/2018/04/03/april-lightroom-adobe-camera-raw-releases-new-profiles)說明 Adobe Color、Adobe Neutral 與 Camera Matching 各有顯色目標。Adobe 未在這些資料中公開 Lightroom 完整預設參數、去馬賽克程式或 Auto 模型。暗房採用下列獨立實作。
+
+1. 由 LibRaw 解包。標準 Bayer 採方向感知插值，三色整數 Linear DNG 直接讀取三色。Linear DNG 以每平面白位減該平面最大黑位作為尺度，先扣除各位置黑位再正規化。保留浮點高光餘量，避免把線性響應極限當成飽和點。
+2. 優先使用拍攝白平衡。DNG 具有效 AsShotNeutral、ColorMatrix、ForwardMatrix 且 CameraCalibration 缺省或為單位矩陣時，使用[正向矩陣](../core/dng_profile.hpp)。一般式為 FM × diag(1 / 參考中性值) × inverse(AB × CC)。在支援條件下，感光資料已經過相對綠色正規化的白平衡，對角 AnalogBalance 在此步抵消。保留原曝光尺度，避免重複白平衡。
+3. 雙光源支援 A、D50、D55、D65、D75 的相異組合。由反解的拍攝白點和 [McCamy 色溫近似](https://doi.org/10.1002/col.5080170211)求倒數色溫內插權重，限制於兩端之間。[ICC 的 D50 適應 sRGB 原色](https://registry.color.org/rgb-registry/files/sRGB.pdf#page=4)將 XYZ D50 轉到線性 sRGB。這是開檔時依拍攝白點的校準，手動相對色溫只調整相機通道增益。
+4. LibRaw 未提供可供比對的完整校準簽章。若有非單位 CameraCalibration、欠缺必要資料、光源無法估算或正向矩陣異常，保留通過檢查的 LibRaw 矩陣。一般 ARW、NEF、CR2 也走相機矩陣。未實作完整 DCP 的 HueSatMap、三光源或任意鏡頭及感光元件校準。
+5. 中性校正預設不套機內 JPEG 的曲線和色相修正。自動調整只重算光線並將兩個飽和度滑桿歸零。顯示時仍有亮度曲線和高光保護，量測線性色彩要在這些步驟之前取樣。風格、沖印和匯出色域分別處理。
+
+實機色準要以每個機型、指定光源與實際色卡的量測值驗證。建議分開校準與驗收照片，在相同曝光基準下轉換到 D50 Lab，報告 ΔE00 的中位數、95 百分位、灰階和膚色誤差。參考 [X-Rite 不同批次色卡的說明](https://www.xrite.com/service-support/new_color_specifications_for_colorchecker_sg_and_classic_charts)。只有機內 JPEG 或 Lightroom 截圖時，各自只衡量外觀差異。
+
 ## RAW 初始顯色與機內參考
 
 [Adobe 的 RAW 預設](https://blog.adobe.com/en/publish/2020/06/16/streamline-edits-with-the-improved-raw-defaults)在匯入時已有 Adobe Color、銳化和降噪。[Adobe Adaptive 的技術說明](https://blog.adobe.com/en/publish/2024/10/14/the-adobe-adaptive-profile)區分固定描述檔、依照片而變的映射及具空間範圍的亮暗調整。[行動版自動調整](https://helpx.adobe.com/lightroom/mobile/adjust-light-and-color/apply-auto-settings.html)另處理光線與色彩滑桿。
 
 暗房用相機白平衡和矩陣取得場景線性顏色。缺失拍攝白平衡時，只在中性樣本和全圖估計有足夠支持時提供可編輯的估算。自然顯色對暗部、明亮中間調和強光使用連續的曲線，保護有色燈光，並依相機矩陣增益降低深暗處的雜色。
 
-[機內參考](../core/reference.hpp)比較同一張 RAW 的感光樣本和內嵌預覽。畫面亮度相關、反差和色度通過檢查，才從分位數擬合三條各 17 點的有界曲線，再估計六個色相區間的剩餘偏差。只保存曲線與色彩修正，沒有把 JPEG 的像素細節貼回照片。這讓不同相機各自保留部分機內顯色。內嵌 JPEG 也可能帶有使用者設定的風格，必要時可將「參考機內色彩」關閉。這是對該張照片的外觀匹配，沒有使用標靶建立雙光源 DCP，也沒有還原 Adobe 的專有模型。
+[機內參考](../core/reference.hpp)比較同一張 RAW 的感光樣本和內嵌預覽。畫面亮度相關、反差和色度通過檢查，才從分位數擬合三條各 17 點的有界曲線，再估計六個色相區間的剩餘偏差。只保存曲線與色彩修正，沒有把 JPEG 的像素細節貼回照片。這讓不同相機各自保留部分機內顯色。內嵌 JPEG 也可能帶有使用者設定的風格，0.23.7 起需主動選擇「機內顯色」才會套用。這是對該張照片的外觀匹配，沒有使用標靶建立雙光源 DCP，也沒有還原 Adobe 的專有模型。
 
-自動測光在底片風格之前進行。切換膠卷不會改寫自動光色，舊版已存照片要再按一次「自動」才會更新基礎設定。局部對比與細部重建採雙尺度亮度差並抑制噪聲和強邊。缺失的感光訊號只能估計。參見[實拍對照和限制](LIGHTROOM-QA.md)。
+自動測光在底片風格之前進行。切換膠卷不會改寫自動光色，舊版已存照片可選「中性校正」後再按一次「自動」更新滑桿。局部對比與細部重建採雙尺度亮度差並抑制噪聲和強邊。缺失的感光訊號只能估計。參見[實拍對照和限制](LIGHTROOM-QA.md)。
 
 ## 可重現的廣色域測試
 

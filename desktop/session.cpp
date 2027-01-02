@@ -243,6 +243,7 @@ bool save_camera_default(const Session& s) {
     KeyFile f(g_key_file_new(),g_key_file_unref);
     g_key_file_set_integer(f.get(),"default","profile",int(s.edits.look));
     g_key_file_set_double(f.get(),"default","amount",s.edits.look_amount);
+    g_key_file_set_boolean(f.get(),"default","camera_match",s.edits.raw_base && s.edits.camera_match);
     auto copy=s.edits;
     print_fields(copy,[&](const char* key,auto value,double,double){
         g_key_file_set_double(f.get(),"default",key,double(value));
@@ -288,6 +289,8 @@ Session open_photo(const fs::path& path, const Session* current) {
             double amount=g_key_file_get_double(f.get(),"default","amount",nullptr);
             if(profile>=0 && profile<=dd::last_look && amount>=0 && amount<=200) {
                 s.baseline.look=dd::Look(profile); s.baseline.look_amount=amount;
+                s.baseline.camera_match=s.original.camera.reference.valid &&
+                    g_key_file_get_boolean(f.get(),"default","camera_match",nullptr);
                 // Older camera defaults contain just the profile and amount.
                 bool complete=true;
                 dd::Edits print;

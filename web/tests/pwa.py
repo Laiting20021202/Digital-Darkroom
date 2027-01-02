@@ -35,7 +35,7 @@ def fixtures(folder):
     return png, dng
 
 
-def write_bayer(dng, bayer):
+def write_bayer(dng, bayer, forward=None):
     matrix = [324045, -153710, -49853, -96927, 187600, 4156, 5564, -20403, 105720]
     tags = [(274, 'H', 1, 6, False), (271, 's', 0, 'Darkroom', False),
             (272, 's', 0, 'Test', False), (50708, 's', 0, 'Darkroom Test', False),
@@ -43,6 +43,8 @@ def write_bayer(dng, bayer):
             (33422, 'B', 4, (0, 1, 1, 2), False), (50717, 'I', 1, 4096, False),
             (50721, '2i', 9, [v for m in matrix for v in (m, 100000)], False),
             (50728, '2I', 3, (1, 2, 1, 1, 3, 4), False), (50778, 'H', 1, 21, False)]
+    if forward:
+        tags.append((50964, '2i', 9, [v for m in forward for v in (m, 10_000_000)], False))
     tifffile.imwrite(dng, bayer, photometric=32803, extratags=tags, metadata=None)
 
 
@@ -286,6 +288,40 @@ def check_zoom(page):
     page.wait_for_selector('#detailImage[hidden]', state='attached')
 
 
+def check_raw_calibration(page, folder):
+    # FM(D50) = Bradford-adapted sRGB primaries times a known non-diagonal
+    # transform. The image rotates clockwise. Read the exported linear pixels.
+    path = folder / 'forward.dng'
+    bayer = np.empty((1024, 1792), np.uint16)
+    bayer[:, :] = 768
+    bayer[::2, ::2] = 512
+    bayer[1::2, 1::2] = 384
+    bayer[:512, ::2] = np.tile([[384], [768]], (256, 1))
+    bayer[1:512:2, 1::2] = 576
+    write_bayer(path, bayer, [4746155, 3661522, 1234323, 2061120, 7711642, 227238,
+                              -120583, 215300, 8154283])
+    choose_files(page, path)
+    page.select_option('.dc-heading select', 'profile')
+    assert 'DNG 單光源矩陣' in page.locator('.dc-pane').inner_text()
+    assert '中性校正' in page.locator('.dc-pane').inner_text()
+    assert not page.get_by_role('button', name='機內顯色').count()
+    before = wait_image(page)
+    data = tifffile.imread(export(page, folder, 'tiff32', 0))
+    np.testing.assert_allclose(data[896, 768], [.1875]*3, atol=.0002)
+    np.testing.assert_allclose(data[896, 256], [.263125, .18625, .11375], atol=.0002)
+    page.select_option('.dc-heading select', 'color')
+    page.get_by_role('button', name='顏色', exact=True).tap()
+    page.get_by_role('button', name='白平衡選擇器').tap()
+    box = page.locator('#image').bounding_box()
+    page.touchscreen.tap(box['x'] + box['width'] * .25, box['y'] + box['height'] * .5)
+    wait_image(page, old=before)
+    assert abs(float(page.locator('input[data-key=temperature]').input_value()) + 50) < .2
+    corrected = tifffile.imread(export(page, folder, 'tiff32', 0))
+    assert np.ptp(corrected[896, 256]) < .0002
+    page.tap('#undo')
+    wait_image(page, want=before)
+
+
 def check_raw_detail(page, folder):
     # A rotating Bayer chart with fine bars and a small, bright window.
     path = folder / 'detail.dng'
@@ -505,6 +541,7 @@ def exercise(ctx, url, folder):
     wait_image(page, want=result)
     check_raw_import(page, folder, dng)
     check_target(page, folder)
+    check_raw_calibration(page, folder)
     check_raw_detail(page, folder)
     p3_profile = check_large_jpeg(page, folder)
     check_wide_jpeg(page, folder, 1, p3_profile)

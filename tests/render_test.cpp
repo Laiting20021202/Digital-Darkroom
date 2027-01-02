@@ -385,7 +385,9 @@ static void check_raw_rendering() {
         im.rgb[3*i]=y*1.15f; im.rgb[3*i+1]=y; im.rgb[3*i+2]=y*.9f;
     }
     dd::Edits base; base.process=11;
+    im.camera.reference.valid=true;
     dd::raw_defaults(im,base);
+    require(!base.camera_match);
     require(base.raw_base && !base.exposure && base.look==dd::Look::neutral);
     auto natural=dd::tone::Basic(base);
     require(natural.tone(.01f,1)<.01f && natural.tone(.12f,1)>.25f);
@@ -402,6 +404,19 @@ static void check_raw_rendering() {
     }
     auto automatic=base;
     require(dd::auto_light_color(im,automatic) && automatic.exposure>1 && automatic.highlights<0);
+    require(automatic.vibrance==0 && automatic.saturation==0 && !automatic.camera_match);
+    auto same=automatic;
+    im.camera.reference.valid=false;
+    require(dd::auto_light_color(im,same) && same==automatic);
+    im.camera.reference.valid=true;
+    auto matched=base; matched.camera_match=true;
+    require(dd::auto_light_color(im,matched) && matched.camera_match);
+    require(matched.vibrance!=0 || matched.saturation!=0);
+    matched.hdr=true;
+    auto hdr=base; hdr.hdr=true;
+    require(dd::auto_light_color(im,hdr) && dd::auto_light_color(im,matched));
+    hdr.camera_match=true;
+    require(hdr==matched);
     for(int i=0;i<=dd::last_look;++i) {
         auto before=base, after=automatic;
         before.look=after.look=dd::Look(i);

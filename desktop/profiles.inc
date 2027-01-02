@@ -130,7 +130,7 @@ void profiles(GtkWidget* parent) {
         if(e->updating) return;
         auto edits=e->photo.edits; edits.raw_base=gtk_check_button_get_active(b); e->edit(edits);
     }),this);
-    camera_match=add(page,gtk_check_button_new_with_label("參考機內色彩"));
+    camera_match=add(page,gtk_check_button_new_with_label("機內顯色"));
     g_signal_connect(camera_match,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Editor* e){
         if(e->updating) return;
         auto edits=e->photo.edits; edits.camera_match=gtk_check_button_get_active(b); e->edit(edits);
@@ -202,6 +202,8 @@ void refresh_profiles() {
     gtk_widget_set_visible(save_default,photo.original.raw && !cam.model.empty());
     look_amount.set(e.look_amount,100);
     gtk_widget_set_sensitive(look_amount.row,e.process>=10 && (e.look==dd::Look::color || int(e.look)>=3));
-    text(camera_status,!photo.original.raw?"已顯影影像 · 相對色溫":cam.model+"  ·  "+
-        (cam.wb_applied?"已套用白平衡":cam.valid && cam.as_shot?"拍攝設定 · 相機白平衡":"相對白平衡"));
+    const char* source=cam.dng_profile==2?"DNG 雙光源矩陣":cam.dng_profile==1?"DNG 單光源矩陣":"相機矩陣";
+    const char* base=!e.raw_base?"":e.camera_match && cam.reference.valid && !e.hdr?"機內顯色 · ":"中性校正 · ";
+    text(camera_status,!photo.original.raw?"已顯影影像 · 相對色溫":cam.model+"  ·  "+base+source+" · "+
+        (cam.wb_applied?"已套用白平衡":cam.valid && cam.as_shot?"拍攝白平衡":"估算白平衡"));
 }

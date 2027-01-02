@@ -1,5 +1,6 @@
 #include "source.hpp"
 #include "reference.hpp"
+#include "dng_profile.hpp"
 
 #include <libraw/libraw.h>
 #include <jpeglib.h>
@@ -34,10 +35,10 @@ struct Calibration {
     // Copy just calibration values. No LibRaw allocation survives open_raw().
     unsigned white, rows, cols;
     float black[4]{}, matrix[3][3]{};
-    std::vector<unsigned> offsets;
-    float gain[4]{};
+    std::vector<float> offsets;
+    float gain[4]{}, span[3]{};
 
-    explicit Calibration(const libraw_colordata_t& c)
+    Calibration(const libraw_colordata_t& c,bool linear)
         : white(c.maximum), rows(c.cblack[4]), cols(c.cblack[5]) {
         const auto valid = [](const float* m) {
             return m[0] > 0 && m[1] > 0 && m[2] > 0;
@@ -48,9 +49,10 @@ struct Calibration {
         for (int i = 0; i < 4; ++i) {
             black[i] = float(c.black) + c.cblack[i];
             gain[i] = c.as_shot_wb_applied ? 1.f : wb[i == 3 && wb[3] <= 0 ? 1 : i] / wb[1];
-            if (!std::isfinite(gain[i]) || gain[i] <= 0 || gain[i] > 128)
-                throw std::runtime_error("RAW 白平衡資料異常");
         }
+        if(linear) linear_levels(c,valid(c.dng_levels.asshotneutral));
+        for(float v:gain) if(!std::isfinite(v) || v<=0 || v>128)
+            throw std::runtime_error("RAW 白平衡資料異常");
         // An unknown camera can leave LibRaw's default identity matrix in place.
         bool identity = true;
         for (int i = 0; i < 3; ++i) {
@@ -65,14 +67,61 @@ struct Calibration {
         }
         if (identity && !c.cam_xyz[0][0] && !c.cmatrix[0][0])
             throw std::runtime_error("缺少相機色彩矩陣");
+        if(linear) return;
         if ((rows == 0) != (cols == 0) ||
             std::uint64_t(rows) * cols > std::size(c.cblack) - 6)
             throw std::runtime_error("RAW 黑電平校正區域無效");
         offsets.assign(c.cblack+6,c.cblack+6+rows*cols);
     }
 
+    void linear_levels(const libraw_colordata_t& c,bool neutral) {
+        const auto& d=c.dng_levels;
+        const auto& w=d.dng_whitelevel;
+        const bool separate=w[1] || w[2];
+        const auto& f=d.dng_fcblack;
+        // LibRaw averages repeating Linear DNG blacks into cblack[0..2].
+        // The floating-point DNG table retains the actual per-site values.
+        rows=cols=0;
+        if(f[4]>1 || f[5]>1) {
+            if(!(f[4]>=1 && f[5]>=1 && f[4]*f[5]*3<=std::size(f)-7))
+                throw std::runtime_error("DNG 黑電平校正區域無效");
+            rows=unsigned(f[4]); cols=unsigned(f[5]);
+            const unsigned count=3*rows*cols;
+            if(d.dng_cblack[std::size(f)-1]!=count)
+                throw std::runtime_error("DNG 黑電平樣本數異常");
+            offsets.assign(f+6,f+6+count);
+        }
+        float delta[3];
+        const bool float_black=rows || d.dng_fblack || f[0] || f[1] || f[2];
+        for(int k=0;k<3;++k) {
+            if(float_black) black[k]=d.dng_fblack+f[k];
+            float peak=black[k];
+            for(size_t j=k;j<offsets.size();j+=3) {
+                if(!(offsets[j]>=0)) throw std::runtime_error("DNG 黑電平資料無效");
+                peak=std::max(peak,black[k]+offsets[j]);
+            }
+            span[k]=float(separate?w[k]:white)-peak;
+            if(!(black[k]>=0 && span[k]>0 && std::isfinite(span[k])))
+                throw std::runtime_error("DNG 黑白電平資料無效");
+            delta[k]=float(w[k])-float(d.dng_black)-float(d.dng_cblack[k]);
+        }
+        if(c.as_shot_wb_applied) return;
+        // LibRaw may fold unequal plane ranges into both WB multipliers.
+        // Prefer the original neutral. Undo that scaling for daylight fallback.
+        auto [lo,hi]=std::minmax_element(delta,delta+3);
+        const bool rescaled=*lo>1 && *hi<20.f * *lo;
+        for(int k=0;k<3;++k) {
+            if(neutral) gain[k]=d.asshotneutral[1]/d.asshotneutral[k];
+            else if(rescaled) gain[k]*=delta[k]/delta[1];
+        }
+    }
+
     float normalize(unsigned sample, int channel, int x, int y) const {
         float floor=black[channel];
+        if(span[0]) {
+            if(rows) floor+=offsets[3*((y%rows)*cols+x%cols)+channel];
+            return std::max(0.f,sample-floor)*gain[channel]/span[channel];
+        }
         if (rows) floor+=offsets[(y%rows)*cols + x%cols];
         if (white <= floor) throw std::runtime_error("RAW 黑白電平資料無效");
         return std::max(0.f, sample-floor) * gain[channel] / (white-floor);
@@ -119,7 +168,7 @@ struct RawSource {
 
     RawSource(LibRaw& raw, bool linear)
         : w(raw.imgdata.sizes.width), h(raw.imgdata.sizes.height), flip(raw.imgdata.sizes.flip),
-          linear(linear), cal(raw.imgdata.color), bayer(linear ? Bayer{} : Bayer(raw)),
+          linear(linear), cal(raw.imgdata.color,linear), bayer(linear ? Bayer{} : Bayer(raw)),
           samples(std::size_t(w)*h*(linear ? 3:1)) {}
 
     std::pair<int,int> sensor(int x,int y) const {
@@ -297,6 +346,7 @@ static Image unpack_raw(const std::unique_ptr<LibRaw>& raw) {
         }
     }
     Camera camera;
+    camera.dng_profile=id.dng_version ? camera::dng_forward(d.color,source->cal.gain,source->cal.matrix) : 0;
     camera.model=id.model;
     camera.lens=d.lens.Lens[0] ? d.lens.Lens:d.lens.makernotes.Lens;
     if(std::isfinite(d.other.focal_len) && d.other.focal_len>0) camera.focal=d.other.focal_len;
@@ -308,7 +358,8 @@ static Image unpack_raw(const std::unique_ptr<LibRaw>& raw) {
         camera.white[i]=source->cal.gain[i];
     }
     camera.valid=camera::invert(camera.to_rgb,camera.from_rgb);
-    if(camera.valid && !camera.as_shot && !camera.wb_applied) camera.fallback_wb=fallback_wb(*source);
+    if(!camera.valid) throw std::runtime_error("相機色彩矩陣不可逆");
+    if(!camera.as_shot && !camera.wb_applied) camera.fallback_wb=fallback_wb(*source);
     Metadata m;
     m.make=id.make; m.model=camera.model; m.lens=camera.lens;
     m.focal=camera.focal; m.aperture=camera.aperture;

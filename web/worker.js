@@ -177,7 +177,8 @@ function adjust(photo,r,{action,amount=100,x=0,y=0}) {
   const name=M.stringToNewUTF8(action)
   M.patch={}
   try {
-    check(M._adjust(photo,r,name,amount,x,y),'沒有合適的取樣或參考線，請換個位置試試')
+    check(M._adjust(photo,r,name,amount,x,y),action==='sample' && source.raw ?
+        '請點選明暗均勻、沒有過曝的中性灰，避開邊緣。':'沒有合適的取樣或參考線，請換個位置試試。')
     return M.patch
   } finally { M._free(name) }
 }
@@ -248,7 +249,9 @@ async function handle(job) {
     dropSource()
     source={...await decode(file,job.name||file?.name||'',edge,recover),key,edge}
   }
-  const photo=source.raw?rawView(edge,recover):source.photo
+  // Sample white balance from the native sensor patch at every zoom level.
+  const sensor=type==='adjust' && job.action==='sample'
+  const photo=source.raw && !sensor ? rawView(edge,recover) : source.photo
   let r=0
   try {
     r=recipeFor(photo,recipe)

@@ -124,6 +124,50 @@ std::array<float,3> sample(const dd::Image& image, double u, double v) {
     return {p[0],p[1],p[2]};
 }
 
+void sampleWhite(const dd::Image& image,double u,double v,dd::Edits& e) {
+    if(!image.raw && !image.camera.valid) {
+        require(dd::white_balance(image,sample(image,u,v),e));
+        return;
+    }
+    require(u>=0 && u<=1 && v>=0 && v<=1);
+    int x=std::min(image.width-1,int(u*image.width));
+    int y=std::min(image.height-1,int(v*image.height));
+    int left=std::max(0,x-3),top=std::max(0,y-3);
+    int w=std::min(image.width,x+4)-left,h=std::min(image.height,y+4)-top;
+    // Read one native patch. Reconstructed highlights are not WB references.
+    std::array<float,49*3> patch;
+    if(image.raw) dd::read_raw_block(image,e.v3,left,top,w,h,patch.data(),false);
+    else if(image.tiles) image.tiles->read(left,top,w,h,patch.data());
+    else for(int j=0;j<h;++j)
+        std::copy_n(image.rgb.data()+3*((top+j)*image.width+left),3*w,patch.data()+3*j*w);
+
+    // Solve in camera space before aggregating. A bright or faulty pixel
+    // must not dominate the chromaticity of the touched area.
+    std::array<float,49> temperature,tint,light;
+    int n=0;
+    dd::Edits probe;
+    probe.process=e.process;
+    for(int i=0;i<w*h;++i) {
+        auto p=patch.data()+3*i;
+        float level=dd::tone::RGB{p[0],p[1],p[2]}.luma();
+        if(!(level>.008f) || !dd::white_balance(image,{p[0],p[1],p[2]},probe)) continue;
+        temperature[n]=probe.temperature;
+        tint[n]=probe.tint;
+        light[n++]=std::log2(level);
+    }
+    require(n*10>=9*w*h);
+    auto median=[&](auto& values,float maxSpread) {
+        std::sort(values.begin(),values.begin()+n);
+        int trim=n/10;
+        require(values[n-1-trim]-values[trim]<=maxSpread);
+        return .5f*(values[(n-1)/2]+values[n/2]);
+    };
+    // Ignore isolated outliers but reject edges and two distinct illuminants.
+    median(light,.65f);
+    e.temperature=median(temperature,18);
+    e.tint=median(tint,18);
+}
+
 std::array<double,2> position(const dd::Image& im,const dd::Geometry& g,bool toOutput,
                               double u,double v) {
     auto s=dd::output_size(im,g);
@@ -295,7 +339,7 @@ int dd_adjust(const DDPhoto *p,const DDRecipe *r,const char *action,double amoun
         else if (a=="wb") require(dd::auto_white_balance(im,e));
         else if (a=="sample") {
             auto uv=position(im,e.geometry,false,x,y);
-            require(dd::white_balance(im,sample(im,uv[0],uv[1]),e));
+            sampleWhite(im,uv[0],uv[1],e);
         }
         else if (a=="natural") e=dd::natural_amount(e,dd::natural_target(im,e),float(amount));
         else if (a.size()==6 && a.starts_with("style") && a[5]>='0' && a[5]<='5')

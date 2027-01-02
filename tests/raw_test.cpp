@@ -271,6 +271,54 @@ static void check_missing_wb(const fs::path& path) {
     }
 }
 
+static void check_linear_levels(const fs::path& path) {
+    using dd::camera::Triplet;
+    const Triplet patches[]={{.5f,.5f,.5f},{.25f,.5f,.125f},{.75f,.125f,.5f}};
+    enum class Case { plain, repeat, daylight, bad_white, missing_plane, singular };
+    for(auto test:{Case::plain,Case::repeat,Case::daylight,Case::bad_white,Case::missing_plane,Case::singular}) {
+        const bool daylight=test==Case::daylight,repeat=test==Case::repeat || test==Case::bad_white;
+        write_dng(path,0,true,true,false,0,{1,1,1},!daylight);
+        std::unique_ptr<TIFF,decltype(&TIFFClose)> file(TIFFOpen(path.string().c_str(),"r+"),TIFFClose);
+        require(bool(file),"cannot edit Linear DNG fixture");
+        std::uint16_t n=repeat?2:1,dim[]{n,n};
+        float black[]{64,32,16, 96,48,24, 128,64,32, 80,40,20};
+        std::uint32_t white[]{4096,2048,1024};
+        if(daylight) std::swap(white[0],white[1]);
+        if(test==Case::bad_white) white[1]=64; // valid at some sites, invalid for the whole plane
+        if(test==Case::missing_plane) white[2]=0;
+        require(TIFFSetField(file.get(),TIFFTAG_BLACKLEVELREPEATDIM,dim) &&
+                TIFFSetField(file.get(),TIFFTAG_BLACKLEVEL,n*n*3,black) &&
+                TIFFSetField(file.get(),TIFFTAG_WHITELEVEL,3,white),"cannot write Linear DNG levels");
+        if(test==Case::singular) {
+            float rank_two[]{1,0,0, 0,1,0, 1,0,0};
+            require(TIFFSetField(file.get(),TIFFTAG_COLORMATRIX1,9,rank_two),"cannot write singular matrix");
+        }
+        Triplet neutral=daylight?Triplet{1,1,1}:Triplet{.5f,1,.75f};
+        std::vector<std::uint16_t> pixels(96*64*3);
+        for(int y=0;y<64;++y) for(int x=0;x<96;++x) for(int k=0;k<3;++k) {
+            float floor=black[3*(y%n*n+x%n)+k];
+            float span=std::max(0.f,float(white[k])-black[(repeat?6:0)+k]);
+            pixels[3*(y*96+x)+k]=std::lround(floor+span*neutral[k]*patches[x/32][k]);
+        }
+        require(TIFFWriteEncodedStrip(file.get(),0,pixels.data(),pixels.size()*2)>0 &&
+                TIFFRewriteDirectory(file.get()),"cannot rewrite Linear DNG");
+        file.reset();
+        if(test==Case::bad_white || test==Case::missing_plane || test==Case::singular) {
+            bool rejected=false;
+            try { dd::open_raw(path); } catch(const std::runtime_error&) { rejected=true; }
+            require(rejected,"invalid Linear DNG calibration accepted");
+            continue;
+        }
+        auto raw=dd::open_raw(path);
+        auto full=dd::raw_preview(raw,96,true,true);
+        for(int k=0;k<3;++k) {
+            require(std::abs(raw.camera.white[k]*neutral[k]-1)<.001f,"white point counted twice in WB");
+            for(int x=0;x<64;++x) for(int y=0;y<96;++y)
+                require(std::abs(full.rgb[3*(64*y+x)+k]-patches[y/32][k])<.001f,"Linear DNG plane scale");
+        }
+    }
+}
+
 int main() {
     const auto id = std::chrono::steady_clock::now().time_since_epoch().count();
     auto dir = fs::temp_directory_path() / ("dd-raw-" + std::to_string(id));
@@ -302,6 +350,7 @@ int main() {
         check_highlights(path);
         check_raw_base();
         check_missing_wb(path);
+        check_linear_levels(path);
         check_reference(path);
         const auto rejected = [&] {
             try { dd::load_raw(path); }

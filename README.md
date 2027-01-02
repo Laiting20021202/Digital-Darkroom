@@ -2,9 +2,9 @@
 
 [![Build and test](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml/badge.svg)](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml)
 
-**0.23.6 · [直接開啟 Digital Darkroom 網頁版](https://laiting20021202.github.io/Digital-Darkroom/)**
+**0.23.7 · [直接開啟 Digital Darkroom 網頁版](https://laiting20021202.github.io/Digital-Darkroom/)**
 
-在原來使用的 Safari 開啟[更新入口](https://laiting20021202.github.io/Digital-Darkroom/update.html)。新匯入的 RAW 預設開啟「RAW 自然顯色」。相機內嵌預覽通過檢查時，另會開啟「參考機內色彩」。先按「自動」校正光色，再到「描述檔」選底片。放大和匯出仍從 RAW 感光資料顯影。
+在原來使用的 Safari 開啟[更新入口](https://laiting20021202.github.io/Digital-Darkroom/update.html)。新匯入 RAW 預設採「中性校正」。在「描述檔」檢查相機矩陣與白平衡來源，按「自動」調整明暗，再選底片。喜歡相機原本的色調時，在有合格內嵌 JPEG 的照片上選「機內顯色」後按「自動」。放大及匯出仍從感光資料顯影。
 
 iPad 以 Safari 開啟，點「分享 → 加入主畫面」。從主畫面開啟一次，等「⋯ → 安裝與離線使用」顯示「離線就緒」再匯入。點一次「匯入」即可從系統選取照片或檔案。要顯影 Sony .ARW 等原檔，建議從「檔案」選取，確認左下角顯示 RAW。支援本機 RAW 顯影、20 款膠卷描述檔、Film Print、觸控局部編輯及全尺寸輸出。可辨識內嵌標準 Display P3 或 Adobe RGB (1998) 描述檔的 JPEG，保留廣色域供編輯與輸出。畫面預覽為 sRGB。無需自備 Mac、安裝 Xcode 或付費加入開發者計畫。請保留獨立原檔，瀏覽器圖庫與原生版分開。詳見 [安裝、格式限制與重建方法](docs/PWA.md)。
 

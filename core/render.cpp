@@ -182,7 +182,8 @@ void raw_defaults(const Image& im,Edits& e) {
     const auto& camera=im.camera;
     if(e.process<11 || !camera.valid || e.raw_base) return;
     e.raw_base=true;
-    e.camera_match=camera.reference.valid;
+    // A camera JPEG can include a creative look. Its fitted curves are opt-in.
+    e.camera_match=false;
     if(!camera.as_shot && !camera.wb_applied && !e.temperature && !e.tint) {
         e.temperature=camera.fallback_wb[0];
         e.tint=camera.fallback_wb[1];
@@ -239,7 +240,7 @@ bool auto_light_color(const Image& im,Edits& e) {
     float night=tone::smooth((.12f-upper)/.09f)*tone::smooth((.04f-mid)/.03f);
     float target=e.raw_base?.125f:.20f;
     float ev=(mid>target?(e.raw_base?.15f:.34f):.82f)*std::log2(target/mid);
-    const bool matched=e.raw_base && e.camera_match && im.camera.reference.valid;
+    const bool matched=e.raw_base && !e.hdr && e.camera_match && im.camera.reference.valid;
     float adapt=matched?.24f+.76f*tone::smooth((white-.38f)/.60f):1.f;
     float allowance=.35f;
     if(e.raw_base) {
@@ -281,7 +282,9 @@ bool auto_light_color(const Image& im,Edits& e) {
         e.highlights=std::round(std::clamp((.86f-head)*60,-60.f,24.f));
     }
     if(e.raw_base) e.vibrance=e.saturation=0;
-    if(!chroma.empty() && (e.raw_base || (!e.monochrome && e.look!=Look::mono &&
+    // In neutral RAW mode, meter luminance without guessing a preferred
+    // saturation from the subject. Camera rendering keeps its previous Auto.
+    if(!chroma.empty() && (matched || (!e.raw_base && !e.monochrome && e.look!=Look::mono &&
        !(is_film_mono(e.look) && e.look_amount>=100)))) {
         std::sort(chroma.begin(),chroma.end());
         float color=percentile(chroma,.5f), vivid=percentile(chroma,.90f);
