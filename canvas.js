@@ -8,12 +8,21 @@ export function attachCanvas({stroke,compare,finish,viewChanged}) {
   // Store a point in the cropped photo and a physical pixel ratio. A zero
   // ratio means fit, which alone follows a changing viewport automatically.
   let nativeWidth=canvas.width,nativeHeight=canvas.height,zoom=0,fit=1,cx=.5,cy=.5
+  const detail=el('detailImage')
+  let patch
+  // Keep the canvas at intrinsic size. Percentage dimensions make WebKit
+  // resample or skip a row when the crop is an odd number of device pixels.
+  function placeDetail(){
+    const {x,y,columns,rows}=patch
+    const scale=(zoom||fit)/(window.devicePixelRatio||1)
+    detail.style.transform='scale('+scale*nativeWidth/columns+','+scale*nativeHeight/rows+') translate('+x+'px,'+y+'px)'
+  }
   function layout(anchor,x,y) {
     const box=view.getBoundingClientRect(), dpr=window.devicePixelRatio||1
     const margin=box.width<650?12:24
     const availableW=Math.max(1,box.width-2*margin), availableH=Math.max(1,box.height-2*margin)
     fit=dpr*Math.min(availableW/nativeWidth,availableH/nativeHeight)
-    const min=Math.min(fit,1), max=Math.max(4,8*fit)
+    const min=Math.min(fit,1), max=Math.max(8,8*fit)
     if(zoom)zoom=clamp(zoom,min,max)
     const scale=(zoom||fit)/dpr, w=nativeWidth*scale, h=nativeHeight*scale
     if(anchor) {
@@ -28,6 +37,7 @@ export function attachCanvas({stroke,compare,finish,viewChanged}) {
     Object.assign(frame.style,{width:w+'px',height:h+'px',transform:'translate('+left+'px,'+top+'px)'})
     el('fit').textContent=zoom?Math.round(zoom*100)+'%':'符合'
     el('actualSize').setAttribute('aria-pressed',zoom===1)
+    if(!detail.hidden)placeDetail()
     el('reduce').disabled=(zoom||fit)<=min
     el('enlarge').disabled=(zoom||fit)>=max
     viewChanged()
@@ -148,11 +158,10 @@ export function attachCanvas({stroke,compare,finish,viewChanged}) {
               right:clamp((b.right-a.left)/a.width),bottom:clamp((b.bottom-a.top)/a.height)}
     },
     paintDetail({pixels,width,height,x,y,columns,rows}) {
-      const detail=el('detailImage')
       detail.width=width;detail.height=height
       detail.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0)
-      Object.assign(detail.style,{left:100*x/columns+'%',top:100*y/rows+'%',
-                                  width:100*width/columns+'%',height:100*height/rows+'%'})
+      patch={x,y,columns,rows}
+      placeDetail()
       detail.hidden=false
     },
     tool(t){

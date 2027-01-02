@@ -134,6 +134,8 @@ export function createControls(host,{change,action,aspect,isRaw}) {
     b.setAttribute('aria-label',tools[k][0])
     icon(b,k)
   }
+  const quickAuto=button(nav,'自動',()=>action('auto'),'dc-auto')
+  quickAuto.hidden=true
   const back = button(nav,'完成',() => open('light'),'dc-done')
   const pane = el(host,'div','dc-pane')
   let page = 'light', recipe = {}, structure, refreshers, maskCount=0
@@ -187,6 +189,7 @@ export function createControls(host,{change,action,aspect,isRaw}) {
     menu.value=page
     headingText.replaceChildren(tools[page][0])
     icon(headingText,page)
+    quickAuto.hidden=!['profile','color','curve','effects','details','styles'].includes(page)
     back.hidden=page==='light'
     shortcuts.hidden=!back.hidden
   }
