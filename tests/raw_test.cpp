@@ -1,10 +1,12 @@
 #include "image.hpp"
+#include "camera.hpp"
 
 #include <tiffio.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -17,7 +19,8 @@ static void require(bool ok, const char* message) {
 
 // An uncompressed DNG with no preview: a dark upper half and a brighter lower
 // half. A camera whose ColorMatrix1 maps XYZ to sRGB simplifies the oracle.
-static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_tag = true, bool chart=false, float clipped=0) {
+static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_tag = true, bool chart=false,
+                      float clipped=0, dd::camera::Triplet color={1,1,1},bool as_shot=true) {
     const int width=chart?336:96, height=chart?272:64;
     std::unique_ptr<TIFF, decltype(&TIFFClose)> file(TIFFOpen(path.string().c_str(), "w"), TIFFClose);
     require(bool(file), "could not create test DNG");
@@ -63,7 +66,7 @@ static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_
     set(TIFFTAG_WHITELEVEL, 1, &white);
     if (matrix_tag) set(TIFFTAG_COLORMATRIX1, 9, matrix);
     set(TIFFTAG_CALIBRATIONILLUMINANT1, 21);
-    set(TIFFTAG_ASSHOTNEUTRAL, 3, neutral);
+    if(as_shot) set(TIFFTAG_ASSHOTNEUTRAL, 3, neutral);
     std::vector<std::uint16_t> row(width*(linear?3:1));
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < int(row.size()); ++x) {
@@ -71,9 +74,12 @@ static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_
             const int ch = linear ? x % 3 : cfa[site];
             const float floor = linear ? 0 : black[site];
             // A smooth achromatic slanted grating crosses 128- and 256-pixel tile edges.
-            const float intensity = clipped ? std::min(clipped,1.f/neutral[ch]) : chart ? .32f+.24f*std::cos((x+.26f*y)*.88f)
+            const float intensity = clipped ? std::min(clipped*color[ch],1.f/neutral[ch]) : chart ? .32f+.24f*std::cos((x+.26f*y)*.88f)
                                           : (y < 32 ? .125f : .25f) * (ch + 1);
-            row[x] = std::lround(floor + (white - floor) * intensity * neutral[ch]);
+            // Missing-WB reference scene with a neutral area and two hues.
+            constexpr float patches[][3]={{.33f,.30f,.27f},{.55f,.30f,.10f},{.11f,.30f,.44f}};
+            float sample=!as_shot && !clipped ? patches[x/(int(row.size())/3)][ch]:intensity*neutral[ch];
+            row[x] = std::lround(floor + (white - floor) * sample);
         }
         require(TIFFWriteScanline(file.get(), row.data(), y) == 1, "could not write DNG scanline");
     }
@@ -128,7 +134,8 @@ static void test_chart(const fs::path& path, int phase) {
 }
 
 static void check_highlights(const fs::path& path) {
-    for(bool linear:{false,true}) for(float level:{1.2f,1.6f,2.2f}) {
+    // The last red site approaches saturation at 1.96 and clips at 2.0.
+    for(bool linear:{false,true}) for(float level:{1.2f,1.305f,1.308f,1.6f,1.959f,1.961f,1.978f,1.999f,2.2f}) {
         write_dng(path,0,linear,true,false,level);
         auto raw=dd::open_raw(path);
         require(raw.camera.valid && raw.camera.as_shot && !raw.camera.model.empty(),"camera metadata");
@@ -145,6 +152,121 @@ static void check_highlights(const fs::path& path) {
         for(int i=0;i<raw.width*3;++i) {
             require(std::abs(on[i]-std::min(level,2.f))<.004f,"one, two or fully clipped channels");
             require(std::abs(on[i]-preview.rgb[raw.width*6+i])<.00001f,"preview mismatch");
+        }
+    }
+    // Bright red and blue are both valid. A clipped green site should not
+    // inherit the stronger red channel when there is no valid green nearby.
+    using dd::camera::Triplet;
+    for(bool linear:{false,true}) for(auto light:{Triplet{2.2f,0,0},Triplet{0,2.2f,0},
+                                                   Triplet{0,0,2.2f},Triplet{1.8f,1.5f,1.2f}}) {
+        write_dng(path,0,linear,true,false,1,light);
+        auto raw=dd::open_raw(path);
+        auto preview=dd::raw_preview(raw,1,true,true);
+        dd::Edits e;
+        e.process=11; e.raw_base=true;
+        auto p=dd::camera::Balance(raw.camera,e).apply(dd::sample_linear(preview,0,0,true));
+        if(light[0] && light[2]) {
+            require(std::abs(preview.rgb[1]-std::sqrt(light[0]*light[2]))<.004f,"single-channel colour overshoot");
+        } else for(int k=0;k<3;++k) {
+            require(std::abs(p[k]-std::min(light[k],raw.camera.white[k]))<.004f,"saturated light lost its hue");
+        }
+    }
+}
+
+static void check_raw_base() {
+    using dd::camera::Balance;
+    using dd::camera::Triplet;
+    dd::Camera camera;
+    camera.to_rgb={{{1.6f,-.6f,0},{-.1f,1.2f,-.1f},{0,-.2f,1.2f}}};
+    camera.valid=dd::camera::invert(camera.to_rgb,camera.from_rgb);
+    camera.white={2,1,1.5f};
+    dd::Edits e;
+    e.process=11;
+    const Triplet shadow{.003f,.002f,.004f}, pale{1.08f,.98f,1.04f};
+    require(Balance(camera,e).apply(shadow)==shadow,"legacy RAW recipe changed");
+    e.raw_base=true;
+    Balance base(camera,e);
+    auto luma=[](Triplet p) { return .2126f*p[0]+.7152f*p[1]+.0722f*p[2]; };
+    for(auto p:{shadow,pale}) {
+        auto q=base.apply(p);
+        require(std::abs(luma(q)-luma(p))<1.e-6f,"RAW profile shifted luminance");
+        require(q[0]-q[1]<p[0]-p[1] && q[0]>q[1],"RAW profile lost chroma ordering or failed to fade");
+    }
+    for(auto p:{Triplet{.45f,.23f,.16f},Triplet{2,.1f,.01f},Triplet{.18f,.18f,.18f},Triplet{2,2,2}})
+        require(base.apply(p)==p,"skin, neon or neutral altered by RAW profile");
+    require(Balance({},e).apply(shadow)==shadow,"RAW profile applied to non-camera image");
+    e.recover=false;
+    require(Balance(camera,e).apply(pale)==pale,"disabled highlight recovery changed pale light");
+    e.temperature=10;
+    auto wb=Balance(camera,e).apply({.18f,.18f,.18f});
+    e.raw_base=false;
+    require(wb==Balance(camera,e).apply({.18f,.18f,.18f}) && wb[0]>wb[2],"manual camera WB changed");
+}
+
+static void check_reference(const fs::path& path) {
+    if(!TIFFIsCODECConfigured(COMPRESSION_JPEG)) return;
+    for(bool rotated:{false,true}) {
+        write_dng(path,0,false);
+        auto original=dd::open_raw(path);
+        require(!original.camera.reference.valid,"missing preview accepted");
+        // Append a single, self-contained JPEG strip. The RAW orientation
+        // rotates the dark upper half to the right in the upright rendition.
+        std::unique_ptr<TIFF,decltype(&TIFFClose)> file(TIFFOpen(path.string().c_str(),"a"),TIFFClose);
+        require(bool(file),"cannot append preview");
+        int w=rotated?512:768,h=rotated?768:512;
+        auto set=[&](std::uint32_t tag,int value) {
+            require(TIFFSetField(file.get(),tag,value)!=0,"cannot set preview field");
+        };
+        set(TIFFTAG_SUBFILETYPE,FILETYPE_REDUCEDIMAGE);
+        set(TIFFTAG_IMAGEWIDTH,w); set(TIFFTAG_IMAGELENGTH,h);
+        set(TIFFTAG_ROWSPERSTRIP,h); set(TIFFTAG_SAMPLESPERPIXEL,3);
+        set(TIFFTAG_BITSPERSAMPLE,8); set(TIFFTAG_PHOTOMETRIC,PHOTOMETRIC_RGB);
+        set(TIFFTAG_PLANARCONFIG,PLANARCONFIG_CONTIG);
+        set(TIFFTAG_COMPRESSION,COMPRESSION_JPEG); set(TIFFTAG_JPEGTABLESMODE,0);
+        std::vector<unsigned char> row(3*w);
+        for(int y=0;y<h;++y) {
+            for(int x=0;x<w;++x) {
+                bool low=rotated ? x>=w/2:y<h/2;
+                row[3*x]=low?120:159; row[3*x+1]=low?173:218; row[3*x+2]=low?211:249;
+            }
+            require(TIFFWriteScanline(file.get(),row.data(),y)==1,"cannot write preview");
+        }
+        file.reset();
+        auto fitted=dd::open_raw(path);
+        require(fitted.camera.reference.valid,"aligned JPEG reference rejected");
+        std::ifstream stream(path,std::ios::binary);
+        std::vector<unsigned char> bytes(std::istreambuf_iterator<char>(stream),{});
+        const unsigned char soi[]={0xff,0xd8,0xff};
+        auto jpeg=std::search(bytes.begin(),bytes.end(),std::begin(soi),std::end(soi));
+        require(bytes.end()-jpeg>6,"missing JPEG signature");
+        jpeg[4]=0; jpeg[5]=1; // invalid segment length
+        auto damaged=dd::open_raw_buffer(bytes.data(),bytes.size());
+        require(!damaged.camera.reference.valid && dd::raw_preview(damaged,64,true).rgb==
+                dd::raw_preview(original,64,true).rgb,"damaged preview affected the RAW");
+    }
+}
+
+static void check_missing_wb(const fs::path& path) {
+    for(bool linear:{false,true}) {
+        write_dng(path,0,linear,true,false,0,{1,1,1},false);
+        auto raw=dd::open_raw(path);
+        auto [t,g]=raw.camera.fallback_wb;
+        require(!raw.camera.as_shot && std::abs(raw.camera.white[0]-1)<.001f,"estimated WB overwrote daylight");
+        require(std::abs(std::exp2((t+g)*.01f)-.30f/.33f)<.002f &&
+                std::abs(std::exp2((g-t)*.01f)-.30f/.27f)<.002f,"missing WB estimate");
+        auto preview=dd::raw_preview(raw,24,true,true);
+        require(preview.camera.fallback_wb==raw.camera.fallback_wb,"preview WB estimate");
+        dd::Edits e;
+        e.process=11;
+        dd::raw_defaults(preview,e);
+        require(e.temperature==t && e.tint==g,"new RAW ignored fallback WB");
+        e.temperature=5; e.tint=0; e.raw_base=false;
+        require(dd::auto_light_color(preview,e) && e.temperature==5 && !e.tint,"auto overwrote manual WB");
+        e.temperature=0;
+        require(dd::auto_light_color(preview,e) && !e.temperature && !e.tint,"auto reapplied fallback WB");
+        for(float scale:{.001f,.3f,1.f}) {
+            write_dng(path,0,linear,true,false,scale,{2.2f,1,1.2f},false);
+            require(dd::open_raw(path).camera.fallback_wb==std::array<float,2>{},"unreliable single-colour WB");
         }
     }
 }
@@ -178,6 +300,9 @@ int main() {
         }
         for(int phase=0;phase<4;++phase) test_chart(path,phase);
         check_highlights(path);
+        check_raw_base();
+        check_missing_wb(path);
+        check_reference(path);
         const auto rejected = [&] {
             try { dd::load_raw(path); }
             catch (const std::runtime_error&) { return true; }

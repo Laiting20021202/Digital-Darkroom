@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <algorithm>
+#include <cmath>
 #include <tuple>
 #include <cstdint>
 #include <filesystem>
@@ -15,12 +17,24 @@ struct RawSource;
 struct TileSource;
 
 using Matrix = std::array<std::array<float,3>,3>;
+struct CameraReference {
+    bool valid=false;
+    std::array<std::array<float,17>,3> curves{};
+    std::array<std::array<float,3>,6> colors{};
+    float map(float x,int k) const {
+        float t=16*x;
+        int i=std::min(15,int(t));
+        return std::lerp(curves[k][i],curves[k][i+1],t-i);
+    }
+};
 struct Camera {
     std::string model,lens;
     float focal=0,aperture=0;
     bool valid=false, as_shot=false, wb_applied=false;
     Matrix to_rgb{}, from_rgb{};
     std::array<float,3> white{1,1,1};
+    std::array<float,2> fallback_wb{};
+    CameraReference reference{};
 };
 
 struct Metadata {
@@ -134,6 +148,8 @@ struct Edits {
     Look look=Look::neutral;
     float look_amount=100;
     bool recover=true;
+    bool raw_base=false;
+    bool camera_match=false;
     bool film_print=false;
     int film_stock=0, film_paper=1;
     float film_ev=0, paper_ev=-.15f, film_grain=24, film_halo=25;
@@ -208,6 +224,7 @@ bool white_balance(const std::array<float,3>& rgb, Edits& e);
 bool white_balance(const Image& image,const std::array<float,3>& rgb, Edits& e);
 bool auto_white_balance(const Image& small,Edits& e);
 bool auto_light_color(const Image& small, Edits& e);
+void raw_defaults(const Image& image,Edits& e);
 // Meter once, then interpolate from the original recipe on every drag.
 Edits natural_target(const Image& small,const Edits& base);
 Edits natural_amount(const Edits& base,const Edits& target,float percent);

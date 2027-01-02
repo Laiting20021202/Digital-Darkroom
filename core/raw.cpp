@@ -1,9 +1,11 @@
 #include "source.hpp"
-#include "camera.hpp"
+#include "reference.hpp"
 
 #include <libraw/libraw.h>
+#include <jpeglib.h>
 
 #include <algorithm>
+#include <csetjmp>
 #include <cmath>
 #include <ctime>
 #include <memory>
@@ -124,7 +126,142 @@ struct RawSource {
         if (flip&4) std::swap(x,y);
         return {flip&1 ? w-1-x:x, flip&2 ? h-1-y:y};
     }
+
+    camera::Triplet patch(int x,int y) const {
+        camera::Triplet p{};
+        if(linear) {
+            const auto* pixel=&samples[3*(y*w+x)];
+            for(int k=0;k<3;++k) p[k]=cal.normalize(pixel[k],k,x,y);
+        } else {
+            for(int j=y;j<y+2;++j) for(int i=x;i<x+2;++i) {
+                int k=bayer.channel(i,j);
+                p[k==3?1:k]+=cal.normalize(samples[j*w+i],k,i,j);
+            }
+            p[1]*=.5f;
+        }
+        return p;
+    }
 };
+
+// With no as-shot WB, estimate editable offsets from the daylight matrix.
+// A grey-world estimate is unreliable for a single-colour or clipped scene.
+static std::array<float,2> fallback_wb(const RawSource& src) {
+    const int step=std::max(2,(std::max(src.w,src.h)+191)/192);
+    std::array<double,3> sum{},gray{};
+    int usable=0,neutral=0,coloured=0,total=0;
+    for(int y=0;y<src.h-1;y+=step) for(int x=0;x<src.w-1;x+=step) {
+        auto p=src.patch(x,y);
+        ++total;
+        auto [lo,hi]=std::minmax_element(p.begin(),p.end());
+        if(*lo<.01f || p[0]>.97f*src.cal.gain[0] || p[1]>.97f*src.cal.gain[1] ||
+           p[2]>.97f*src.cal.gain[2]) continue;
+        ++usable;
+        float ratio=*lo / *hi;
+        neutral+=ratio>.72f;
+        coloured+=ratio<.55f;
+        for(int k=0;k<3;++k) {
+            sum[k]+=p[k];
+            if(ratio>.72f) gray[k]+=p[k];
+        }
+    }
+    if(usable<128 || usable<total/4 || neutral<usable/8 || coloured<usable/16) return {};
+    float r=std::log2(sum[1]/sum[0]),b=std::log2(sum[1]/sum[2]);
+    if(std::max(std::abs(r),std::abs(b))>.32f) return {};
+    // Mixed lighting or a dominant colour can bias the full-frame average.
+    float gr=std::log2(gray[1]/gray[0]),gb=std::log2(gray[1]/gray[2]);
+    if(std::max(std::abs(r-gr),std::abs(b-gb))>.25f) return {};
+    r=std::lerp(r,gr,.8f); b=std::lerp(b,gb,.8f);
+    return {(r-b)*50,(r+b)*50};
+}
+
+namespace {
+// Keep ownership outside the libjpeg jump target. A damaged preview must
+// never prevent the already unpacked sensor image from being opened.
+struct PreviewJpeg : jpeg_error_mgr {
+    jpeg_decompress_struct c{};
+    std::jmp_buf jump;
+    ~PreviewJpeg() { jpeg_destroy_decompress(&c); }
+    bool read(const libraw_thumbnail_t& thumb,std::vector<unsigned char>& pixels) {
+        c.err=jpeg_std_error(this);
+        error_exit=[](j_common_ptr j) { std::longjmp(static_cast<PreviewJpeg*>(j->err)->jump,1); };
+        emit_message=[](j_common_ptr j,int level) { if(level<0) j->err->error_exit(j); };
+        if(setjmp(jump)) return false;
+        jpeg_create_decompress(&c);
+        jpeg_mem_src(&c,reinterpret_cast<unsigned char*>(thumb.thumb),thumb.tlength);
+        // Decline APP2 (including arbitrary ICC profiles) and multi-scan
+        // streams, which may allocate a full-image coefficient buffer.
+        jpeg_set_marker_processor(&c,JPEG_APP0+2,[](j_decompress_ptr)->boolean { return FALSE; });
+        if(jpeg_read_header(&c,TRUE)!=JPEG_HEADER_OK || jpeg_has_multiple_scans(&c) ||
+           c.data_precision!=8 || (c.jpeg_color_space!=JCS_RGB && c.jpeg_color_space!=JCS_YCbCr) ||
+           std::uint64_t(c.image_width)*c.image_height>120'000'000) return false;
+        c.scale_num=1; c.scale_denom=8; c.out_color_space=JCS_RGB;
+        if(!jpeg_start_decompress(&c) || std::min(c.output_width,c.output_height)<64 ||
+           std::uint64_t(c.output_width)*c.output_height>2'000'000) return false;
+        pixels.resize(3*c.output_width*c.output_height);
+        while(c.output_scanline<c.output_height) {
+            JSAMPROW row=pixels.data()+3*c.output_scanline*c.output_width;
+            if(jpeg_read_scanlines(&c,&row,1)!=1) return false;
+        }
+        return jpeg_finish_decompress(&c);
+    }
+};
+
+camera::Triplet preview_rgb(const unsigned char* p,bool adobe) {
+    camera::Triplet rgb{p[0]/255.f,p[1]/255.f,p[2]/255.f};
+    if(!adobe) return rgb;
+    // Same Adobe RGB (1998) inverse as web/bitmap.hpp, then encode sRGB.
+    for(float& v:rgb) v=std::pow(v,563.f/256.f);
+    float g=rgb[1];
+    rgb={g+(rgb[0]-g)/.715125607f,g,g+(rgb[2]-g)/.958838052f};
+    for(float& v:rgb) v=tone::unit(v<=.0031308f?12.92f*v:1.055f*std::pow(v,1/2.4f)-.055f);
+    return rgb;
+}
+} // namespace
+
+static void read_reference(LibRaw& raw,const RawSource& source,Camera& camera) {
+    auto& d=raw.imgdata;
+    auto& t=d.thumbnail;
+    constexpr unsigned limit=16*1024*1024;
+    if(!camera.valid || !t.tlength || t.tlength>limit || !raw.is_jpeg_thumb() || !raw.thumbOK(limit)) return;
+    auto space=d.color.ExifColorSpace;
+    if(space==LIBRAW_COLORSPACE_Unknown || space==LIBRAW_COLORSPACE_NotFound)
+        space=d.makernotes.common.ColorSpace;
+    if(space!=LIBRAW_COLORSPACE_sRGB && space!=LIBRAW_COLORSPACE_AdobeRGB &&
+       space!=LIBRAW_COLORSPACE_Unknown && space!=LIBRAW_COLORSPACE_NotFound) return;
+    if(raw.unpack_thumb()!=LIBRAW_SUCCESS || t.tformat!=LIBRAW_THUMBNAIL_JPEG ||
+       !t.thumb || !t.tlength || t.tlength>limit) return;
+    PreviewJpeg jpeg;
+    std::vector<unsigned char> pixels;
+    if(!jpeg.read(t,pixels)) return;
+    const int w=jpeg.c.output_width,h=jpeg.c.output_height;
+    // Most previews share the sensor's stored orientation. Only invert the
+    // EXIF transform when the camera has physically rotated the JPEG.
+    bool rotated=(source.flip&4) && ((w<h)!=(source.w<source.h));
+    int sw=rotated?source.h:source.w,sh=rotated?source.w:source.h;
+    double sx=double(sw)/jpeg.c.image_width,sy=double(sh)/jpeg.c.image_height;
+    if(std::max(sx,sy)>1.25*std::min(sx,sy)) return;
+    // Full-sized JPEGs commonly crop a small active-area border.
+    double scale=std::min(sx,sy);
+    if(scale>=1 && std::max(sx,sy)<1.03) scale=1;
+    double left=(sw-scale*jpeg.c.image_width)/2,top=(sh-scale*jpeg.c.image_height)/2;
+    std::vector<camera::Triplet> scene,reference;
+    int nx=std::min(192,w),ny=std::min(192,h);
+    scene.reserve(nx*ny); reference.reserve(nx*ny);
+    for(int j=0;j<ny;++j) for(int i=0;i<nx;++i) {
+        int x=(2*i+1)*w/(2*nx),y=(2*j+1)*h/(2*ny);
+        camera::Triplet patch{};
+        for(int dy:{2,6}) for(int dx:{2,6}) {
+            int u=std::clamp(int(left+(8*x+dx)*scale),0,sw-1);
+            int v=std::clamp(int(top+(8*y+dy)*scale),0,sh-1);
+            if(rotated) std::tie(u,v)=source.sensor(u,v);
+            auto p=source.patch(std::min(u,source.w-2),std::min(v,source.h-2));
+            for(int k=0;k<3;++k) patch[k]+=.25f*p[k];
+        }
+        scene.push_back(camera::multiply(camera.to_rgb,patch));
+        reference.push_back(preview_rgb(pixels.data()+3*(y*w+x),space==LIBRAW_COLORSPACE_AdobeRGB));
+    }
+    camera::fit_reference(camera,scene,reference);
+}
 
 static Image unpack_raw(const std::unique_ptr<LibRaw>& raw) {
     auto& d = raw->imgdata;
@@ -171,6 +308,7 @@ static Image unpack_raw(const std::unique_ptr<LibRaw>& raw) {
         camera.white[i]=source->cal.gain[i];
     }
     camera.valid=camera::invert(camera.to_rgb,camera.from_rgb);
+    if(camera.valid && !camera.as_shot && !camera.wb_applied) camera.fallback_wb=fallback_wb(*source);
     Metadata m;
     m.make=id.make; m.model=camera.model; m.lens=camera.lens;
     m.focal=camera.focal; m.aperture=camera.aperture;
@@ -188,7 +326,10 @@ static Image unpack_raw(const std::unique_ptr<LibRaw>& raw) {
         m.longitude=value(gps.longitude)*(gps.longref=='W'?-1:1);
         m.gps=std::abs(m.latitude)<=90 && std::abs(m.longitude)<=180;
     }
-    return {s.flip&4 ? h:w,s.flip&4 ? w:h,{},std::move(source),std::move(camera),false,std::move(m)};
+    const bool transpose=source->flip&4;
+    try { read_reference(*raw,*source,camera); }
+    catch(...) { camera.reference={}; }
+    return {transpose ? h:w,transpose ? w:h,{},std::move(source),std::move(camera),false,std::move(m)};
 }
 
 Image open_raw(const std::filesystem::path& path) {
@@ -242,31 +383,31 @@ void recover_channels(const RawSource& src,int x,int y,float& r,float& g,float& 
         if(t==0 && (anchor<0 || values[k]>values[anchor])) anchor=k;
     }
     if(anchor<0) {
-        // A fully saturated patch has no reliable hue or further texture.
+        // A nearly full channel can still anchor its fully clipped neighbours.
+        // Using the least clipped weight for all three creates a magenta band
+        // as the last usable channel crosses 98% of its sensor range.
         float white=std::max({r,g,b});
-        float amount=std::min({clipped[0],clipped[1],clipped[2]});
-        r=std::lerp(r,white,amount); g=std::lerp(g,white,amount); b=std::lerp(b,white,amount);
+        r=std::lerp(r,white,clipped[0]); g=std::lerp(g,white,clipped[1]); b=std::lerp(b,white,clipped[2]);
         return;
     }
+    if(values[anchor]<=0) return;
+    int other=-1;
+    for(int k=0;k<3;++k) if(k!=anchor && !clipped[k]) other=k;
     camera::Triplet sum{}, weight{};
     for(int distance:{2,4,8,16}) {
         for(auto offset:std::array<std::array<int,2>,4>{{{1,0},{-1,0},{0,1},{0,-1}}}) {
             int u=x+distance*offset[0],v=y+distance*offset[1];
             if(u<0 || v<0 || u>=src.w-1 || v>=src.h-1) continue;
-            camera::Triplet ref{};
-            if(src.linear) {
-                const auto* p=&src.samples[3*(v*src.w+u)];
-                for(int k=0;k<3;++k) ref[k]=cal.normalize(p[k],k,u,v);
-            } else {
-                for(int j=v;j<v+2;++j) for(int i=u;i<u+2;++i) {
-                    int k=src.bayer.channel(i,j);
-                    ref[k==3?1:k]+=cal.normalize(src.samples[j*src.w+i],k,i,j);
-                }
-                ref[1]*=.5f;
-            }
+            auto ref=src.patch(u,v);
             if(ref[anchor]<.02f || ref[anchor]>.97f*cal.gain[anchor]) continue;
             for(int k=0;k<3;++k) if(clipped[k] && ref[k]<.97f*cal.gain[k]) {
                 float w=ref[anchor]/distance;
+                // With two surviving channels, reject ratios from a differently
+                // coloured surface across an edge (half weight at 8% difference).
+                if(other>=0) {
+                    float d=ref[other]/ref[anchor]-values[other]/values[anchor];
+                    w*=.0064f/(.0064f+d*d);
+                }
                 sum[k]+=w*ref[k]/ref[anchor]; weight[k]+=w;
             }
         }
@@ -275,7 +416,14 @@ void recover_channels(const RawSource& src,int x,int y,float& r,float& g,float& 
     auto estimate=[&](int k) {
         if(!clipped[k]) return values[k];
         float ratio=weight[k]>0 ? sum[k]/weight[k] : 1.f;
-        float target=std::clamp(values[anchor]*ratio,values[k],values[k]*3.f);
+        float target=values[anchor]*ratio;
+        // A geometric mean in linear light avoids copying only the brightest
+        // channel when little local colour evidence survives.
+        if(other>=0) {
+            float both=std::sqrt(values[anchor]*values[other]);
+            target=std::lerp(both,target,weight[k]/(.10f+weight[k]));
+        }
+        target=std::clamp(target,values[k],values[k]*3.f);
         return std::lerp(values[k],target,clipped[k]);
     };
     r=estimate(0); g=estimate(1); b=estimate(2);

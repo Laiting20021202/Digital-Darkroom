@@ -1,5 +1,5 @@
 static constexpr int current_process=11;
-GtkWidget *profile_choice{}, *profile_page{}, *camera_status{}, *recover{}, *save_default{}, *profile_fav{};
+GtkWidget *profile_choice{}, *profile_page{}, *camera_status{}, *recover{}, *raw_base{}, *camera_match{}, *save_default{}, *profile_fav{};
 ColorSlider look_amount;
 GtkWidget *print_section{}, *print_toggle{}, *print_expand{}, *print_controls{}, *print_stock{}, *print_paper{};
 struct PrintControl {
@@ -125,6 +125,16 @@ void profiles(GtkWidget* parent) {
     gtk_widget_set_margin_start(page,12);gtk_widget_set_margin_end(page,12);
     gtk_widget_set_margin_bottom(page,12);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(profile_scroll),page);
+    raw_base=add(page,gtk_check_button_new_with_label("RAW 自然顯色"));
+    g_signal_connect(raw_base,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Editor* e){
+        if(e->updating) return;
+        auto edits=e->photo.edits; edits.raw_base=gtk_check_button_get_active(b); e->edit(edits);
+    }),this);
+    camera_match=add(page,gtk_check_button_new_with_label("參考機內色彩"));
+    g_signal_connect(camera_match,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Editor* e){
+        if(e->updating) return;
+        auto edits=e->photo.edits; edits.camera_match=gtk_check_button_get_active(b); e->edit(edits);
+    }),this);
     build_print_controls(page);
     build_film_grid(page);
     recover=add(page,gtk_check_button_new_with_label("重建 RAW 亮部"));
@@ -182,6 +192,10 @@ void refresh_profiles() {
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(film_cards[i]),int(e.look)==int(i)+3);
     }
     gtk_check_button_set_active(GTK_CHECK_BUTTON(recover),e.recover);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(raw_base),e.raw_base);
+    gtk_widget_set_visible(raw_base,bool(photo.original.raw) && cam.valid && e.process>=11);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(camera_match),e.camera_match);
+    gtk_widget_set_visible(camera_match,cam.reference.valid && e.raw_base && !e.hdr);
     gtk_widget_set_visible(recover,bool(photo.original.raw));
     gtk_widget_set_sensitive(recover,e.process>=10);
     gtk_widget_set_sensitive(save_default,e.process>=10);

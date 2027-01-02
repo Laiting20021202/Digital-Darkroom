@@ -63,6 +63,7 @@ template<class Visit> void fields(dd::Edits& e, Visit visit) {
     FIELD(vignette,-100,100); FIELD(grain,0,100); FIELD(defringe,0,100);
     FIELD(shading,-100,100); FIELD(hdr,0,1); FIELD(headroom,1,4);
     FIELD(look,0,dd::last_look); FIELD(look_amount,0,200); FIELD(recover,0,1);
+    FIELD(raw_base,0,1); FIELD(camera_match,0,1);
     FIELD(sharpen_detail,0,100); FIELD(luma_detail,0,100); FIELD(luma_contrast,0,100);
     FIELD(color_detail,0,100); FIELD(color_smooth,0,100); FIELD(vig_mid,0,100);
     FIELD(vig_round,-100,100); FIELD(vig_feather,0,100); FIELD(vig_protect,0,100);
@@ -290,6 +291,7 @@ int dd_adjust(const DDPhoto *p,const DDRecipe *r,const char *action,double amoun
         fields(e,[&](const auto&,auto v,double,double){ previous.push_back(static_cast<double>(v)); });
         std::string_view a=action;
         if (a=="auto") require(dd::auto_light_color(im,e));
+        else if (a=="rawDefaults") dd::raw_defaults(im,e);
         else if (a=="wb") require(dd::auto_white_balance(im,e));
         else if (a=="sample") {
             auto uv=position(im,e.geometry,false,x,y);

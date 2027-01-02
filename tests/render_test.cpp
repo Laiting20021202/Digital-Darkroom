@@ -2,6 +2,7 @@
 #include "looks.hpp"
 #include "tone.hpp"
 #include "camera.hpp"
+#include "reference.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -342,6 +343,85 @@ static void check_wide_process() {
     require(!dd::auto_light_color({1,1,{0,0,0}},again) && again==e);
 }
 
+static void check_camera_reference() {
+    dd::Camera camera;
+    camera.valid=true;
+    camera.to_rgb=camera.from_rgb={{{1,0,0},{0,1,0},{0,0,1}}};
+    std::vector<dd::camera::Triplet> scene,reference;
+    dd::Edits e; e.process=11; e.raw_base=true;
+    dd::tone::Basic natural(e);
+    for(int i=0;i<1024;++i) {
+        float x=.002f+i*.00045f;
+        scene.push_back({x,x,x});
+        float y=natural.tone(x,1);
+        float encoded=1.055f*std::pow(std::min(1.f,y*1.2f),1/2.4f)-.055f;
+        reference.push_back({encoded,encoded,encoded});
+    }
+    dd::camera::fit_reference(camera,scene,reference);
+    require(camera.reference.valid);
+    for(const auto& curve:camera.reference.curves) {
+        require(curve.front()==0 && curve.back()==1 && curve[8]>.52f);
+        for(int i=1;i<=16;++i) require(curve[i]>curve[i-1] && curve[i]-curve[i-1]<.101f);
+    }
+    e.camera_match=true;
+    dd::tone::Basic match(e,true,true,&camera.reference);
+    auto p=scene[320].data();
+    require(match.apply(p).r>natural.apply(p).r && match.apply(p,4).r==natural.apply(p,4).r);
+    std::reverse(reference.begin(),reference.end());
+    dd::camera::fit_reference(camera,scene,reference);
+    require(!camera.reference.valid);
+    for(auto& s:scene) s[0]*=1.5f;
+    std::reverse(reference.begin(),reference.end());
+    dd::camera::fit_reference(camera,scene,reference);
+    require(!camera.reference.valid);
+}
+
+static void check_raw_rendering() {
+    dd::Image im{100,1,std::vector<float>(300)};
+    im.camera.to_rgb=im.camera.from_rgb={{{1,0,0},{0,1,0},{0,0,1}}};
+    im.camera.valid=true;
+    for(int i=0;i<100;++i) {
+        float y=i>=98?1.3f+.5f*(i-98):.004f+.0005f*i;
+        im.rgb[3*i]=y*1.15f; im.rgb[3*i+1]=y; im.rgb[3*i+2]=y*.9f;
+    }
+    dd::Edits base; base.process=11;
+    dd::raw_defaults(im,base);
+    require(base.raw_base && !base.exposure && base.look==dd::Look::neutral);
+    auto natural=dd::tone::Basic(base);
+    require(natural.tone(.01f,1)<.01f && natural.tone(.12f,1)>.25f);
+    require(natural.tone(2,4)==2);
+    for(float highlight:{-100.f,-40.f,0.f,75.f}) {
+        auto e=base; e.highlights=highlight;
+        dd::tone::Basic t(e);
+        float prev=0;
+        for(int i=1;i<=4000;++i) {
+            float y=t.tone(i*.001f,1);
+            require(y>prev && y<1);
+            prev=y;
+        }
+    }
+    auto automatic=base;
+    require(dd::auto_light_color(im,automatic) && automatic.exposure>1 && automatic.highlights<0);
+    for(int i=0;i<=dd::last_look;++i) {
+        auto before=base, after=automatic;
+        before.look=after.look=dd::Look(i);
+        before.film_print=after.film_print=true;
+        require(dd::auto_light_color(im,before) && before==after);
+        require(dd::auto_light_color(im,before) && before==after);
+    }
+    const float sample[]{.15f,.08f,.045f};
+    auto film=automatic; film.look=dd::Look::pro400h;
+    auto styled=dd::tone::Basic(film).apply(sample);
+    auto expected=dd::tone::Film(film).apply(dd::tone::Basic(automatic).apply(sample));
+    require(styled.r==expected.r && styled.g==expected.g && styled.b==expected.b);
+    im.camera.valid=false;
+    uint16_t a[300],b[300];
+    dd::render_row(im,film,0,a);
+    film.raw_base=false;
+    dd::render_row(im,film,0,b);
+    require(std::equal(a,a+300,b));
+}
+
 static void check_auto_meter() {
     // A bright window must not lock a flat, dark subject at zero compensation.
     dd::Image scene{100,1,std::vector<float>(300)};
@@ -609,6 +689,8 @@ int main() {
     try { dd::develop_span(nullptr,1,{},b); return 1; } catch (const std::invalid_argument&) {}
     check_wide_process();
     check_auto_meter();
+    check_camera_reference();
+    check_raw_rendering();
     check_camera();
     check_tone();
     check_curves();

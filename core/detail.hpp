@@ -9,7 +9,30 @@
 namespace dd::detail {
 using RGB=std::array<float,3>;
 
+template<class Difference>
+inline float raw_gain(float center,int radius,Difference difference) {
+    float gain=1;
+    auto ramp=[](float x){ x=std::clamp(x,0.f,1.f);return x*x*(3-2*x);};
+    // One-pixel detail and broader relief share a luminance gain.
+    // Reject strong edges on both sides and damp sub-noise differences.
+    if(center>.001f && center<1.f) {
+        float noise=.0018f+.021f*center, range=.018f+.43f*center;
+        auto band=[&](int r,float strength,float damping) {
+            float a=difference(-r,0),b=difference(r,0);
+            float u=difference(0,-r),v=difference(0,r);
+            float energy=a*a+b*b+u*u+v*v;
+            float weight=std::max(0.f,1-energy/(range*range));
+            return (a+b+u+v)*weight*weight*(strength*ramp(energy/(6*noise*noise)-.5f)-damping);
+        };
+        float boost=ramp((center-.006f)*20);
+        gain+=.25f*(band(1,.55f*boost,.15f)+(boost ? band(radius,.21f*boost,0):0))*
+              ramp((1-center)*3)/(.012f+center);
+    }
+    return gain;
+}
+
 struct Filter {
+    int raw_radius=0;
     float color, noise, sharp, radius, mask;
     float texture, range, contrast, chroma_range, smoothness;
 
@@ -24,7 +47,7 @@ struct Filter {
              radius>=.5f && radius<=3 && mask>=0 && mask<=1))
             throw std::invalid_argument("細節參數無效");
     }
-    bool active() const { return color>0 || noise>0 || sharp>0; }
+    bool active() const { return raw_radius || color>0 || noise>0 || sharp>0; }
     bool operator==(const Filter&) const = default;
 
     // Edge-aware luminance and chroma estimates use different gates. Keep both
@@ -36,6 +59,11 @@ struct Filter {
         auto luma=[](const float* p) { return .2126f*p[0]+.7152f*p[1]+.0722f*p[2]; };
         const float* c=at(0,0);
         const float center=luma(c);
+        if(raw_radius) {
+            float gain=raw_gain(center,raw_radius,[&](int i,int j){return center-luma(at(i,j));});
+            if(gain<1) gain=1/(2-gain);
+            return {c[0]*gain,c[1]*gain,c[2]*gain};
+        }
         const float variance=.00012f+.002f*std::clamp(center,0.f,1.f);
         float smooth=0, sw=1, cw=1, blur=0, fine=0, structure=0;
         RGB chroma{};
@@ -94,10 +122,10 @@ struct Filter {
     }
 };
 
-// FIFO tiles cover more than two 24 MP scanline bands, even for rotated
-// sources. A weak owner prevents old photos from being kept alive by a worker.
+// Keep two neighboring bands up to 10,752 px across within the same 24 MiB
+// budget. A weak owner prevents old photos from being kept alive by a worker.
 class SourceTiles {
-    static constexpr int edge=128, capacity=128; // 24 MiB RGB per rendering thread
+    static constexpr int edge=96, capacity=224;
     struct Tile {
         int index=-1;
         std::vector<float> rgb;
@@ -122,8 +150,9 @@ class SourceTiles {
         };
         if(filter.active()) {
             // Always include the same source neighborhood on both sides of a tile.
-            const int left=std::max(0,x-3),top=std::max(0,y-3);
-            const int sw=std::min(im.width,x+w+3)-left,sh=std::min(im.height,y+h+3)-top;
+            const int pad=std::max(3,filter.raw_radius);
+            const int left=std::max(0,x-pad),top=std::max(0,y-pad);
+            const int sw=std::min(im.width,x+w+pad)-left,sh=std::min(im.height,y+h+pad)-top;
             std::vector<float> base(sw*sh*3);
             read(left,top,sw,sh,base.data());
             for(int j=0;j<h;++j) for(int i=0;i<w;++i) {

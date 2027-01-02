@@ -126,7 +126,7 @@ const exporter=setupExport({original,notify,runExport})
 const canvas=attachCanvas({stroke,compare,viewChanged:scheduleDetail,finish:()=>controls.finishTool()})
 const controls=createControls($('controls'),{change,action,
   aspect:()=>current?.info?.fullWidth/current?.info?.fullHeight,
-  isRaw:()=>!!current?.info?.raw})
+  isRaw:()=>!!current?.info?.raw, hasReference:()=>!!current?.info?.reference})
 function persist(p=current) {
   if(p && writable && !transient.has(p.id))db.save('photos',p.id,p).catch(storageError)
 }
@@ -148,7 +148,7 @@ function compare(on) {
 function previewRecipe(){
   const r=current.recipe
   if(!comparing)return r
-  return inProfiles()?{...r,look:0,film_print:0}:keep(r,[...framing,...optical])
+  return inProfiles()?{...r,look:0,film_print:0}:{...current.defaults,...keep(r,[...framing,...optical])}
 }
 
 // RAW uses the preview worker's unpacked mosaic. Other formats have a
@@ -433,7 +433,7 @@ async function openPhoto(p) {
   finally{if(n===loadNumber)lock(false)}
 }
 function runFor(p,f) {
-  return (previewer??=engine()).run({type:'preview',key:p.id,name:p.name,file:f,recipe:p.recipe})
+  return (previewer??=engine()).run({type:'preview',key:p.id,name:p.name,file:f,recipe:p.recipe,initial:!p.info})
 }
 // Open synchronously from the tap. An accept filter can grey out RAW files
 // when an iPad file provider returns an unknown type.
@@ -472,9 +472,11 @@ async function importFiles(files) {
       try {result=await runFor(p,f)}
       catch(e){f=await readLocalCopy(f,e);result=await runFor(p,f)}
       if(n!==loadNumber)return
-      if(result.info.raw&&options.cameras?.[result.info.model]){
-        p.recipe=options.cameras[result.info.model]
-        result=await runFor(p,f)
+      if(result.info.raw){
+        p.defaults=result.defaults
+        const camera=options.cameras?.[result.info.model]
+        p.recipe={...p.defaults,...camera}
+        if(camera)result=await runFor(p,f)
       }
       if(result.info.warning)importReport.push(p.name+' · '+result.info.warning)
       p.info=result.info
@@ -636,7 +638,7 @@ function showOptions(){
     copy=current.recipe;sheet.close();notify('已複製，可到圖庫選取多張套用')
   },clipboard)
   button('貼上設定',()=>{sheet.close();change(copy,true,true)},clipboard).disabled=!copy
-  button('重設所有調整',()=>{sheet.close();change({},true,true)})
+  button('重設所有調整',()=>{sheet.close();change(current.defaults||{},true,true)})
   if(current.info?.raw&&current.info.model) {
     const model=current.info.model
     button('將描述檔與沖印設為 '+model+' 預設',()=>{
@@ -652,7 +654,7 @@ function showOptions(){
     theme(v);options.theme=v;setting('options',options);requestPreview()
   })
   button('安裝與離線使用',showHelp)
-  elem('small','Digital Darkroom　0.23.5　·　'+(offline?'離線就緒':'尚未確認離線快取'))
+  elem('small','Digital Darkroom　0.23.6　·　'+(offline?'離線就緒':'尚未確認離線快取'))
 }
 function showHelp(){
   modal('安裝與離線使用')

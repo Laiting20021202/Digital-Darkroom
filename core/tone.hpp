@@ -221,13 +221,18 @@ struct Film {
     }
 };
 
+inline float hue(RGB c,float range);
+
 struct Basic {
     Film film;
+    const CameraReference* reference=nullptr;
     RGB gain;
     float contrast, shadows, highlights, whites, blacks, saturation, vibrance, knee;
-    bool shaping, chroma, wide;
-    explicit Basic(const Edits& e,bool balanced=false): film(e) {
+    bool shaping, chroma, wide, raw_base;
+    explicit Basic(const Edits& e,bool balanced=false,bool raw=true,const CameraReference* camera=nullptr): film(e) {
         wide=e.process>=11;
+        raw_base=wide && raw && e.raw_base;
+        if(raw_base && e.camera_match && camera && camera->valid) reference=camera;
         gain={std::exp2(e.temperature*.006f+e.tint*.002f),std::exp2(-e.tint*.004f),
               std::exp2(-e.temperature*.006f+e.tint*.002f)};
         if(balanced) gain={1,1,1};
@@ -247,17 +252,17 @@ struct Basic {
             contrast+=.10f*strength*(1-std::abs(contrast));
             if(!mono) vibrance+=.18f*strength*(1-std::abs(vibrance));
         }
-        shaping=contrast || shadows || whites || blacks || highlights;
+        shaping=raw_base || contrast || shadows || whites || blacks || highlights;
         chroma=saturation || vibrance;
     }
 
-    float tone(float x,float ceiling) const {
+    float tone(float x,float ceiling,float peak_ratio=1) const {
         if(blacks) {
             const float mask=.055f/(x+.055f);
             x=std::max(0.f,x+blacks*mask*mask);
         }
-        if(shadows && x<.20f) {
-            float t=1-5*x;
+        if(shadows && x<(raw_base?.32f:.20f)) {
+            float t=1-(raw_base?3.125f:5.f)*x;
             x*=1+shadows*t*t;
         }
         if(contrast) x*=1+contrast*(x-.18f)/(x+.18f);
@@ -265,14 +270,16 @@ struct Basic {
             float t=x-.28f;
             x+=whites*t*t/(x+.1f);
         }
-        if(ceiling>1) {
-            // Reserve the SDR shoulder for display. In scene light the upper
-            // slope remains positive, even with Highlights at its minimum.
+        if(ceiling>1 || raw_base) {
             if(highlights && x>.18f) {
                 float d=x-.18f;
-                x+=.8f*highlights*d*(d/(d+.82f));
+                x+=.8f*highlights*d*(d/(d+(raw_base?.30f:.82f)));
             }
-            return x;
+            if(ceiling>1) return x;
+            // Camera rendering in linear light. A soft toe, rising midtone
+            // contrast and asymptotic white with positive slope for x >= 0.
+            // Float scene export retains the headroom above display white.
+            return x*(.35f+36*x)/(1+x*(3.4f+36*x*peak_ratio));
         }
         // Both directions work on the same luminance range. The shoulder
         // below also separates over-white levels when lowering highlights.
@@ -290,7 +297,7 @@ struct Basic {
 
     RGB apply(const float* src,float ceiling=1) const {
         RGB c{src[0]*gain.r,src[1]*gain.g,src[2]*gain.b};
-        if(film.stock) c=film.apply(c);
+        if(film.stock && !raw_base) c=film.apply(c);
         if(!shaping && !chroma) return c;
         float y=c.luma();
         // A camera matrix can give a near-black pixel negative luminance
@@ -305,11 +312,37 @@ struct Basic {
             }
         }
         if(shaping) {
-            float adjusted=tone(y,ceiling);
+            // Luminance alone can drive coloured lamps almost white at the
+            // display boundary. Ease the peak on the same hue ray instead.
+            float peak_ratio=1, pale=0;
+            if(raw_base && ceiling==1 && y>0) {
+                pale=smooth((.70f-(c.high()-c.low())/c.high())/.60f);
+                peak_ratio+=.85f*(1-pale)*std::clamp(c.high()/y-1,0.f,5.f);
+            }
+            float adjusted=tone(y,ceiling,peak_ratio);
             if(y<=1e-10f) return {adjusted,adjusted,adjusted};
             float f=adjusted/y;
             c={c.r*f,c.g*f,c.b*f};
             y=adjusted;
+            if(pale && y>.52f) c=c.around(y,1-.85f*pale*smooth((y-.52f)/.48f));
+            if(reference && ceiling==1) {
+                std::array<float,3> v{c.r,c.g,c.b},q{};
+                for(int k=0;k<3;++k) q[k]=reference->map(std::sqrt(unit(v[k])),k);
+                RGB mapped{q[0],q[1],q[2]};
+                float range=mapped.high()-mapped.low();
+                if(range>.07f) {
+                    float h=hue(mapped,range)/60;
+                    int i=std::min(5,int(h));
+                    float strength=smooth((range-.07f)/.28f);
+                    for(int k=0;k<3;++k) {
+                        float diff=std::lerp(reference->colors[i][k],reference->colors[(i+1)%6][k],h-i);
+                        q[k]+=diff*strength*unit(8*q[k]*(1-q[k]));
+                    }
+                }
+                for(int k=0;k<3;++k) if(v[k]>0 && v[k]<1) v[k]=q[k]*q[k];
+                c={v[0],v[1],v[2]};
+                y=c.luma();
+            }
         }
         if(chroma) {
             float amount=saturation;
@@ -342,6 +375,7 @@ struct Basic {
             }
             c=c.around(y,1+amount);
         }
+        if(raw_base && film.stock) return film.apply(c);
         if(!wide && ceiling==1 && (c.high()>1 || c.low()<0)) return compress(c,y,.995f);
         return c;
     }
@@ -448,7 +482,7 @@ struct Grading {
 
 // Both full-float export and the display rendition consume the same edited row.
 void wide_span(const float* src,int count,const Edits& e,int x,int y,bool balanced,
-               bool hdr_output,float* linear,std::uint16_t* out);
+               bool hdr_output,float* linear,std::uint16_t* out,const CameraReference* camera=nullptr);
 void balanced_span(const float* src,int count,const Edits& e,std::uint16_t* out);
 void hdr_span(const float* src,int count,const Edits& e,int x,int y,
               float* linear,std::uint16_t* display,bool balanced=false);

@@ -36,6 +36,8 @@ inline float smooth(float t) {
 // outside a crop. Every neighbor comes directly from the underlying detail stage.
 class Filter {
     const Edits& e;
+    bool raw_base;
+    const float* direct;
     int w,h,fine,wide;
     float center_x,center_y,inverse_radius2;
     mutable std::optional<PixelCache<512>> glow_cells;
@@ -45,8 +47,8 @@ class Filter {
                std::min(0.f,std::max(p[0],p[2])-p[1]);
     }
 public:
-    Filter(const Edits& settings,int width,int height)
-        : e(settings), w(width), h(height),
+    Filter(const Edits& settings,int width,int height,bool raw=true,const float* linear=nullptr)
+        : e(settings), raw_base(raw && e.raw_base), direct(linear), w(width), h(height),
           fine(std::clamp((std::max(w,h)+800)/1600,1,5)),
           wide(std::clamp((std::max(w,h)+100)/200,4,32)),
           center_x(.5f*(w-1)),center_y(.5f*(h-1)),
@@ -58,10 +60,34 @@ public:
             if(!(v>=0 && v<=100)) throw std::invalid_argument("效果強度無效");
     }
 
-    bool active() const { return (e.film_print && e.film_halo) || e.texture || e.clarity || e.dehaze || e.glow || (e.geometry.optics && (e.defringe || e.shading || e.ca_red || e.ca_blue)); }
+    bool manual() const {
+        return (e.film_print && e.film_halo) || e.texture || e.clarity || e.dehaze || e.glow ||
+               (e.geometry.optics && (e.defringe || e.shading || e.ca_red || e.ca_blue));
+    }
+    bool active() const { return raw_base || manual(); }
+
+    // Cache only when no other stage needs the unmodified neighborhood.
+    void cache_raw_detail(detail::Filter& filter) {
+        if(raw_base && !filter.active() && !manual() && e.locals.empty()) {
+            filter.raw_radius=wide/2;
+            raw_base=false;
+        }
+    }
 
     template<class Pixel>
     RGB apply(int x,int y,RGB c,Pixel pixel) const {
+        auto at=[&](int i,int j) {
+            return pixel(std::clamp(x+i,0,w-1),std::clamp(y+j,0,h-1));
+        };
+        float gain=1;
+        if(raw_base) {
+            float center=luma(c);
+            gain=detail::raw_gain(center,wide/2,[&](int i,int j) {
+                if(!direct) return center-luma(at(i,j));
+                auto p=direct+3*(std::clamp(y+j,0,h-1)*w+std::clamp(x+i,0,w-1));
+                return center-luma({p[0],p[1],p[2]});
+            });
+        }
         if(e.film_print && e.film_halo && x>=2*fine && y>=2*fine && x+2*fine<w && y+2*fine<h) {
             auto bright=[](RGB p){return std::clamp((luma(p)-.57f)*2.326f,0.f,1.f);};
             auto ring=[&](int s) {
@@ -70,9 +96,6 @@ public:
             float spill=e.film_halo*.00037f*std::max(0.f,(2*ring(fine)+ring(2*fine))/12-bright(c));
             c[0]+=spill; c[1]+=.22f*spill;
         }
-        auto at=[&](int i,int j) {
-            return pixel(std::clamp(x+i,0,w-1),std::clamp(y+j,0,h-1));
-        };
         if(e.geometry.optics && (e.ca_red || e.ca_blue)) {
             auto shift=[&](int channel,float amount) {
                 if(!amount) return;
@@ -103,7 +126,6 @@ public:
             }
         }
 
-        float gain=1;
         if(e.texture || e.clarity) {
             // A compact biweight rejects a strong edge from both sides. Use the
             // darker level to keep the threshold symmetric across a silhouette.

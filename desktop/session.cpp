@@ -30,7 +30,7 @@ struct RecipeLock {
 };
 
 namespace {
-constexpr int recipe_version=15,latest_process=11;
+constexpr int recipe_version=16,latest_process=11;
 // Keep the read and write schemas together. Unknown and incomplete records are
 // rejected before the editor can replace them with a partially restored recipe.
 template<class Field> void print_fields(dd::Edits& e, Field field) {
@@ -211,6 +211,10 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
     if(version<15) return;
     print_fields(e,field);
     if(e.film_print && e.process<11) throw std::runtime_error("底片沖印需要新版顯影");
+    if(version>=16) {
+        field("raw_base",e.raw_base,0,1);
+        field("camera_match",e.camera_match,0,1);
+    }
 }
 dd::Edits read_settings(const fs::path& path) {
     dd::Edits edits;
@@ -319,7 +323,9 @@ void prepare_preview(Session& s,const dd::Edits& edits) {
     s.baseline.v3=edits.v3;
     s.baseline.modern=edits.modern;
     s.baseline.process=edits.process;
-    if(s.original.raw) {
+    if(s.original.raw && edits.process>=11 && s.original.camera.valid)
+        dd::raw_defaults(s.original,s.baseline);
+    else if(s.original.raw) {
         s.baseline.exposure=dd::auto_exposure(s.small);
         s.baseline.highlights=-15;
     }
@@ -330,6 +336,7 @@ static bool write_edits(const Session& photo,const PresetOptions* options) {
     auto edits=photo.edits;
     // Keep recipes that do not use film profiles readable by 0.13–0.18.
     int version=edits.print_settings()!=dd::Edits{}.print_settings()?15:(int(edits.look)>2?14:13);
+    if(edits.raw_base || edits.camera_match) version=16;
     g_key_file_set_integer(data.get(),"edit","version",version);
     try { recipe_fields(data.get(),edits,version,false); }
     catch(const std::exception&) { return false; }
@@ -556,6 +563,10 @@ dd::Edits preset_result(const dd::Edits& src,dd::Edits dst,int sections,float am
         if(sections&(i<5?P::detail:P::effects)) mix(dst.*f,src.*f);
     }
     if((sections&P::light) && t>=.5f && dst.process>=10) dst.recover=src.recover;
+    if((sections&P::light) && t>=.5f && dst.process>=11) {
+        dst.raw_base=src.raw_base;
+        dst.camera_match=src.camera_match;
+    }
     if(sections&P::color) {
         if(dst.process>=10 && src.process>=10) {
             if(src.look==dst.look) mix(dst.look_amount,src.look_amount);

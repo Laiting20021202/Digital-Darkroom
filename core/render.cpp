@@ -178,15 +178,33 @@ float sample_parametric(const Edits& e,float x) {
     return tone::Parametric(e)(tone::unit(x));
 }
 
+void raw_defaults(const Image& im,Edits& e) {
+    const auto& camera=im.camera;
+    if(e.process<11 || !camera.valid || e.raw_base) return;
+    e.raw_base=true;
+    e.camera_match=camera.reference.valid;
+    if(!camera.as_shot && !camera.wb_applied && !e.temperature && !e.tint) {
+        e.temperature=camera.fallback_wb[0];
+        e.tint=camera.fallback_wb[1];
+    }
+}
+
 bool auto_light_color(const Image& im,Edits& e) {
     check(im);
     // Meter a bounded grid in the current WB, independent of the previous
     // auto result. Percentiles keep isolated specular points from dominating.
-    const camera::Balance balance(im.camera,e);
     Edits wb;
     wb.temperature=e.temperature; wb.tint=e.tint;
-    wb.process=e.process; wb.look=e.look; wb.look_amount=e.look_amount;
-    const tone::Basic basic(wb,balance.active);
+    wb.process=e.process; wb.recover=e.recover;
+    // RAW Auto establishes the same base whether a stock was picked before
+    // or after metering. The camera's as-shot WB and manual WB remain in force.
+    wb.raw_base=e.raw_base && im.camera.valid;
+    wb.camera_match=e.camera_match;
+    raw_defaults(im,wb);
+    if(!wb.raw_base) { wb.look=e.look; wb.look_amount=e.look_amount; }
+    const camera::Balance balance(im.camera,wb);
+    // Measure scene light before the SDR response curve or any film look.
+    const tone::Basic basic(wb,balance.active,false);
     std::vector<float> light,chroma;
     auto [width,height]=output_size(im,e.geometry);
     int stride=std::max(1,std::max(width,height)/160);
@@ -201,6 +219,9 @@ bool auto_light_color(const Image& im,Edits& e) {
             chroma.push_back(tone::unit((c.high()-c.low())/c.high()));
     }
     if(light.empty()) return false;
+    e.raw_base=wb.raw_base;
+    e.camera_match=wb.camera_match;
+    e.temperature=wb.temperature; e.tint=wb.tint;
     std::sort(light.begin(),light.end());
     auto percentile=[](const auto& samples,float fraction) {
         return samples[std::lround((samples.size()-1)*fraction)];
@@ -216,9 +237,23 @@ bool auto_light_color(const Image& im,Edits& e) {
     float mid=std::exp2(sum/(light.size()-2*trim));
     float upper=percentile(light,.90f), white=percentile(light,.995f);
     float night=tone::smooth((.12f-upper)/.09f)*tone::smooth((.04f-mid)/.03f);
-    float ev=(mid>.20f?.34f:.82f)*std::log2(.20f/mid);
-    ev=std::min(ev,std::max(.35f,std::log2(1.45f/white)));
-    e.exposure=std::round(100*std::clamp(ev,-1.5f,2.f-night))*.01f;
+    float target=e.raw_base?.125f:.20f;
+    float ev=(mid>target?(e.raw_base?.15f:.34f):.82f)*std::log2(target/mid);
+    const bool matched=e.raw_base && e.camera_match && im.camera.reference.valid;
+    float adapt=matched?.24f+.76f*tone::smooth((white-.38f)/.60f):1.f;
+    float allowance=.35f;
+    if(e.raw_base) {
+        // Preserve low-key photographs when neither a window nor a strong
+        // light source reaches the upper end of the scene range.
+        if(ev>0) ev*=.55f+.45f*tone::smooth((white-.30f)/.55f);
+        // A few signs or windows can occupy the entire top half percent.
+        // Give the body of the image room, fading back as the bright area grows.
+        float room=std::clamp(std::log2(.90f/upper),.35f,1.60f);
+        allowance=std::lerp(.35f,room,tone::smooth((.20f-mid)/.15f));
+    }
+    ev=std::min(ev,std::max(allowance,std::log2(1.45f/white)));
+    e.exposure=std::round(100*std::clamp(ev,-1.5f,2.f-night*(e.raw_base?1.84f:1.f)))*.01f;
+    if(matched) e.exposure=std::round(100*e.exposure*(ev>0?adapt:.55f))*.01f;
     float gain=std::exp2(e.exposure);
     float floor=percentile(light,.005f)*gain, dark=percentile(light,.15f)*gain;
     float high=upper*gain, bright=white*gain;
@@ -230,19 +265,33 @@ bool auto_light_color(const Image& im,Edits& e) {
     e.contrast=bounded((5+34*tone::smooth((5-spread)/3))*(1-.65f*night),39);
     e.shadows=std::round(std::clamp((.045f-dark)*410+36*backlit,-26.f,50.f));
     e.whites=std::round(std::clamp((.92f-bright)*45,-16.f,32.f));
+    if(e.raw_base) {
+        // The camera curve already supplies a toe and midtone contrast.
+        e.blacks=std::round(e.blacks*.48f);
+        e.contrast=std::round(e.contrast*.35f);
+        e.shadows=std::round(e.shadows*.72f*adapt);
+    }
     // Account for the contrast and white point before deciding whether to
     // lift the upper midtones or compress highlights above display white.
     wb.contrast=e.contrast; wb.whites=e.whites;
     float head=tone::Basic(wb,balance.active).tone(bright,1);
-    head=std::max(head,std::min(1.f,percentile(light,.999f)*gain));
-    e.highlights=std::round(std::clamp((.86f-head)*60,-60.f,24.f));
-    if(!chroma.empty() && !e.monochrome && e.look!=Look::mono &&
-       !(is_film_mono(e.look) && e.look_amount>=100)) {
+    if(e.raw_base) e.highlights=std::round(std::clamp((.88f-head)*250,-40.f,24.f));
+    else {
+        head=std::max(head,std::min(1.f,percentile(light,.999f)*gain));
+        e.highlights=std::round(std::clamp((.86f-head)*60,-60.f,24.f));
+    }
+    if(e.raw_base) e.vibrance=e.saturation=0;
+    if(!chroma.empty() && (e.raw_base || (!e.monochrome && e.look!=Look::mono &&
+       !(is_film_mono(e.look) && e.look_amount>=100)))) {
         std::sort(chroma.begin(),chroma.end());
         float color=percentile(chroma,.5f), vivid=percentile(chroma,.90f);
         float boost=tone::smooth(vivid/.10f);
         e.vibrance=bounded((.62f-color)*45*(1-.65f*night)*boost,24);
         e.saturation=bounded((.75f-vivid)*12*boost,6);
+        if(matched) {
+            e.vibrance=std::round(e.vibrance*.45f);
+            e.saturation=std::round(e.saturation*.45f);
+        }
     }
     return true;
 }
@@ -368,10 +417,11 @@ struct Hdr {
 
 template<bool extended=false,bool wide=false>
 void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
-                float* scene=nullptr,int ox=0,int oy=0,bool balanced=false,bool hdr_output=false) {
+                float* scene=nullptr,int ox=0,int oy=0,bool balanced=false,bool hdr_output=false,
+                const CameraReference* camera=nullptr) {
     const bool mono=e.monochrome || (e.process>=10 && e.look==Look::mono);
     const Hdr hdr(extended ? e.headroom:2.f);
-    const tone::Basic basic(e,balanced);
+    const tone::Basic basic(e,balanced,camera!=nullptr,camera);
     thread_local tone::PrintCurves print;
     if(wide && e.film_print) print.prepare(e);
     auto develop=[&](const float* p,int x) {
@@ -466,9 +516,9 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
 } // namespace
 
 void tone::wide_span(const float* src,int count,const Edits& e,int x,int y,bool balanced,
-                     bool hdr_output,float* linear,std::uint16_t* out) {
-    if(e.hdr || hdr_output) develop_v3<true,true>(src,count,e,out,linear,x,y,balanced,hdr_output);
-    else develop_v3<false,true>(src,count,e,out,linear,x,y,balanced);
+                     bool hdr_output,float* linear,std::uint16_t* out,const CameraReference* camera) {
+    if(e.hdr || hdr_output) develop_v3<true,true>(src,count,e,out,linear,x,y,balanced,hdr_output,camera);
+    else develop_v3<false,true>(src,count,e,out,linear,x,y,balanced,false,camera);
 }
 
 void tone::balanced_span(const float* src,int count,const Edits& e,std::uint16_t* out) {
@@ -485,7 +535,7 @@ std::array<float,8> hue_weights(const Image& image,const std::array<float,3>& rg
     const Hdr hdr(e.hdr ? e.headroom:2.f);
     const camera::Balance balance(image.camera,e);
     auto sample=balance.apply(rgb);
-    tone::Basic basic(e,balance.active);
+    tone::Basic basic(e,balance.active,image.camera.valid,&image.camera.reference);
     if(is_film_mono(e.look) && e.look_amount>=100) basic.film.stock=nullptr;
     auto linear=basic.apply(sample.data(),e.hdr ? hdr.ceiling:1.f);
     if(e.process>=11) linear=tone::wide_rgb(linear);

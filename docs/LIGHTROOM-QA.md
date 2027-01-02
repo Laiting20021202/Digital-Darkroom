@@ -2,6 +2,22 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.23.6 · 2027-01-02 · 機內 JPEG、初始顯影與自動光色
+
+使用者選擇對照圖左欄的機內 JPEG 作為外觀參考。測試者對齊相同構圖，在 180 × 120 網格排除邊緣，每張比較 19,608 個區塊。下表為相對於左欄顯示結果的 CIEDE2000 中位數，越小表示越相似。機內預覽也參與了擬合，結果只衡量同張照片的外觀匹配，無法據此證明實物色準或等同 Lightroom。
+
+| 相機 | 初始 0.23.5 → 0.23.6 | 自動 0.23.5 → 0.23.6 |
+| --- | --- | --- |
+| Canon EOS 5D Mark II | 18.16 → 1.67 | 11.04 → 1.98 |
+| Sony α6000 | 7.93 → 2.11 | 9.55 → 1.89 |
+| Sony α7R II | 13.16 → 3.23 | 16.76 → 3.36 |
+| Sony α7 III | 17.69 → 1.65 | 9.82 → 2.03 |
+| Nikon D3S | 3.74 → 1.74 | 9.30 → 2.75 |
+
+- 左欄依當時 sRGB 顯示解讀。α7 III 按原始 Adobe RGB 標籤轉色後，初始為 18.07 → 1.71，自動為 10.14 → 1.75。α7R II 自動後窗框的青斑樣本（綠、藍皆高於紅超過 15 階）由 1,896 降至 26 個，共 15,960 個像素。紅藍玩具仍偏暗，局部色差中位數約 10。
+- Ubuntu 的 Chrome 147 和 WebKit 27.2 測試五張實拍、兩張合成 DNG，初開、自動、1:1 共 21 對預覽各自逐像素一致。11 組無法使用的內嵌預覽，在兩端初開與自動共 44 次均回到相同的無參考結果。離線重開、舊配方升級、復原、先選 400H 或先按自動、60 MP 合成檔縮放與實拍全尺寸 JPEG 匯出通過。α7 III、α7R II 在 1:1 與品質 100 JPEG 的高頻相關係數為 0.9993、0.9968。
+- α7 III 的自動預覽四次中位數在 Chrome 由 167 增至 296 毫秒，在 WebKit 由 145 增至 286 毫秒。1:1 整區完成單次各由 229 增至 404、215 增至 384 毫秒。尚無實機 iPad、DSC02085.ARW 或同圖 Lightroom 成品。
+
 ## 0.23.5 · 2027-01-02 · RAW 自動校正與分割畫面放大
 
 - 需求對照 [Lightroom 行動版自動設定](https://helpx.adobe.com/lightroom/mobile/adjust-light-and-color/apply-auto-settings.html)與[行動手勢](https://www.adobe.com/learn/lightroom-cc/web/gesture-shortcuts-lightroom-mobile)。本次對照同張 RAW 在暗房新舊版本的結果。使用者截圖左側沒有 1:1 按鈕，與 0.23.1 相符。無法只從截圖斷定確切版號及原始 ARW 內容。

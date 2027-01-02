@@ -126,8 +126,11 @@ void render(const Image& image, const Edits& edits, const Layout& l,
         x < 0 || y < 0 || y >= l.crop.height || count < 1 || x > l.crop.width - count)
         throw std::invalid_argument("無效的影像資料或輸出範圍");
     const camera::Balance balance(image.camera,edits);
+    // Pasting RAW settings onto an ordinary image must skip sensor processing.
+    const bool raw=image.camera.valid;
     auto finish=[&](const float* row) {
-        if(edits.process>=11) tone::wide_span(row,count,edits,x,y,balance.active,hdr_output,linear,out);
+        if(edits.process>=11) tone::wide_span(row,count,edits,x,y,balance.active,hdr_output,linear,out,
+                                            raw?&image.camera.reference:nullptr);
         else if(linear || edits.hdr) tone::hdr_span(row,count,edits,x,y,linear,out,balance.active);
         else {
             if(balance.active) tone::balanced_span(row,count,edits,out);
@@ -137,7 +140,8 @@ void render(const Image& image, const Edits& edits, const Layout& l,
     };
     if(reuse && scene) { finish(scene); return; }
     detail::Filter filter(edits);
-    effects::Filter effects(edits,w,h);
+    effects::Filter effects(edits,w,h,raw,!image.tiled()&&!filter.active()?image.rgb.data():nullptr);
+    if(image.tiled()) effects.cache_raw_detail(filter);
     const bool resample=edits.geometry.angle || l.radial || l.project.bias ||
         l.sx!=1 || l.sy!=1 || l.tx || l.ty;
     if (!resample && !edits.geometry.turns && !image.tiled() && !balance.active && !filter.active() && edits.locals.empty() &&

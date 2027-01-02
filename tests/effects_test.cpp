@@ -194,6 +194,61 @@ void test_atmosphere() {
     check(clear[0]-clear[2]>base[0]-base[2] && clear[1]>clear[2],"veil color ordering");
 }
 
+void test_raw_detail() {
+    dd::Image im{3200,33,{}};
+    for(int y=0;y<im.height;++y) for(int x=0;x<im.width;++x) {
+        float v=x>=128+y ? .68f : .18f;
+        if(x==16) v+=.002f;
+        if(x==32 || std::abs(x-50)<=2 || std::abs(x-96)<=4) v+=.025f;
+        im.rgb.insert(im.rgb.end(),3,v);
+    }
+    dd::Edits plain;
+    plain.process=11;
+    auto raw=plain;
+    raw.raw_base=true;
+    check(sample(im,raw,32,16)==sample(im,plain,32,16),"RAW detail applied without camera data");
+    im.camera.valid=true;
+    for(int i=0;i<3;++i) im.camera.from_rgb[i][i]=im.camera.to_rgb[i][i]=1;
+    // Measure scene light before the camera tone curve changes the slope.
+    auto level=[&](const dd::Edits& e,int x) {
+        RGB out;
+        float scene[3];
+        dd::render_preview_span(im,e,x,16,1,out.data(),scene,false);
+        return scene[1];
+    };
+    auto ratio=[&](int x) {
+        auto amplitude=[&](const dd::Edits& e) {
+            return level(e,x)-level(e,0);
+        };
+        return double(amplitude(raw))/amplitude(plain);
+    };
+    std::printf("RAW noise %.3f, narrow and broad contrast %.3f %.3f\n",ratio(16),ratio(32),ratio(50));
+    check(ratio(16)<1 && ratio(16)>.8,"unexpected RAW noise response");
+    check(ratio(32)>1.10 && ratio(32)<1.35 && ratio(50)>1.04,"RAW texture and local contrast");
+    for(int x=125;x<165;++x)
+        check(level(raw,x)==level(plain,x),"RAW halo across a strong diagonal");
+    struct Tiles final : dd::TileSource {
+        const dd::Image& im;
+        explicit Tiles(const dd::Image& image):im(image){}
+        void read(int x,int y,int w,int h,float* out) const override {
+            for(int j=0;j<h;++j)
+                std::copy_n(im.rgb.data()+3*((y+j)*im.width+x),3*w,out+3*j*w);
+        }
+    };
+    dd::Image tiled{im.width,im.height,{}};
+    tiled.camera=im.camera;
+    tiled.tiles=std::make_shared<Tiles>(im);
+    std::vector<std::uint16_t> full(3*im.width),part(full.size());
+    auto manual=raw;
+    manual.texture=20; manual.clarity=10;
+    for(const auto& e:{raw,plain,manual,raw}) {
+        dd::render_row(im,e,16,full.data());
+        for(int x=0;x<im.width;x+=17)
+            dd::render_span(tiled,e,x,16,std::min(17,im.width-x),part.data()+3*x);
+        check(full==part,"RAW detail changed at tile or partial span boundary");
+    }
+}
+
 void test_dehaze_silhouette() {
     // Blue sky above an island with a flat summit and sloping sides. Check both
     // preview and full-size radii without allocating a full 60 MP photograph.
@@ -275,5 +330,6 @@ int main() {
     test_tools();
     test_noise();
     test_atmosphere();
+    test_raw_detail();
     test_dehaze_silhouette();
 }

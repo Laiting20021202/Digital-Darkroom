@@ -31,10 +31,10 @@ struct DDPhoto { dd::Image image; }; // Shared with ipad/Engine/Bridge.cpp.
 
 EM_JS(void, rawInfo, (int w, int h, int fw, int fh, const char* make,
                      const char* model, const char* lens, float iso, float shutter,
-                     float aperture, float focal), {
+                     float aperture, float focal, int reference), {
     Module['rawInfo'] = {width:w, height:h, fullWidth:fw, fullHeight:fh,
         make:UTF8ToString(make), model:UTF8ToString(model), lens:UTF8ToString(lens),
-        iso:iso, shutter:shutter, aperture:aperture, focal:focal};
+        iso:iso, shutter:shutter, aperture:aperture, focal:focal, reference:!!reference};
 })
 EM_JS(void, rawError, (const char* reason), {
     Module['rawError'] = UTF8ToString(reason);
@@ -78,7 +78,7 @@ EMSCRIPTEN_KEEPALIVE DDPhoto* dd_web_raw(void* bytes, size_t size, int edge, int
         if (edge>0) p->image = dd::raw_preview(source,edge,true,recover);
         rawInfo(edge>0?p->image.width:source.width,edge>0?p->image.height:source.height,
                 source.width,source.height,m.make.c_str(),m.model.c_str(),m.lens.c_str(),
-                m.iso,m.shutter,m.aperture,m.focal);
+                m.iso,m.shutter,m.aperture,m.focal,source.camera.reference.valid);
         if (!edge) p->image=std::move(source);
         return p.release();
     } catch (const std::exception& e) { rawError(e.what()); }
