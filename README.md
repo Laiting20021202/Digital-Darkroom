@@ -2,7 +2,7 @@
 
 [![Build and test](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml/badge.svg)](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml)
 
-**0.18.0 · Ubuntu 預覽版**。本機多張 RAW、JPEG、PNG 和 TIFF 匯入、無損編輯與全尺寸輸出。顯影、裁切、調色與匯出全程可用 CPU，桌面預設使用 Cairo。執行時不需要登入、網路或遠端運算。介面使用繁體中文，沒有上傳照片的功能。
+**0.19.0 · Ubuntu 預覽版**。本機多張 RAW、JPEG、PNG 和 TIFF 匯入、無損編輯與全尺寸輸出。顯影、裁切、調色與匯出全程可用 CPU，桌面預設使用 Cairo。執行時不需要登入、網路或遠端運算。介面使用繁體中文，沒有上傳照片的功能。
 
 ### 0.8.0 使用方式
 
@@ -43,6 +43,10 @@ Shift+E 開「匯出為」。底部固定提供 JPEG、TIFF 16 和 HDR TIFF 32�
 ### 0.18.0 使用方式
 
 底欄可裁切和旋轉。右上角「☰」切換全螢幕、色階分佈圖、資訊、評等、左手編輯，或套用前一張的調整。格點點「選取」，點第一張、開啟「連選」、點最後一張。
+
+### 0.19.0 使用方式
+
+點「光線 → 描述檔」，在兩欄膠卷中選擇調性，拖動「總量」，按住照片看中性基底。點星號收藏，從分類清單選「最愛」。點「中性」只重設描述檔，點「完成」回光線。可查看[20 款底片、顯影原理及適用範圍](docs/PROFILES.md)。
 
 ## 在 Ubuntu 開始使用
 

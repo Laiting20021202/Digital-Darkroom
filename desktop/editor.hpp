@@ -1,6 +1,7 @@
 #pragma once
 
 #include "style.hpp"
+#include "film_style.hpp"
 #include "preview.hpp"
 #include "view.hpp"
 #include "color.hpp"
@@ -946,6 +947,7 @@ struct Editor {
         auto* wheel=gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
         gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(wheel),GTK_PHASE_CAPTURE);
         g_signal_connect(wheel,"scroll",G_CALLBACK(+[](GtkEventControllerScroll*,double,double dy,Editor* e)->gboolean {
+            if(e->tab==12 && !e->view.cropping) return FALSE;
             auto* a=gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(e->scroll));
             gtk_adjustment_set_value(a,gtk_adjustment_get_value(a)+dy*54);
             return TRUE;
@@ -954,6 +956,7 @@ struct Editor {
         auto* swipe=gtk_gesture_swipe_new();
         gtk_gesture_single_set_touch_only(GTK_GESTURE_SINGLE(swipe),TRUE);
         g_signal_connect(swipe,"swipe",G_CALLBACK(+[](GtkGestureSwipe*,double vx,double vy,Editor* e){
+            if(e->tab==12) return;
             auto* adj=gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(e->scroll));
             if(e->busy || e->view.cropping || std::abs(vy)<500 || std::abs(vx)>std::abs(vy) ||
                gtk_adjustment_get_value(adj)>0) return;
@@ -1102,9 +1105,9 @@ struct Editor {
             e->auto_adjust();
         }),this,"number");
         build_natural(head,light);
+        profiles(light);
         for(int i:{0,1,2,3,8,9}) control(light,i);
         child(light,"曲線",1);
-        profiles(light);
         auto* colors=box(nullptr,0,true);
         gtk_stack_add_named(GTK_STACK(pages),colors,"color");
         auto* col=group(colors);
@@ -1406,7 +1409,8 @@ struct Editor {
         gtk_widget_set_size_request(window,850,520);
         gtk_widget_add_css_class(window,"darkroom");
         auto* css=gtk_css_provider_new();
-        gtk_css_provider_load_from_data(css,theme,-1);
+        auto styles=std::string(theme)+film_style;
+        gtk_css_provider_load_from_data(css,styles.c_str(),-1);
         gtk_style_context_add_provider_for_display(gtk_widget_get_display(window),GTK_STYLE_PROVIDER(css),
                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
         g_object_unref(css);

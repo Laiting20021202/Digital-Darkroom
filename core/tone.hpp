@@ -139,11 +139,89 @@ struct PointCurve {
     }
 };
 
+// Original scene-linear interpretations, not measured stock responses.
+// Color coefficients act on R-G and B-G differences in BT.2020. Neutral
+// samples have zero differences, so a profile never tints a gray ramp.
+struct FilmStock {
+    float mid,contrast,toe,shoulder;
+    float saturation=0,rg_from_bg=0,bg_from_rg=0,shade=0,sun=0;
+    float red=0,blue=0; // monochrome sensitivities, green is the remainder
+};
+
+struct Film {
+    static constexpr FilmStock stocks[]{
+        // mid, contrast, toe, shoulder, saturation, RG<-BG, BG<-RG, shade, sun
+        { .070f,-.040f, .12f,.22f, -.12f,-.050f,-.060f, .010f, .100f}, // Portra 160
+        { .038f, .055f, .14f,.29f, -.04f,-.075f,-.040f,-.055f, .125f}, // Portra 400
+        { .008f, .105f, .22f,.36f, -.15f,-.045f, .035f,-.120f, .160f}, // Portra 800
+        { .085f,-.080f, .16f,.24f, -.18f, .120f,-.105f,-.085f, .015f}, // Pro 400H
+        { .055f, .075f, .04f,.29f,  .12f,-.115f, .025f, .075f, .180f}, // Gold 200
+        { .022f, .150f, .03f,.36f,  .20f, .025f, .100f,-.040f, .105f}, // Ultramax 400
+        {-.025f, .090f, .09f,.26f,  .09f, .160f,-.060f,-.095f, .030f}, // Superia 400
+        { .040f, .015f, .05f,.22f, -.02f, .105f,-.120f, .005f, .085f}, // C200
+        {-.012f, .190f,-.02f,.37f,  .25f,-.090f, .075f, .005f, .045f}, // Ektar 100
+        {-.048f, .240f,-.06f,.39f,  .34f, .095f,-.120f,-.055f, .015f}, // Velvia 50
+        {-.010f, .125f,-.02f,.28f,  .11f, .030f,-.025f,-.050f,-.015f}, // Provia 100F
+        { .045f,-.015f, .03f,.19f, -.04f, .030f, .080f,-.020f, .065f}, // Astia 100F
+        {-.025f, .105f, .16f,.36f, -.09f,-.155f, .105f,-.260f,-.040f}, // 800T
+        { .018f,-.090f, .18f,.25f, -.16f,-.130f, .060f,-.145f, .175f}, // Vision3 250D
+        {-.045f,-.035f, .25f,.31f, -.21f,-.100f, .155f,-.230f, .090f}, // Vision3 500T
+        {-.030f, .205f,-.03f,.33f,  .15f,-.135f, .165f, .030f, .140f}, // Kodachrome 64
+        {-.020f, .215f,-.04f,.35f, 0,0,0,0,0,.390f, .035f}, // Tri-X 400
+        { .035f, .070f, .12f,.27f, 0,0,0,0,0,.295f, .135f}, // HP5 Plus
+        { .010f, .150f, .00f,.32f, 0,0,0,0,0,.205f, .060f}, // ACROS 100
+        {-.035f,-.035f, .29f,.33f, 0,0,0,0,0,.330f, .205f}  // Delta 3200
+    };
+    static constexpr int first=int(Look::portra160);
+    static_assert(first+std::size(stocks)==last_look+1);
+    const FilmStock* stock=nullptr;
+    float strength=0;
+    explicit Film(const Edits& e) {
+        if(e.process<11 || int(e.look)<first || int(e.look)>last_look || !(e.look_amount>0)) return;
+        stock=&stocks[int(e.look)-first];
+        strength=std::min(2.f,e.look_amount*.01f);
+    }
+    RGB apply(RGB c) const {
+        const auto& s=*stock;
+        const auto w=wide_rgb(c);
+        float rg=w.r-w.g,bg=w.b-w.g;
+        if(s.red) {
+            float gray=w.g+s.red*rg+s.blue*bg;
+            c=c.around(gray,1-std::min(1.f,strength));
+        } else {
+            float y=c.luma(),range=w.high()-w.low();
+            // Fade dye crossover near black, highlights, warm skin and the
+            // gamut boundary. Warmth is relative to chroma, not an RGB bias.
+            float inv=1/(range+.0001f);
+            float skin=smooth(5*rg*inv)*smooth(-5*bg*inv);
+            float weight=strength*(1-.76f*skin)*smooth(y/.012f)/(1+y*y);
+            weight*=.3f+.7f*smooth(w.low()/std::max(.001f,.6f*y));
+            float warm=range*(s.shade+(s.sun-s.shade)*smooth(y/.36f));
+            float r=weight*(s.saturation*rg+s.rg_from_bg*bg+warm);
+            float b=weight*(s.saturation*bg+s.bg_from_rg*rg-warm);
+            float g=-.2627002f*r-.0593017f*b;
+            auto delta=srgb({g+r,g,g+b});
+            c={c.r+delta.r,c.g+delta.g,c.b+delta.b};
+        }
+        // Positive slopes through the toe, pivot and shoulder, including
+        // over-white scene values. No clamping to the SDR display interval.
+        float y=c.luma();
+        if(!(y>0)) return c;
+        float scale=1+strength*(s.mid+s.contrast*(y-.18f)/(y+.18f)+s.toe*.026f/(y+.026f));
+        // Taper toe lift at the noise floor to avoid amplifying near-black casts.
+        if(y<.012f && scale>1) scale=1+(scale-1)*smooth(y/.012f);
+        float d=y*scale-.46f;
+        if(d>0) scale-=strength*s.shoulder*(d/y)*(d/(d+.35f));
+        return {c.r*scale,c.g*scale,c.b*scale};
+    }
+};
+
 struct Basic {
+    Film film;
     RGB gain;
     float contrast, shadows, highlights, whites, blacks, saturation, vibrance, knee;
     bool shaping, chroma, wide;
-    explicit Basic(const Edits& e,bool balanced=false) {
+    explicit Basic(const Edits& e,bool balanced=false): film(e) {
         wide=e.process>=11;
         gain={std::exp2(e.temperature*.006f+e.tint*.002f),std::exp2(-e.tint*.004f),
               std::exp2(-e.temperature*.006f+e.tint*.002f)};
@@ -207,6 +285,7 @@ struct Basic {
 
     RGB apply(const float* src,float ceiling=1) const {
         RGB c{src[0]*gain.r,src[1]*gain.g,src[2]*gain.b};
+        if(film.stock) c=film.apply(c);
         if(!shaping && !chroma) return c;
         float y=c.luma();
         // A camera matrix can give a near-black pixel negative luminance

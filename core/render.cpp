@@ -383,6 +383,11 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
         return;
     }
     const tone::Mixer mix(e.hsl);
+    // Preserve the original hue for monochrome mixer luminance. Fade out
+    // residual RGB curve/grading tints before the fully monochrome endpoint.
+    const float silver=wide && is_film_mono(e.look) ? tone::smooth((e.look_amount-75)/25) : 0;
+    auto colorSource=basic;
+    colorSource.film.stock=nullptr;
     const tone::Grading grade(e);
     const Spline fixed[]{Spline(e.curves[0]),Spline(e.curves[1]),Spline(e.curves[2]),Spline(e.curves[3])};
     const auto curve=[&](int i,float v) { return free[i].count ? free[i](v) : fixed[i](v); };
@@ -394,7 +399,14 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
         auto c=display(linear);
         if(mixer || mono) {
             float gray=mono ? code(wide ? tone::srgb(linear).luma():linear.luma())/65535.f : 0;
-            c=mix.apply(c,mono,gray);
+            auto adjusted=mix.apply(c,mono,gray);
+            if(mixer && silver>0) {
+                auto source=tone::wide_rgb(colorSource.apply(src,extended ? hdr.ceiling:1.f));
+                if constexpr(extended) source=hdr.map(hdr.limit(source));
+                float value=mix.apply(display(source),true,c.luma()).r;
+                adjusted=adjusted.around(value,1-silver);
+            }
+            c=adjusted;
         }
         if(curves) {
             if(free[4].count || parametric.count) {
@@ -405,6 +417,7 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
         }
         if(grading) c=grade.apply(c);
         if constexpr(wide) {
+            if(silver>0 && (curves || grading)) c=c.around(c.luma(),1-silver);
             if(e.grain) Hdr::grain(c,ox+x,oy,e);
             tone::RGB mapped{Hdr::decode(c.r),Hdr::decode(c.g),Hdr::decode(c.b)};
             if(hdr_output) mapped=hdr.limit(hdr.map(mapped,true));
@@ -440,7 +453,9 @@ std::array<float,8> hue_weights(const Image& image,const std::array<float,3>& rg
     const Hdr hdr(e.hdr ? e.headroom:2.f);
     const camera::Balance balance(image.camera,e);
     auto sample=balance.apply(rgb);
-    auto linear=tone::Basic(e,balance.active).apply(sample.data(),e.hdr ? hdr.ceiling:1.f);
+    tone::Basic basic(e,balance.active);
+    if(is_film_mono(e.look) && e.look_amount>=100) basic.film.stock=nullptr;
+    auto linear=basic.apply(sample.data(),e.hdr ? hdr.ceiling:1.f);
     if(e.process>=11) linear=tone::wide_rgb(linear);
     auto c=display(e.hdr ? hdr.map(hdr.limit(linear)):linear);
     float delta=c.high()-c.low();
@@ -590,7 +605,8 @@ Edits natural_target(const Image& small,const Edits& base) {
     float protection=(1-headroom)*(.4f+.6f*tone::smooth(12.f*bright/n));
     adjust(result.highlights,-18*protection);
     if(base.modern && base.v3) adjust(result.whites,-5*protection);
-    if(visible && !base.monochrome && base.look!=Look::mono) {
+    if(visible && !base.monochrome && base.look!=Look::mono &&
+       !(base.process>=11 && is_film_mono(base.look) && base.look_amount>=100)) {
         float boost=tone::smooth(vivid/.08f)*tone::smooth((.88f-vivid)/.52f);
         // Leave scenes with a large near-black region alone: a global boost
         // there would amplify dark chroma noise along with muted colors.

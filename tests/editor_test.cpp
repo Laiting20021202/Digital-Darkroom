@@ -115,6 +115,41 @@ int main() {
     require(ui.photo.edits.look==dd::Look::color,"profile choice");
     ui.step(-1); ui.go(0);
     auto stable=ui.photo.edits;
+    auto graded=stable; graded.temperature=15; graded.contrast=-12; graded.exposure=-.5f;
+    graded.hsl[3].saturation=21; graded.geometry.flip_x=true;
+    ui.edit(graded);
+    g_signal_emit_by_name(ui.profile_entry,"clicked");
+    require(ui.tab==12 && gtk_widget_get_mapped(ui.profile_page),"open profile gallery");
+    for(int i=0;i<20;++i) {
+        g_signal_emit_by_name(ui.film_cards[i],"clicked");
+        auto expected=graded; expected.look=dd::Look(i+3);
+        require(ui.photo.edits==expected,"profile overwrote manual edits");
+    }
+    gtk_range_set_value(GTK_RANGE(ui.look_amount.scale),155);
+    require(ui.photo.edits.look_amount==155 && ui.photo.edits.look==dd::Look(22),"film amount");
+    ui.temporary(-1);
+    require(ui.view.temporary==graded,"hold compares profile alone");
+    ui.clear_hold();
+    g_signal_emit_by_name(ui.film_stars[2],"clicked");
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.film_filter),6);
+    require(gtk_widget_get_visible(ui.film_tiles[2]) && !gtk_widget_get_visible(ui.film_tiles[1]),"profile favorites");
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.film_filter),0);
+    g_signal_emit_by_name(ui.profile_reset,"clicked");
+    require(ui.photo.edits==graded,"reset only profile");
+    g_signal_emit_by_name(ui.profile_fav,"clicked");
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.film_filter),6);
+    require(gtk_widget_get_visible(ui.basic_row) && gtk_widget_get_visible(ui.basic_favorites[0]) &&
+            !gtk_widget_get_visible(ui.basic_favorites[1]),"basic profiles missing from favorites");
+    g_signal_emit_by_name(ui.profile_fav,"clicked");
+    require(!gtk_widget_get_visible(ui.basic_row),"basic profile still shown after unstar");
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.film_filter),0);
+    g_signal_emit_by_name(ui.profile_done,"clicked");
+    require(ui.tab==0,"done from gallery");
+    ui.step(-1);
+    require(ui.photo.edits.look_amount==155 && int(ui.photo.edits.look)==22,"profile undo");
+    ui.edit(stable);
+    ui.history={stable}; ui.pos=0;
+    ui.persist();
     ui.auto_adjust();
     require(ui.photo.edits!=stable,"automatic tone and color");
     ui.step(-1);

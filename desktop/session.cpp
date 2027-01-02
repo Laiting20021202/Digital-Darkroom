@@ -30,7 +30,7 @@ struct RecipeLock {
 };
 
 namespace {
-constexpr int recipe_version=13,latest_process=11;
+constexpr int recipe_version=14,latest_process=11;
 // Keep the read and write schemas together. Unknown and incomplete records are
 // rejected before the editor can replace them with a partially restored recipe.
 void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
@@ -183,7 +183,7 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
     if(e.process!=7 && (e.process<10 || !e.v3 || !e.modern))
         throw std::runtime_error("不支援的顯影流程");
     int look=int(e.look);
-    field("look",look,0,2);
+    field("look",look,0,version>=14 && e.process>=11?dd::last_look:2);
     e.look=dd::Look(look);
     field("look_amount",e.look_amount,0,200);
     field("recover",e.recover,0,1);
@@ -268,7 +268,7 @@ Session open_photo(const fs::path& path, const Session* current) {
         if(g_key_file_load_from_file(f.get(),path.c_str(),G_KEY_FILE_NONE,nullptr)) {
             int profile=g_key_file_get_integer(f.get(),"default","profile",nullptr);
             double amount=g_key_file_get_double(f.get(),"default","amount",nullptr);
-            if(profile>=0 && profile<=2 && amount>=0 && amount<=200) {
+            if(profile>=0 && profile<=dd::last_look && amount>=0 && amount<=200) {
                 s.baseline.look=dd::Look(profile); s.baseline.look_amount=amount;
             }
         }
@@ -300,9 +300,11 @@ void prepare_preview(Session& s,const dd::Edits& edits) {
 
 static bool write_edits(const Session& photo,const PresetOptions* options) {
     KeyFile data(g_key_file_new(), g_key_file_unref);
-    g_key_file_set_integer(data.get(),"edit","version",recipe_version);
     auto edits=photo.edits;
-    try { recipe_fields(data.get(),edits,recipe_version,false); }
+    // Keep recipes that do not use film profiles readable by 0.13–0.18.
+    int version=int(edits.look)>2?recipe_version:13;
+    g_key_file_set_integer(data.get(),"edit","version",version);
+    try { recipe_fields(data.get(),edits,version,false); }
     catch(const std::exception&) { return false; }
     if (!photo.lock) return false;
     if(options) {
@@ -506,6 +508,8 @@ dd::Edits preset_result(const dd::Edits& src,dd::Edits dst,int sections,float am
     using P=PresetOptions;
     if(!std::isfinite(amount) || amount<0 || amount>100) throw std::runtime_error("總量需介於 0 至 100");
     if(!amount) return dst;
+    if((sections&P::color) && int(src.look)>2 && dst.process<11)
+        throw std::runtime_error("底片描述檔需要先升級顯影");
     // Preserve the target's development process, local edits, lens calibration
     // and geometry at every amount, including 100%.
     if(amount==100 && sections==P::all && src.process==dst.process) return apply_look(src,dst);

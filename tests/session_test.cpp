@@ -208,6 +208,24 @@ int main() {
         std::ofstream(first.recipe,std::ios::app)<<"path4_1x=1e-7\n";
         try { open_photo(copy,&first); return 1; } catch(const std::runtime_error&) {}
         require(save_edits(first));
+        auto color=first.edits;
+        for(int i=3;i<=dd::last_look;++i) {
+            first.edits.look=dd::Look(i);
+            first.edits.look_amount=i%2?0:187;
+            require(save_edits(first));
+            require(open_photo(copy,&first).edits==first.edits);
+        }
+        auto film=first.edits;
+        save_preset("film-test",film);
+        require(load_preset("film-test").look==film.look && load_preset("film-test").look_amount==187);
+        auto old_color=color; old_color.process=10;
+        try { preset_result(film,old_color,PresetOptions::all,100); return 1; } catch(const std::runtime_error&) {}
+        for(auto invalid:{"version=13","process=10","look=23","look_amount=201"}) {
+            require(save_edits(first));
+            std::ofstream(first.recipe,std::ios::app)<<invalid<<"\n";
+            try { open_photo(copy,&first); return 1; } catch(const std::runtime_error&) {}
+        }
+        first.edits=color; require(save_edits(first));
         std::ofstream(first.recipe,std::ios::app)<<"version=10\nprocess=10\n";
         auto v10=open_photo(copy,&first);
         require(v10.edits.process==10 && v10.edits.look==dd::Look::color && v10.edits.parametric==dd::Edits{}.parametric);

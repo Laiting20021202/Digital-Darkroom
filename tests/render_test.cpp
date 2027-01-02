@@ -266,6 +266,10 @@ static void check_camera() {
     std::uint16_t row[24];
     dd::render_row(im,e,0,row);
     require(std::abs(int(row[0])-row[1])<=1 && std::abs(int(row[1])-row[2])<=1);
+    auto film=e;
+    film.process=11; film.look=dd::Look::velvia50;
+    dd::render_row(im,film,0,row);
+    require(std::abs(int(row[0])-row[1])<=1 && std::abs(int(row[1])-row[2])<=1);
     float temperature=e.temperature;
     im.rgb[0]=1; im.rgb[1]=im.rgb[2]=0;
     require(dd::auto_white_balance(im,e) && std::abs(e.temperature-temperature)<.51f);
@@ -463,7 +467,87 @@ static void check_natural() {
     require(!legacy.v3 && !legacy.modern && legacy.whites==selected.whites && legacy.process==7);
 }
 
+static void check_film_profiles() {
+    static_assert(int(dd::Look::neutral)==0 && int(dd::Look::color)==1 && int(dd::Look::mono)==2);
+    static_assert(dd::last_look==22);
+    dd::Image chart{9,1,{
+        .46f,.23f,.14f, .18f,.18f,.18f, .68f,.03f,.02f,
+        .06f,.46f,.07f, .02f,.07f,.52f, .08f,.31f,.36f,
+        .52f,.34f,.06f, .20f,.05f,.33f, .01f,.03f,.06f}};
+    auto render=[&](const dd::Edits& e) {
+        std::array<uint16_t,27> data{};
+        dd::render_row(chart,e,0,data.data());
+        return data;
+    };
+    dd::Image ramp{4097,1,{}};
+    for(int x=0;x<ramp.width;++x) ramp.rgb.insert(ramp.rgb.end(),3,x/1024.f);
+    std::vector<float> hdr(ramp.rgb.size());
+    std::vector<uint16_t> sdr(ramp.rgb.size());
+    dd::Edits base; base.process=11;
+    auto neutral=render(base);
+    std::array<decltype(neutral),20> standard{};
+    for(int id=3;id<=dd::last_look;++id) {
+        auto e=base;
+        e.look=dd::Look(id);
+        e.look_amount=0;
+        require(render(e)==neutral);
+        e.process=10; e.look_amount=100;
+        require(render(e)==render(dd::Edits{.process=10}));
+        e.process=11;
+        auto saved=e;
+        auto full=render(e);
+        require(e==saved && full!=neutral && full==render(e));
+        for(int j=3;j<id;++j) require(standard[j-3]!=full);
+        standard[id-3]=full;
+        e.look_amount=50;
+        auto half=render(e);
+        require(half!=neutral && half!=full);
+        e.look_amount=200;
+        auto twice=render(e);
+        require(twice!=full);
+        if(id>=19) {
+            require(half[0]>half[2]);
+            for(auto result:{full,twice})
+                for(size_t i=0;i<result.size();i+=3)
+                    require(result[i]==result[i+1] && result[i]==result[i+2]);
+            auto band=dd::hue_band({.46f,.23f,.14f},e);
+            require(band>=0);
+            e.hsl[band].luminance=45;
+            auto lifted=render(e);
+            require(lifted[0]>twice[0] && lifted[0]==lifted[1] && lifted[0]==lifted[2]);
+            e.hsl={};
+            e.grades[1]={220,65,1}; e.curves[3][2]=.64f; e.grain=12;
+            auto edited=render(e);
+            require(edited!=twice && edited[0]==edited[1] && edited[0]==edited[2]);
+        } else {
+            // Warm colors stay ordered and avoid dramatic saturation jumps.
+            require(full[0]>full[1] && full[1]>full[2]);
+            require(std::abs(float(full[2])/full[0]-float(neutral[2])/neutral[0])<.10f);
+        }
+        e=saved;
+        for(float amount:{50.f,100.f,200.f}) {
+            e.look_amount=amount;
+            dd::render_row(ramp,e,0,sdr.data());
+            dd::render_hdr_row(ramp,e,0,hdr.data());
+            for(size_t i=0;i<sdr.size();i+=3) {
+                require(sdr[i]==sdr[i+1] && sdr[i]==sdr[i+2]);
+                require(hdr[i]==hdr[i+1] && hdr[i]==hdr[i+2] && std::isfinite(hdr[i]));
+                if(i) require(sdr[i]>=sdr[i-3] && hdr[i]>=hdr[i-3]);
+            }
+            require(hdr[3*2048]>1 && hdr.back()>hdr[3*2048]);
+        }
+    }
+    // Zero strength also preserves a prior manual recipe through the slow path.
+    base.exposure=.25f; base.temperature=15; base.contrast=-33; base.grades[1]={120,18,2};
+    base.curves[2][2]=.42f; base.hsl[0].saturation=-12; base.hdr=true;
+    for(auto look:{dd::Look::portra400,dd::Look::acros100}) {
+        auto e=base; e.look=look; e.look_amount=0;
+        require(render(e)==render(base));
+    }
+}
+
 int main() {
+    check_film_profiles();
     check_natural();
     check_looks();
     dd::Image im{3,1,{.18f,.18f,.18f, 1,0,0, 0,0,1.5f}};

@@ -101,7 +101,14 @@ struct LocalEdit : MaskPart {
 };
 float mask_weight(const LocalEdit& edit,Point uv,int w,int h);
 
-enum class Look { neutral, color, mono };
+enum class Look {
+    neutral, color, mono,
+    portra160, portra400, portra800, pro400h, gold200, ultramax400, superia400, c200,
+    ektar100, velvia50, provia100f, astia100f, tungsten800, vision250d, vision500t,
+    kodachrome64, triX400, hp5Plus, acros100, delta3200
+};
+inline constexpr int last_look=int(Look::delta3200);
+constexpr bool is_film_mono(Look look) { return look>=Look::triX400 && look<=Look::delta3200; }
 struct Edits {
     float exposure = 0, contrast = 0, highlights = 0, shadows = 0;
     float temperature = 0, tint = 0, vibrance = 0, saturation = 0;

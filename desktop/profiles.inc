@@ -12,25 +12,53 @@ bool transition(const dd::Edits& to) {
     catch(const std::exception& x) { notify(x.what(),true); redraw(); return false; }
     return true;
 }
+#include "film_profiles.inc"
+
 void profiles(GtkWidget* parent) {
-    auto* page=profile_page=box(nullptr,8,true);
-    gtk_widget_add_css_class(page,"group");
-    gtk_stack_add_named(GTK_STACK(pages),page,"profiles");
-    auto* title=box(page,5);
+    profile_page=box(nullptr,0,true);
+    auto* head=box(profile_page,6,true);
+    gtk_widget_add_css_class(head,"film-head");
+    gtk_widget_set_margin_start(head,12);gtk_widget_set_margin_end(head,12);
+    gtk_widget_set_margin_top(head,7);gtk_widget_set_margin_bottom(head,4);
+    auto* title=box(head,5);
     label(title,"描述檔","heading",true);
-    profile_fav=button(title,nullptr,"★ 最愛","選取或移除最愛描述檔",G_CALLBACK(+[](GtkButton*,Editor* e) {
-        if(!e->updating) e->set_favorite();
-    }),this,"compact",true);
-    const char* labels[]={"中性","彩色","單色",nullptr};
-    profile_choice=add(page,gtk_drop_down_new_from_strings(labels),"color-control");
-    g_signal_connect(profile_choice,"notify::selected",G_CALLBACK(+[](GtkDropDown* list,GParamSpec*,Editor* e) {
-        if(e->updating) return;
-        auto edits=e->photo.edits; edits.look=dd::Look(gtk_drop_down_get_selected(list));
-        e->edit(edits);
+    profile_reset=button(title,nullptr,"中性","恢復中性描述檔",G_CALLBACK(+[](GtkButton*,Editor* e){
+        e->choose_profile(0);
+    }),this,"compact");
+    profile_done=button(title,nullptr,"完成","返回光線",G_CALLBACK(+[](GtkButton*,Editor* e){e->go(0);}),this,"primary");
+    auto* row=box(head,5);
+    auto* names=gtk_string_list_new(nullptr);
+    for(int id=0;id<=22;++id) gtk_string_list_append(names,profile_name(id));
+    profile_choice=add(row,gtk_drop_down_new(G_LIST_MODEL(names),nullptr),"color-control",true);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(profile_choice),GTK_ACCESSIBLE_PROPERTY_LABEL,"目前描述檔",-1);
+    g_signal_connect(profile_choice,"notify::selected",G_CALLBACK(+[](GtkDropDown* list,GParamSpec*,Editor* e){
+        e->choose_profile(int(gtk_drop_down_get_selected(list)));
     }),this);
-    look_amount.build(page,"總量",0,200,1,nullptr,[this](float v){
+    profile_fav=button(row,nullptr,"★ 最愛","選取或移除最愛描述檔",G_CALLBACK(+[](GtkButton* b,Editor* e){
+        e->set_favorite(int(e->photo.edits.look),gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b)));
+    }),this,"compact",true);
+    look_amount.build(head,"總量",0,200,1,nullptr,[this](float v){
         auto edits=photo.edits; edits.look_amount=v; edit(edits,901);
     });
+    auto* filters=box(head,6);
+    label(filters,"底片","heading",true);
+    const char* groups[]={"全部底片","人像","日常","風景","電影","黑白","★ 最愛",nullptr};
+    film_filter=add(filters,gtk_drop_down_new_from_strings(groups),"color-control");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(film_filter),GTK_ACCESSIBLE_PROPERTY_LABEL,"底片分類",-1);
+    g_signal_connect(film_filter,"notify::selected",G_CALLBACK(+[](GtkDropDown*,GParamSpec*,Editor* e){
+        e->filter_films();
+        gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(e->profile_scroll)),0);
+    }),this);
+    film_upgrade=label(head,"請返回光線並升級顯影，即可使用底片。","muted");
+    profile_scroll=add(profile_page,gtk_scrolled_window_new());
+    gtk_widget_set_vexpand(profile_scroll,TRUE);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(profile_scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
+    auto* page=box(nullptr,8,true);
+    gtk_widget_add_css_class(page,"film-collection");
+    gtk_widget_set_margin_start(page,10);gtk_widget_set_margin_end(page,10);
+    gtk_widget_set_margin_bottom(page,12);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(profile_scroll),page);
+    build_film_grid(page);
     recover=add(page,gtk_check_button_new_with_label("重建 RAW 亮部"));
     g_signal_connect(recover,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Editor* e){
         if(e->updating) return;
@@ -46,31 +74,42 @@ void profiles(GtkWidget* parent) {
             else e->notify("無法儲存此機型的預設設定",true);
         }),this);
     Presets::note(page,"本機顯影外觀。亮部重建只估算仍留有可用訊號的區域。色溫以相對值顯示。");
-    button(page,nullptr,"完成","返回光線",G_CALLBACK(+[](GtkButton*,Editor* e){e->go(0);}),this,"compact");
-    button(parent,nullptr,"描述檔","選擇顯影描述檔  Shift+B",G_CALLBACK(+[](GtkButton*,Editor* e){e->go(12);}),this,"compact");
-}
-fs::path favorite_path() const {
-    return fs::path(g_get_user_data_dir())/"digital-darkroom"/("favorite-"+std::to_string(int(photo.edits.look)));
-}
-void set_favorite() {
-    auto path=favorite_path();
-    std::error_code ec;
-    if(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(profile_fav))) {
-        if(!g_file_set_contents(path.c_str(),"1",1,nullptr)) notify("無法儲存最愛",true);
-    } else if(!fs::remove(path,ec) && ec) notify("無法移除最愛",true);
+    profile_entry=add(parent,gtk_button_new(),"film-entry");
+    auto* line=box(nullptr,7);
+    gtk_button_set_child(GTK_BUTTON(profile_entry),line);
+    add(line,gtk_image_new_from_icon_name("view-grid-symbolic"));
+    label(line,"描述檔",nullptr,true);
+    profile_caption=label(line,"中性","accent");
+    add(line,gtk_image_new_from_icon_name("go-next-symbolic"));
+    gtk_accessible_update_property(GTK_ACCESSIBLE(profile_entry),GTK_ACCESSIBLE_PROPERTY_LABEL,"選擇描述檔  Shift+B",-1);
+    g_signal_connect(profile_entry,"clicked",G_CALLBACK(+[](GtkButton*,Editor* e){e->go(12);}),this);
+    mount_profiles();
 }
 void refresh_profiles() {
     auto& e=photo.edits;
     auto& cam=photo.original.camera;
-    gtk_widget_set_sensitive(profile_page,e.process>=10);
+    gtk_widget_set_sensitive(profile_choice,e.process>=10);
+    gtk_widget_set_sensitive(profile_reset,e.process>=10);
+    gtk_widget_set_sensitive(profile_fav,e.process>=10);
+    gtk_widget_set_visible(film_upgrade,e.process<11);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(profile_choice),guint(e.look));
-    std::error_code ec;
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(profile_fav),fs::exists(favorite_path(),ec));
+    text(profile_caption,profile_name(int(e.look)));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(profile_fav),is_favorite(int(e.look)));
+    for(int i=0;i<3;++i) {
+        gtk_widget_set_sensitive(basic_favorites[i],e.process>=10);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(basic_favorites[i]),int(e.look)==i);
+    }
+    for(size_t i=0;i<film_cards.size();++i) {
+        gtk_widget_set_sensitive(film_cards[i],e.process>=11);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(film_cards[i]),int(e.look)==int(i)+3);
+    }
     gtk_check_button_set_active(GTK_CHECK_BUTTON(recover),e.recover);
     gtk_widget_set_visible(recover,bool(photo.original.raw));
+    gtk_widget_set_sensitive(recover,e.process>=10);
+    gtk_widget_set_sensitive(save_default,e.process>=10);
     gtk_widget_set_visible(save_default,photo.original.raw && !cam.model.empty());
     look_amount.set(e.look_amount,100);
-    gtk_widget_set_visible(look_amount.row,e.look==dd::Look::color);
+    gtk_widget_set_sensitive(look_amount.row,e.process>=10 && (e.look==dd::Look::color || int(e.look)>=3));
     text(camera_status,!photo.original.raw?"已顯影影像 · 相對色溫":cam.model+"  ·  "+
         (cam.wb_applied?"已套用白平衡":cam.valid && cam.as_shot?"拍攝設定 · 相機白平衡":"相對白平衡"));
 }
