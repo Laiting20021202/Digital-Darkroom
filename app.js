@@ -654,7 +654,7 @@ function showOptions(){
     theme(v);options.theme=v;setting('options',options);requestPreview()
   })
   button('安裝與離線使用',showHelp)
-  elem('small','Digital Darkroom　0.23.7　·　'+(offline?'離線就緒':'尚未確認離線快取'))
+  elem('small','Digital Darkroom　0.23.8　·　'+(offline?'離線就緒':'尚未確認離線快取'))
 }
 function showHelp(){
   modal('安裝與離線使用')

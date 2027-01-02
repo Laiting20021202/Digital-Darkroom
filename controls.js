@@ -159,7 +159,13 @@ export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
   const row = () => el(pane,'div','dc-row')
   const run = (parent,label,name) => button(parent,label,() => action(name,{amount:name==='natural'||name.startsWith('style') ? amount : 100}))
   const sliders = specs => specs.forEach(args => dial(...args))
-  const globalAccess = {get:value, set:(key,v,done)=>change({[key]:v},done), defaults}
+  const globalAccess = {get:value, set(key,v,done) {
+    const patch={[key]:v}
+    // Switching curves while returning to zero could reverse the first step.
+    if(key==='highlights' && isRaw?.() && value('raw_base') &&
+       (v*value(key)<=0 || Math.abs(v)>Math.abs(value(key)))) patch.highlight_curve=1
+    change(patch,done)
+  }, defaults}
   function finishTool() {
     tool=''
     action('tool',{name:''})
