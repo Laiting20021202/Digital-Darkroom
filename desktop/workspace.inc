@@ -26,6 +26,7 @@ void rate_mode(bool value) {
     reviewing=value;
     gtk_widget_set_visible(rating_bar,reviewing);
     if(reviewing) {
+        cancel_draft();
         cancel_mask();
         if(picker>=0) target(-1);
         if(view.compare) toggle_compare();
@@ -88,6 +89,7 @@ void fill_grid() {
 void grid_mode(bool on) {
     if(view.cropping || busy || (on && film.paths.empty())) return;
     if(on) {
+        cancel_draft();
         if(!persist()) return;
         rate_mode(false);
         if(picker>=0) target(-1);
@@ -158,7 +160,7 @@ void temporary(int group) {
     if(!photo.original.width || busy || view.cropping || picker>=0 || held) return;
     auto t=photo.edits;
     auto& b=photo.baseline;
-    if(group<0) {t=b; t.geometry=photo.edits.geometry;}
+    if(group<0) {if(!audition_edits) t=b; t.geometry=photo.edits.geometry;}
     else if(group==0 || group==1) {
         t.exposure=b.exposure; t.contrast=b.contrast; t.highlights=b.highlights;
         t.shadows=b.shadows; t.whites=b.whites; t.blacks=b.blacks; t.points=b.points; t.curves=b.curves; t.splits=b.splits; t.parametric=b.parametric;

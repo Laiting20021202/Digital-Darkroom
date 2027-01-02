@@ -17,11 +17,13 @@ size_t delivery_count() const {
     return grid && gtk_widget_get_visible(grid)?chosen.size():1;
 }
 void open_delivery() {
+    if(pending_draft()) return;
     if(busy || view.cropping || !photo.lock || !delivery_count()) return;
     gtk_widget_set_sensitive(export_btn,TRUE);
     gtk_menu_button_popup(GTK_MENU_BUTTON(export_btn));
 }
 void deliver(dd::Format f,bool original=false) {
+    if(pending_draft()) return;
     if(busy || !photo.lock || view.cropping) return;
     if(!original) if(auto issue=output.validation_error(); !issue.empty()) {notify(issue,true);return;}
     if(gtk_widget_get_visible(grid)) {

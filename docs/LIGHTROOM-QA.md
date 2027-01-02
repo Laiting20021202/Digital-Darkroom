@@ -2,6 +2,10 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.16.0 · 2027-01-02 · Ubuntu 預覽版
+
+Ubuntu Release 與 Xvfb/Cairo 測試 15/15 通過，完成 DEB 打包。獨立測試者實測 893b09fa，六款在 Sony RAW 主圖各有變化。銀鹽黑白強度 100、50 時取樣區 RGB 最大與最小通道差的平均值為 0、12.21，強度 0 逐像素回到基準。連選和直接選取相同，Esc、Enter、一次 Ctrl+Z、跨照片及 Shift+E 阻擋正常。自訂對比 +30、總量 50 連按得到 15、15，再復原回 0。小窗仍有裁切按鈕遮圖及風格卡需捲動，排入 0.18.0。
+
 ## 0.15.0 · 2026-12-31 · Ubuntu 預覽版
 
 Ubuntu Release 15/15 與不建 GTK 的核心 9/9 通過。兩個 Ubuntu 建置目錄的最終執行檔雜湊相符，DEB 打包通過。測試者在格點選 B、C 後按 Shift+E，修正了 E 誤回編輯和摘要誤顯示 A 尺寸。複驗只輸出 Canon 5634×3752、Nikon 4284×2844，兩張預設無 GPS。單張原始檔複本雜湊一致，HDR 和 SDR 可逆，測試位置與文字浮水印依選項輸出。前一候選 81ac9732 在文字欄聚焦後以 xdotool 連捲可到 JPEG 按鈕並實際輸出，重試時固定指標連捲有間歇失敗，另一次無間隔 XTest 注入未見反應。未驗實體觸控板。

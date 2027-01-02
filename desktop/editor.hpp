@@ -75,6 +75,23 @@ struct Editor {
     Filmstrip film;
     Library library;
     Presets presets;
+    std::optional<dd::Edits> audition_edits;
+
+    void show_audition(std::optional<dd::Edits> next) {
+        if(!photo.original.width || !canvas || busy || view.cropping) return;
+        clear_hold();
+        audition_edits=std::move(next);
+        redraw();
+        sync_buttons();
+    }
+    void cancel_draft() {
+        if(presets.auditioning()) presets.cancel_look();
+    }
+    bool pending_draft() {
+        if(!audition_edits) return false;
+        notify("請先套用或取消預覽");
+        return true;
+    }
     GtkWidget *catalog{}, *stop_batch{};
     Batch queue;
     size_t batch_total=0;
@@ -165,7 +182,9 @@ struct Editor {
         auto pos_in_strip=std::find(film.visible.begin(),film.visible.end(),current);
         auto number=has && film.included(current)?std::to_string(pos_in_strip-film.visible.begin()+1):"–";
         text(count,number+" / "+std::to_string(film.visible.size())+(library.filtered()?" · 篩選":""));
-        for (auto* w: {compare,fit,zoom,export_btn}) gtk_widget_set_sensitive(w,ready);
+        for (auto* w: {compare,fit,zoom}) gtk_widget_set_sensitive(w,ready);
+        gtk_widget_set_sensitive(export_btn,ready&&!audition_edits);
+        gtk_widget_set_sensitive(transfer_button,!audition_edits);
         gtk_widget_set_sensitive(undo,ready && pos>0);
         gtk_widget_set_sensitive(redo,ready && pos+1<history.size());
         gtk_widget_set_visible(reset,!view.cropping);
@@ -207,7 +226,7 @@ struct Editor {
         int w=gtk_widget_get_width(canvas),h=gtk_widget_get_height(canvas);
         if(w<1 || h<1) { v.dirty=true; gtk_widget_queue_draw(canvas); return; }
         v.density=gtk_widget_get_scale_factor(canvas);
-        auto edits=v.temporary.value_or(photo.edits);
+        auto edits=v.temporary ? *v.temporary : audition_edits ? *audition_edits : photo.edits;
         if(v.cropping) edits.geometry=v.crop.frame();
         auto full=dd::output_size(photo.original,edits.geometry);
         auto& im=v.zoom || std::max(full.width,full.height)<=1600 ? photo.original : photo.small;
@@ -221,7 +240,7 @@ struct Editor {
             v.cx=(x+size.width*.5)/full.width; v.cy=(y+size.height*.5)/full.height;
         }
         v.origin_x=x; v.origin_y=y; v.previous_w=w; v.previous_h=h; v.dirty=true;
-        auto b=photo.baseline; b.geometry=edits.geometry;
+        auto b=audition_edits ? photo.edits : photo.baseline; b.geometry=edits.geometry;
         auto* meter=edits.hdr?&photo.small:nullptr;
         bool preview_sdr=meter && gtk_check_button_get_active(GTK_CHECK_BUTTON(sdr_preview));
         pending.submit({&im,std::move(edits),std::move(b),x,y,size.width,size.height,v.clipping,v.compare,meter,preview_sdr});
@@ -285,7 +304,9 @@ struct Editor {
     }
 
     void edit(dd::Edits edits, int index=-1) {
-        if (busy || view.cropping || !photo.original.width || updating || edits==photo.edits) return;
+        if (busy || view.cropping || !photo.original.width || updating) return;
+        cancel_draft();
+        if(edits==photo.edits) return;
         clear_hold();
         if(wb_draft) { wb_draft.reset(); view.temporary.reset(); picker=-1; }
         if(index!=-1400 && !edits.v3 && (edits.hdr || (index>=800 && index<=808) || (index>=8 && index<15) || edits.points!=photo.edits.points || edits.grades!=photo.edits.grades ||
@@ -315,6 +336,7 @@ struct Editor {
         },this);
         text(status,"儲存中…");
         refresh(index>=0);
+        if(tab==7) presets.enter_looks();
     }
 
     // Brush paths have variable size. Bound their aggregate undo cost as
@@ -330,12 +352,14 @@ struct Editor {
     }
 
     void step(int direction) {
+        if(audition_edits) { cancel_draft(); return; }
         if(busy || view.cropping || history.empty() || (direction<0?pos==0:pos+1>=history.size())) return;
         size_t target=direction<0?pos-1:pos+1;
         if(!transition(history[target])) return;
         pos=target;
         photo.edits=history[pos];
         unsaved=true; persist(); refresh();
+        if(tab==7) presets.enter_looks();
     }
 
     void switch_photo(Session incoming) {
@@ -370,6 +394,7 @@ struct Editor {
     }
 
     void copy_color(bool paste) {
+        if(pending_draft()) return;
         gtk_menu_button_popdown(GTK_MENU_BUTTON(transfer_button));
         if(!paste) {
             if(!transfer.capture()) { notify("請先選擇要複製的設定"); return; }
@@ -388,6 +413,7 @@ struct Editor {
     }
 
     void target(int mode) {
+        cancel_draft();
         clear_hold(); wb_draft.reset(); view.temporary.reset();
         picker=mode; picked=-1;
         view.compare=false;
@@ -460,6 +486,7 @@ struct Editor {
     }
 
     void choose_batch(dd::Format out,bool match,bool original=false) {
+        if(pending_draft()) return;
         if(busy || film.visible.empty() || view.cropping || !persist()) return;
         if(!original) if(auto issue=output.validation_error(); !issue.empty()) {
             export_selection.clear(); notify(issue,true);return;
@@ -544,6 +571,7 @@ struct Editor {
 
     void select(size_t index) {
         if(busy || view.cropping || index>=film.paths.size() || !persist()) return;
+        cancel_draft();
         // Navigation continues from a rejected file, while the actual selection
         // remains on the last successfully decoded photo.
         if(picker>=0) target(-1);
@@ -623,6 +651,7 @@ struct Editor {
     }
 
     void choose(std::optional<dd::Format> out={}) {
+        if(out && pending_draft()) return;
         if(busy || view.cropping || (out && !photo.original.width)) return;
         if(out==dd::Format::tiff32 && !photo.edits.v3) {
             notify("請先升級顯影，再匯出 HDR",true); return;
@@ -743,10 +772,11 @@ struct Editor {
     }
 
     void show_page() {
+        cancel_draft();
         cancel_mask();
         if(picker>=0) target(-1);
         const char* names[]={"basic","curve","hsl","grading","detail","local","effects","presets","crop","color","optics","local","profiles"};
-        if(tab==7) presets.thumbnail();
+        if(tab==7 && !view.cropping) presets.enter_looks();
         if(tab==5 || tab==11) local.set_removal(tab==11);
         gtk_widget_set_visible(subtools,!view.cropping && (tab==1 || tab==2 || tab==3));
         gtk_widget_set_visible(pages,true);
@@ -757,6 +787,7 @@ struct Editor {
     }
 
     void toggle_crop(bool apply) {
+        cancel_draft();
         cancel_mask();
         if(!view.cropping) {
             if(picker>=0) target(-1);
@@ -1032,6 +1063,14 @@ struct Editor {
         build_effect_tools(atmosphere); build_optics_tools(lens);
         presets.current=[this]() -> const dd::Edits& {return photo.edits;};
         presets.message=[this](std::string msg,bool error){notify(msg,error);};
+        presets.audition=[this](std::optional<dd::Edits> e) {
+            if(e && (tab!=7 || !photo.edits.v3 || (photo.original.raw && reprepare(photo.edits,*e)))) {
+                presets.cancel_look();
+                notify("變更顯影流程或 RAW 亮部重建時，請直接套用並以復原比較");
+                return;
+            }
+            show_audition(std::move(e));
+        };
         presets.use=[this](const dd::Edits& look) {
             if(!photo.edits.v3) { notify("請先升級顯影再套用預設"); return; }
             if(look.process>photo.edits.process) { notify("請先升級顯影"); return; }
@@ -1388,6 +1427,10 @@ struct Editor {
             if(e->busy) return FALSE;
             auto* focused=gtk_window_get_focus(GTK_WINDOW(e->window));
             if(GTK_IS_EDITABLE(focused)) return FALSE;
+            if(e->audition_edits && !(mods&(GDK_CONTROL_MASK|GDK_ALT_MASK|GDK_SUPER_MASK|GDK_META_MASK))) {
+                if(key==GDK_KEY_Escape) { e->cancel_draft(); return TRUE; }
+                if(key==GDK_KEY_Return || key==GDK_KEY_KP_Enter) return e->presets.apply_look_preview();
+            }
             if(key==GDK_KEY_Left || key==GDK_KEY_Right || key==GDK_KEY_Delete || key==GDK_KEY_Escape)
                 for(auto* f=focused;f;f=gtk_widget_get_parent(f))
                     if(gtk_widget_has_css_class(f,"color-control") && !(e->picker>=0 && key==GDK_KEY_Escape)) return FALSE;

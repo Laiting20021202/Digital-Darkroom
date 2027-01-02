@@ -3,7 +3,7 @@ std::optional<dd::Edits> opening_edits;
 void begin_session() {
     opening_edits=photo.edits;
     library.identify(photo.source,photo.recipe.stem().string());
-    presets.thumbnail();
+    if(tab==7) presets.enter_looks();
 }
 void finish_session() {
     if(!opening_edits || !photo.lock || *opening_edits==photo.edits) return;

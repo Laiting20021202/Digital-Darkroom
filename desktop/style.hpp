@@ -176,4 +176,19 @@ window.darkroom { background: #121416; color: #edf0f2; font: 14px "Noto Sans CJK
 .darkroom .welcome { font-size: 20px; font-weight: 600; }
 .darkroom separator { background: #4a5157; }
 .darkroom .foot button { min-height: 19px; padding: 4px 9px; font-size: 12px; }
+.darkroom .look-tabs button {
+  border: none; border-bottom: 2px solid #373c40; border-radius: 0; box-shadow: none;
+  padding: 3px 6px 6px; color: #abb5bb; background: transparent;
+}
+.darkroom .look-tabs button:hover { color: #fff; }
+.darkroom .look-tabs button:checked { border-color: #9deccc; color: #b9f8e1; font-weight: 700; }
+.darkroom button.look-card {
+  border: 2px solid transparent; border-radius: 12px; padding: 3px 3px 4px; font-size: 13px;
+  background: linear-gradient(to bottom, #34393e, #2a2f33); box-shadow: inset 0 1px rgba(255,255,255,.07);
+}
+.darkroom button.look-card:hover { border-color: #66747a; }
+.darkroom button.look-card:checked { color: #ccffed; border-color: #a6eed3; background: #24453b; }
+.darkroom .look-frame { background: #131619; border-radius: 7px; }
+.darkroom .look-check { opacity: 0; margin: 5px; padding: 2px; border-radius: 12px; background: #a6eed3; color: #132922; }
+.darkroom .look-card:checked .look-check { opacity: 1; }
 )css";

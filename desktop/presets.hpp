@@ -1,6 +1,8 @@
 #pragma once
 #include "session.hpp"
 #include "color_widgets.hpp"
+#include "looks.hpp"
+#include <optional>
 
 struct Presets {
     GtkWidget *list{}, *entry{}, *apply{}, *remove{}, *confirm{}, *target{}, *style{}, *output{}, *run{};
@@ -30,6 +32,8 @@ struct Presets {
     std::vector<std::string> folders;
     bool syncing=false;
 
+    #include "looks.inc"
+
     dd::Edits result() const {
         auto name=selected();
         return preset_result(load_preset(name),current(),preset_options(name).sections,float(amount.current));
@@ -39,15 +43,23 @@ struct Presets {
         gtk_picture_set_paintable(GTK_PICTURE(preview),nullptr);
         gtk_widget_set_visible(preview,FALSE);
         if(names.empty()) return;
-        attempt([&]{
+        try {
             auto options=preset_options(selected());
             gtk_button_set_label(GTK_BUTTON(favorite),options.favorite?"★":"☆");
             if(!source || !source().width) return;
-            render_thumbnail(preview,source(),result(),180);
-        });
+            auto edits=user_applied?current():result();
+            render_thumbnail(preview,source(),edits,180);
+            if(user_audition && gtk_check_button_get_active(GTK_CHECK_BUTTON(user_audition)) && audition)
+                audition(edits);
+        } catch(const std::exception& ex) {
+            if(look_index<0) cancel_look();
+            message(ex.what(),true);
+        }
     }
     static void render_thumbnail(GtkWidget* preview,const dd::Image& source,const dd::Edits& e,int edge) {
-        auto image=dd::preview(source,edge);
+        paint_thumbnail(preview,dd::preview(source,edge),e);
+    }
+    static void paint_thumbnail(GtkWidget* preview,const dd::Image& image,const dd::Edits& e) {
         auto size=dd::output_size(image,e.geometry);
         std::vector<uint16_t> row(size.width*3);
         std::vector<guchar> data(row.size()*size.height);
@@ -92,6 +104,7 @@ struct Presets {
     }
     void reload(const std::string& choice={}) {
         if(syncing) return;
+        cancel_look();
         syncing=true;
         attempt([&]{
             auto idx=gtk_drop_down_get_selected(GTK_DROP_DOWN(groups));
@@ -128,10 +141,11 @@ struct Presets {
             gtk_drop_down_set_model(GTK_DROP_DOWN(list),G_LIST_MODEL(model));
             auto it=std::find(names.begin(),names.end(),choice);
             gtk_drop_down_set_selected(GTK_DROP_DOWN(list),it==names.end()?0:guint(it-names.begin()));
-            for(auto* w:{list,apply,remove,favorite,export_button,amount.row}) gtk_widget_set_sensitive(w,!names.empty());
+            for(auto* w:{list,apply,remove,favorite,export_button,amount.row,user_audition}) gtk_widget_set_sensitive(w,!names.empty());
             gtk_widget_set_visible(confirm,FALSE);
         });
         syncing=false;
+        set_user_applied(false);
         thumbnail();
     }
     std::string selected() const { return names.at(gtk_drop_down_get_selected(GTK_DROP_DOWN(list))); }
@@ -144,9 +158,8 @@ struct Presets {
 
     GtkWidget* build() {
         auto* page=box(nullptr,0,true);
-        auto* top=box(page,8,true);
-        gtk_widget_add_css_class(top,"group");
-        label(top,"使用者預設集","heading");
+        build_looks(page);
+        auto* top=personal;
         auto* expander=add(top,gtk_expander_new("建立預設集"));
         auto* create=box(nullptr,4,true);
         gtk_expander_set_child(GTK_EXPANDER(expander),create);
@@ -182,7 +195,7 @@ struct Presets {
         preview=add(top,gtk_picture_new());
         gtk_widget_set_size_request(preview,120,108);
         gtk_picture_set_can_shrink(GTK_PICTURE(preview),TRUE);
-        amount.build(top,"總量",0,100,1,nullptr,[this](float v){amount.set(v,100);thumbnail();});
+        amount.build(top,"總量",0,100,1,nullptr,[this](float v){amount.set(v,100);set_user_applied(false);thumbnail();});
         amount.set(100,100);
         list=add(top,gtk_drop_down_new(nullptr,nullptr),"color-control");
         auto* factory=gtk_signal_list_item_factory_new();
@@ -204,11 +217,24 @@ struct Presets {
         g_object_unref(factory);
         g_signal_connect(list,"notify::selected",G_CALLBACK(+[](GtkDropDown*,GParamSpec*,Presets* p){
             gtk_widget_set_visible(p->confirm,FALSE);
+            p->set_user_applied(false);
             p->thumbnail();
+        }),this);
+        auto* audition_row=box(top,6);
+        user_audition=add(audition_row,gtk_check_button_new_with_label("在相片上預覽"),nullptr,true);
+        user_cancel=button(audition_row,nullptr,"取消","取消預覽  Esc",G_CALLBACK(+[](GtkButton*,Presets* p){
+            p->cancel_look();
+        }),this,"compact");
+        gtk_widget_set_sensitive(user_cancel,FALSE);
+        g_signal_connect(user_audition,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Presets* p){
+            bool enabled=gtk_check_button_get_active(b);
+            gtk_widget_set_sensitive(p->user_cancel,enabled);
+            if(enabled) p->thumbnail();
+            else if(p->audition) p->audition(std::nullopt);
         }),this);
         auto* actions=box(top,6);
         apply=button(actions,nullptr,"套用預設集","套用後可復原",G_CALLBACK(+[](GtkButton*,Presets* p){
-            p->attempt([&]{ p->use(p->result()); });
+            p->apply_user();
         }),this,"primary");
         favorite=button(actions,nullptr,"☆","加入或移除最愛",G_CALLBACK(+[](GtkButton*,Presets* p){
             p->attempt([&]{
@@ -219,6 +245,7 @@ struct Presets {
         }),this,"compact");
         remove=button(actions,nullptr,"刪除","移除所選預設集",G_CALLBACK(+[](GtkButton*,Presets* p){
             p->attempt([&]{
+                p->cancel_look();
                 p->expected=load_preset(p->selected());
                 gtk_widget_set_visible(p->confirm,!gtk_widget_get_visible(p->confirm));
             });
@@ -245,6 +272,7 @@ struct Presets {
         }),alert);
         run=button(queue,nullptr,"選擇資料夾並匯出","依照膠卷的篩選結果逐張匯出",
             G_CALLBACK(+[](GtkButton*,Presets* p){
+                p->cancel_look();
                 p->batch(dd::Format(gtk_drop_down_get_selected(GTK_DROP_DOWN(p->output))),
                          gtk_drop_down_get_selected(GTK_DROP_DOWN(p->style))==1);
             }),this,"primary");

@@ -1,4 +1,5 @@
 #include "image.hpp"
+#include "looks.hpp"
 #include "tone.hpp"
 #include "camera.hpp"
 #include <algorithm>
@@ -337,7 +338,34 @@ static void check_wide_process() {
     require(!dd::auto_light_color({1,1,{0,0,0}},again) && again==e);
 }
 
+static void check_looks() {
+    dd::Edits base;
+    require(dd::styled(base,0,100)==base);
+    base.process=11;
+    base.exposure=-.7f; base.temperature=14; base.geometry.turns=1;
+    base.locals.emplace_back(); base.curves[0][2]=.43f;
+    base.grades[1].hue=359; base.grades[1].saturation=12;
+    require(dd::styled(base,-1,90)==base && dd::styled(base,6,90)==base);
+    dd::Image colors{3,1,{.6f,.3f,.2f, .02f,.04f,.2f, .09f,.16f,.1f}};
+    std::array<std::array<uint16_t,9>,dd::look_names.size()> pixels{};
+    for(size_t i=0;i<pixels.size();++i) {
+        require(dd::styled(base,i,0)==base && dd::styled(base,i,NAN)==base);
+        auto e=dd::styled(base,i,100);
+        require(e!=base && e==dd::styled(base,i,130));
+        require(e.exposure==base.exposure && e.temperature==base.temperature && e.geometry==base.geometry);
+        require(e.locals==base.locals && e.curves==base.curves);
+        e.geometry={}; e.locals.clear();
+        dd::render_row(colors,e,0,pixels[i].data());
+        for(size_t j=0;j<i;++j) require(pixels[j]!=pixels[i]);
+    }
+    auto& mono=pixels.back();
+    for(int i=0;i<9;i+=3) require(mono[i]==mono[i+1] && mono[i]==mono[i+2]);
+    base.shadows=98;
+    require(dd::styled(base,0,75).shadows==100);
+}
+
 int main() {
+    check_looks();
     dd::Image im{3,1,{.18f,.18f,.18f, 1,0,0, 0,0,1.5f}};
     uint16_t a[9]{}, b[9]{};
     dd::render_row(im,{},0,a);
