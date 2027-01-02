@@ -364,7 +364,107 @@ static void check_looks() {
     require(dd::styled(base,0,75).shadows==100);
 }
 
+static void check_natural() {
+    dd::Edits base;
+    base.process=11;
+    dd::Image backlit{100,1,{}},night{100,1,{}};
+    for(int x=0;x<100;++x) {
+        backlit.rgb.insert(backlit.rgb.end(),3,x<60?.022f:x<80?.31f:1.05f);
+        night.rgb.insert(night.rgb.end(),3,x<96?.004f:.95f);
+    }
+    auto row=[](const dd::Image& im,const dd::Edits& e) {
+        std::vector<std::uint16_t> result(3*dd::output_size(im,e.geometry).width);
+        dd::render_row(im,e,0,result.data());
+        return result;
+    };
+    auto target=dd::natural_target(backlit,base);
+    require(target.shadows>0 && target.highlights<0 && target.vibrance==0);
+    auto half=dd::natural_amount(base,target,50);
+    auto original=row(backlit,base),middle=row(backlit,half),final=row(backlit,target);
+    require(original.front()<middle.front() && middle.front()<final.front());
+    require(original.back()>middle.back() && middle.back()>final.back());
+    for(float amount:{0.f,25.f,50.f,75.f,100.f,50.f,0.f}) {
+        auto e=dd::natural_amount(base,target,amount);
+        auto pixels=row(backlit,e);
+        if(amount==0) require(e==base && pixels==original);
+        if(amount==50) require(e==half && pixels==middle);
+        if(amount==100) require(e==target && pixels==final);
+        for(size_t i=0;i<pixels.size();i+=3) require(pixels[i]==pixels[i+1] && pixels[i+1]==pixels[i+2]);
+        require(std::abs(e.shadows-amount*.01f*target.shadows)<.0001f);
+    }
+    require(dd::natural_amount(base,target,-10)==base);
+    require(dd::natural_amount(base,target,110)==target);
+    try {dd::natural_amount(base,target,NAN);require(false);} catch(const std::invalid_argument&) {}
+    try {dd::natural_target({},base);require(false);} catch(const std::invalid_argument&) {}
+    auto low=dd::natural_target(night,base);
+    require(low.exposure<=.05f && row(night,low)[0]<1.10f*row(night,base)[0]);
+    auto noisy=night;
+    for(size_t i=0;i<noisy.rgb.size();i+=3) noisy.rgb[i]+=(i%2?1:-1)*.0008f;
+    auto noise=[](const auto& p){return std::abs(int(p[0])-p[1]);};
+    auto quiet=dd::natural_target(noisy,base);
+    require(quiet.vibrance==0 && noise(row(noisy,quiet))<=1.1*noise(row(noisy,base)));
+    require(dd::natural_target({1,1,{0,0,0}},base)==base);
+    require(dd::natural_target({1,1,{1,1,1}},base)==base);
+
+    dd::Image muted{1,1,{.11f,.16f,.19f}},warm{1,1,{.46f,.23f,.14f}},red{1,1,{.98f,.015f,.01f}};
+    auto vivid=dd::natural_target(red,base),skin=dd::natural_target(warm,base),boost=dd::natural_target(muted,base);
+    require(boost.vibrance>skin.vibrance && skin.vibrance>=0 && vivid.vibrance==0);
+    require(boost.contrast>0 && row(red,vivid)[0]<65535);
+    // The same dark foreground should get less gain in a low-key scene
+    // than it gets against a bright sky. Muted daylight still gets color.
+    dd::Image lowKey{5,1,{.003f,.006f,.01f}};
+    for(int i=0;i<4;++i) lowKey.rgb.insert(lowKey.rgb.end(),muted.rgb.begin(),muted.rgb.end());
+    auto protectedLow=dd::natural_target(lowKey,base);
+    require(protectedLow.vibrance<=1 && boost.vibrance>=10);
+    require(protectedLow.shadows>0 && protectedLow.shadows<=15);
+    std::fill_n(lowKey.rgb.end()-3,3,1.f);
+    auto brightSky=dd::natural_target(lowKey,base);
+    require(brightSky.shadows>2*protectedLow.shadows && brightSky.highlights<0);
+    for(auto photo:{&warm,&red}) {
+        auto to=dd::natural_target(*photo,base);
+        auto chroma=[](const auto& p) {return 1.f-float(p[2])/p[0];};
+        for(float amount:{0.f,25.f,50.f,75.f,100.f}) {
+            auto after=row(*photo,dd::natural_amount(base,to,amount));
+            require(std::abs(chroma(after)-chroma(row(*photo,base)))<.01f);
+        }
+    }
+    // Meter the visible crop and the currently rendered recipe, not just
+    // the source pixels. Applying a zero amount must not reset prior work.
+    auto selected=base;
+    selected.geometry.right=.5;
+    auto dark=dd::natural_target(backlit,selected);
+    require(dark.highlights==0 && dark.shadows!=target.shadows);
+    dd::Edits local=base;
+    auto& mask=local.locals.emplace_back();
+    mask.kind=dd::LocalKind::brush;
+    mask.path={{.5f,.5f}}; mask.radius=.5f; mask.feather=0; mask.exposure=4;
+    dd::Image subject{32,32,std::vector<float>(32*32*3,.13f)};
+    auto metered=dd::natural_target(subject,local);
+    require(metered.highlights<dd::natural_target(subject,base).highlights && metered.locals==local.locals);
+    selected.exposure=1.1f; selected.contrast=-42; selected.saturation=13;
+    selected.temperature=15; selected.tint=8; selected.hdr=true; selected.headroom=3;
+    selected.geometry.flip_x=true;
+    selected.points[4]={{0,0},{.4f,.5f},{1,1}};
+    selected.hsl[1].saturation=-17;
+    selected.locals.emplace_back().b={1,1};
+    selected.locals[0].exposure=-.75f;
+    selected.locals[0].name="Foreground";
+    auto t=dd::natural_target(backlit,selected);
+    require(std::abs(t.exposure-selected.exposure)<=.251f && t.contrast<0);
+    auto midpoint=dd::natural_amount(selected,t,50);
+    for(auto field:{&dd::Edits::exposure,&dd::Edits::contrast,&dd::Edits::highlights,
+                    &dd::Edits::shadows,&dd::Edits::whites,&dd::Edits::vibrance}) {
+        require(std::abs(midpoint.*field-.5f*(selected.*field+t.*field))<.0001f);
+        midpoint.*field=selected.*field;
+    }
+    require(midpoint==selected && dd::natural_amount(selected,t,0)==selected);
+    selected.v3=false; selected.modern=false; selected.process=7; selected.hdr=false;
+    auto legacy=dd::natural_target(backlit,selected);
+    require(!legacy.v3 && !legacy.modern && legacy.whites==selected.whites && legacy.process==7);
+}
+
 int main() {
+    check_natural();
     check_looks();
     dd::Image im{3,1,{.18f,.18f,.18f, 1,0,0, 0,0,1.5f}};
     uint16_t a[9]{}, b[9]{};

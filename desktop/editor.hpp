@@ -85,6 +85,7 @@ struct Editor {
         sync_buttons();
     }
     void cancel_draft() {
+        if(natural_goal) end_natural(false);
         if(presets.auditioning()) presets.cancel_look();
     }
     bool pending_draft() {
@@ -131,6 +132,7 @@ struct Editor {
     #include "multiselect.inc"
     #include "delivery.inc"
     #include "profiles.inc"
+    #include "natural.inc"
     #include "parametric.inc"
     #include "detail_tools.inc"
     #include "guides.inc"
@@ -1083,9 +1085,10 @@ struct Editor {
         auto* light=group(basic);
         auto* head=box(light,7);
         label(head,"光線","heading",true);
-        button(head,nullptr,"自動","自動調整光線與顏色",G_CALLBACK(+[](GtkButton*,Editor* e){
+        automatic=button(head,nullptr,"自動","自動調整光線與顏色",G_CALLBACK(+[](GtkButton*,Editor* e){
             e->auto_adjust();
         }),this,"number");
+        build_natural(head,light);
         for(int i:{0,1,2,3,8,9}) control(light,i);
         child(light,"曲線",1);
         profiles(light);
@@ -1429,7 +1432,10 @@ struct Editor {
             if(GTK_IS_EDITABLE(focused)) return FALSE;
             if(e->audition_edits && !(mods&(GDK_CONTROL_MASK|GDK_ALT_MASK|GDK_SUPER_MASK|GDK_META_MASK))) {
                 if(key==GDK_KEY_Escape) { e->cancel_draft(); return TRUE; }
-                if(key==GDK_KEY_Return || key==GDK_KEY_KP_Enter) return e->presets.apply_look_preview();
+                if(key==GDK_KEY_Return || key==GDK_KEY_KP_Enter) {
+                    if(e->natural_goal) { e->end_natural(true); return TRUE; }
+                    return e->presets.apply_look_preview();
+                }
             }
             if(key==GDK_KEY_Left || key==GDK_KEY_Right || key==GDK_KEY_Delete || key==GDK_KEY_Escape)
                 for(auto* f=focused;f;f=gtk_widget_get_parent(f))

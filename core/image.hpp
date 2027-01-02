@@ -186,6 +186,9 @@ bool white_balance(const std::array<float,3>& rgb, Edits& e);
 bool white_balance(const Image& image,const std::array<float,3>& rgb, Edits& e);
 bool auto_white_balance(const Image& small,Edits& e);
 bool auto_light_color(const Image& small, Edits& e);
+// Meter once, then interpolate from the original recipe on every drag.
+Edits natural_target(const Image& small,const Edits& base);
+Edits natural_amount(const Edits& base,const Edits& target,float percent);
 std::array<float,8> hue_weights(const Image& image,const std::array<float,3>& rgb,const Edits& e);
 float sample_parametric(const Edits& e,float x);
 int hue_band(const std::array<float,3>& rgb, const Edits& e);

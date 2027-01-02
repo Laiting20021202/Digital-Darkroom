@@ -96,7 +96,31 @@ int main() {
     auto settle=[&]{while(ui.view.dirty) g_main_context_iteration(nullptr,TRUE);};
     settle();
     auto before_looks=ui.view.after.pixels;
-    ui.go(7);
+    auto toggle_natural=[&]{g_signal_emit_by_name(ui.natural_button,"clicked");};
+    toggle_natural();
+    require(ui.natural_goal && ui.natural_strength.current==60 && gtk_widget_get_visible(ui.natural_panel),"natural start");
+    auto goal=*ui.natural_goal;
+    for(float amount:{25,75,100,0,50,75,50}) {
+        ui.natural_strength.change(amount);
+        settle();
+        require(ui.photo.edits==stable && !ui.pos && ui.audition_edits==dd::natural_amount(stable,goal,amount),
+                "natural edits must not accumulate or save");
+        if(!amount) require(ui.view.after.pixels==before_looks && !gtk_widget_get_sensitive(ui.natural_apply),"natural at zero");
+    }
+    auto half=ui.view.after.pixels;
+    require(half!=before_looks && !gtk_widget_get_sensitive(ui.export_btn),"natural visible on canvas");
+    ui.temporary(-1); settle();
+    require(ui.view.after.pixels==before_looks,"hold before natural");
+    ui.clear_hold(); settle();
+    require(ui.view.after.pixels==half,"release restores preview");
+    require(key(GDK_KEY_Escape) && !ui.natural_goal && !ui.audition_edits && !ui.pos,"cancel natural without save");
+    toggle_natural(); ui.natural_strength.change(50);
+    require(key(GDK_KEY_Return) && !ui.natural_goal && ui.pos==1 && gtk_widget_get_sensitive(ui.automatic),"apply natural once");
+    settle();
+    require(ui.view.after.pixels==half && ui.photo.edits==dd::natural_amount(stable,goal,50),"natural apply matches preview");
+    ui.step(-1);
+    toggle_natural(); ui.go(7);
+    require(!ui.natural_goal && !ui.audition_edits && ui.photo.edits==stable && !ui.pos,"natural canceled by tool switch");
     auto& p=ui.presets;
     for(auto* image:p.look_images) require(gtk_picture_get_paintable(GTK_PICTURE(image)),"missing look sample");
     auto pick=[&](int i){gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(p.look_cards[i]),TRUE);};

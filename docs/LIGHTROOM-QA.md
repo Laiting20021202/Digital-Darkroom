@@ -2,6 +2,12 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.17.0 · 2027-01-02 · Ubuntu 預覽版
+
+Ubuntu 15/15、DEB 通過。測試者實測 0134c183，Sony 先手調對比 +22，總量 60→0→100→0、取消、重開、套用、復原及擋下試看中匯出皆正確。Nikon 初版陰影增加 28、自然飽和度增加 4，收斂後分別增加 11、0。
+
+三張 RAW 以 1600 長邊的預覽實測，強度 0 至 100 的白端比例分別為 Sony 0.0375% → 0.0285%、Canon 0.0017% → 0.0015%、Nikon 0.2325% → 0.1858%。Nikon 黑端從基準 0.4383% 增到 0.4795%，初版為 0.5796%。三張單次測光 P95 為 1.16–1.22 ms，不含解碼和主圖顯影。尚未驗證全尺寸或商用軟體色彩等效。
+
 ## 0.16.0 · 2027-01-02 · Ubuntu 預覽版
 
 Ubuntu Release 與 Xvfb/Cairo 測試 15/15 通過，完成 DEB 打包。獨立測試者實測 893b09fa，六款在 Sony RAW 主圖各有變化。銀鹽黑白強度 100、50 時取樣區 RGB 最大與最小通道差的平均值為 0、12.21，強度 0 逐像素回到基準。連選和直接選取相同，Esc、Enter、一次 Ctrl+Z、跨照片及 Shift+E 阻擋正常。自訂對比 +30、總量 50 連按得到 15、15，再復原回 0。小窗仍有裁切按鈕遮圖及風格卡需捲動，排入 0.18.0。

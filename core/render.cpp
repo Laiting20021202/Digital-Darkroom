@@ -521,4 +521,91 @@ void develop_span(const float* src, int width, const Edits& e, std::uint16_t* ou
         out[2]=quantize(bc(master(b)));
     }
 }
+
+Edits natural_target(const Image& small,const Edits& base) {
+    // Meter the visible crop after WB, local adjustments, curves, grading and
+    // the SDR display shoulder. The input is a preview, never a full RAW.
+    check(small);
+    int edge=128;
+    size_t parts=0;
+    for(const auto& layer:base.locals) if(layer.enabled) parts+=1+layer.parts.size();
+    while(edge>16 && parts*edge*edge>262144) edge/=2;
+    auto meter=preview(small,edge);
+    auto [width,height]=output_size(meter,base.geometry);
+    using Histogram=std::array<unsigned,256>;
+    Histogram light{},peak{},color{};
+    std::vector<std::uint16_t> row(3*width);
+    unsigned visible=0,warm=0,bright=0;
+    for(int y=0;y<height;++y) {
+        render_row(meter,base,y,row.data());
+        for(int x=0;x<width;++x) {
+            const auto* p=row.data()+3*x;
+            tone::RGB c{p[0]/65535.f,p[1]/65535.f,p[2]/65535.f};
+            float level=c.luma(),hi=c.high(),lo=c.low();
+            ++light[std::lround(level*255)];
+            ++peak[std::lround(hi*255)];
+            bright+=hi>.92f;
+            if(level<.10f || level>.95f) continue;
+            ++visible;
+            ++color[std::lround((hi-lo)/hi*255)];
+            // Conservative warm midtones gate, not a face detector.
+            warm+=c.r>c.g && c.g>c.b && c.r-c.b>.06f && c.r-c.b<.48f;
+        }
+    }
+    auto quantile=[](const Histogram& bins,unsigned total,float q) {
+        unsigned rank=std::max(1u,unsigned(std::ceil(total*q)));
+        for(size_t i=0;i<bins.size();++i) {
+            if(bins[i]>=rank) return i/255.f;
+            rank-=bins[i];
+        }
+        return 0.f;
+    };
+    unsigned n=width*height;
+    float dark=quantile(light,n,.15f),mid=quantile(light,n,.50f);
+    float upper=quantile(light,n,.85f),white=quantile(peak,n,.995f);
+    if(white<=.004f || dark>=.999f) return base;
+    const float night=tone::smooth((.24f-mid)/.17f)*tone::smooth((.48f-upper)/.28f);
+    const float shadows=tone::smooth((.39f-dark)/.31f);
+    const float backlit=shadows*tone::smooth((upper-.50f)/.32f);
+    const float headroom=tone::smooth((.97f-white)/.22f);
+    const float flat=tone::smooth((.72f-(upper-dark))/.48f);
+    const float vivid=quantile(color,visible,.9f);
+    const float intense=tone::smooth((vivid-.6f)/.25f);
+    const float daylight=1-night;
+    // Opening deep colored shadows can drive a weak channel to zero. Keep a
+    // modest lift in low-key scenes, but preserve the full backlight correction.
+    const float shadowDetail=tone::smooth((dark-.06f)/.10f);
+    Edits result=base;
+    // Add small, bounded deltas. A pronounced manual choice reduces the
+    // automatic contribution instead of being reset to a scene preset.
+    auto adjust=[](float& value,float delta) {
+        value=std::clamp(value+std::round(delta*(1-std::abs(value)*.01f)),-100.f,100.f);
+    };
+    float ev=std::clamp((.46f-mid)*.85f,-.12f,.25f);
+    if(ev>0) ev*=headroom*(.20f+.80f*daylight)*(1-intense);
+    result.exposure=std::clamp(base.exposure+std::round(ev*100)*.01f,-5.f,5.f);
+    adjust(result.contrast,12*flat*daylight*(.25f+.75f*headroom)*(1-.75f*intense));
+    const float lift=.25f+.75f*std::max(shadowDetail,backlit);
+    adjust(result.shadows,shadows*(4+24*daylight*lift)+13*backlit);
+    float protection=(1-headroom)*(.4f+.6f*tone::smooth(12.f*bright/n));
+    adjust(result.highlights,-18*protection);
+    if(base.modern && base.v3) adjust(result.whites,-5*protection);
+    if(visible && !base.monochrome && base.look!=Look::mono) {
+        float boost=tone::smooth(vivid/.08f)*tone::smooth((.88f-vivid)/.52f);
+        // Leave scenes with a large near-black region alone: a global boost
+        // there would amplify dark chroma noise along with muted colors.
+        adjust(result.vibrance,16*boost*(1-.75f*warm/visible)*daylight*shadowDetail);
+    }
+    return result;
+}
+
+Edits natural_amount(const Edits& base,const Edits& target,float percent) {
+    if(!std::isfinite(percent)) throw std::invalid_argument("自然增強強度無效");
+    Edits result=base;
+    float t=std::clamp(percent,0.f,100.f)*.01f;
+    for(auto field:{&Edits::exposure,&Edits::contrast,&Edits::highlights,
+                    &Edits::shadows,&Edits::whites,&Edits::vibrance})
+        result.*field=std::lerp(base.*field,target.*field,t);
+    return result;
+}
 } // namespace dd
