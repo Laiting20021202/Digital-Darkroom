@@ -62,16 +62,19 @@ extension PhotoIO {
             }
             if jpeg {
                 // Encode from the staged scanlines only after releasing the full linear input.
+                let encoded = directory.appendingPathComponent(".\(UUID().uuidString).jpeg")
+                defer { try? files.removeItem(at: encoded) }
                 guard let data = CGDataProvider(url: scratch as CFURL),
                       let rgb = CGImage(width: size.width, height: size.height, bitsPerComponent: 8, bitsPerPixel: 24,
                                         bytesPerRow: size.width * 3, space: space, bitmapInfo: CGBitmapInfo(rawValue: 0),
                                         provider: data, decode: nil, shouldInterpolate: false, intent: .relativeColorimetric),
-                      let out = CGImageDestinationCreateWithURL(pending as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+                      let out = CGImageDestinationCreateWithURL(encoded as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
                 else { throw PhotoIOError("無法建立 JPEG 檔案。") }
                 var properties = tags.jpeg
                 properties[kCGImageDestinationLossyCompressionQuality] = max(0.01, min(1, options.quality/100))
                 CGImageDestinationAddImage(out, rgb, properties as CFDictionary)
                 guard CGImageDestinationFinalize(out) else { throw PhotoIOError("JPEG 寫入失敗，請確認剩餘儲存空間。") }
+                try PrintJPEG.embed(profile as Data, from: encoded, to: pending)
             }
         }
         try Task.checkCancellation()

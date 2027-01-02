@@ -225,3 +225,71 @@ struct PrintTIFF {
         try handle.write(contentsOf: withUnsafeBytes(of: first) { Data($0) })
     }
 }
+
+// ImageIO can omit the profile for sRGB. Keep JFIF, EXIF, non-ICC APP2
+// markers and the compressed scan byte-for-byte; replace only the ICC chunks.
+enum PrintJPEG {
+    static func embed(_ profile: Data, from source: URL, to destination: URL) throws {
+        let signature = Data("ICC_PROFILE\0".utf8)
+        let chunk = 65535 - 2 - signature.count - 2
+        guard !profile.isEmpty, profile.count <= 255 * chunk else { throw PhotoIOError("JPEG 色彩描述檔大小無效。") }
+        let parts = (profile.count + chunk - 1) / chunk
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        let invalid = PhotoIOError("JPEG 檔案標記不完整。")
+        func read(_ count: Int) throws -> Data {
+            var bytes = Data()
+            while bytes.count < count {
+                guard let next = try input.read(upToCount: count - bytes.count), !next.isEmpty else { throw invalid }
+                bytes.append(next)
+            }
+            return bytes
+        }
+        let soi = try read(2)
+        guard soi == Data([0xff,0xd8]) else { throw invalid }
+        try soi.write(to: destination, options: .withoutOverwriting)
+        var complete = false
+        defer { if !complete { try? FileManager.default.removeItem(at: destination) } }
+        let output = try FileHandle(forWritingTo: destination)
+        defer { try? output.close() }
+        try output.seekToEnd()
+        var inserted = false
+        while true {
+            try Task.checkCancellation()
+            guard try read(1)[0] == 0xff else { throw invalid }
+            var code = try read(1)[0]
+            while code == 0xff {
+                try output.write(contentsOf: Data([0xff]))
+                code = try read(1)[0]
+            }
+            guard code != 0, !(0xd0...0xd9).contains(code), code != 1 else { throw invalid }
+            let length = try read(2)
+            let n = Int(length[0]) * 256 + Int(length[1])
+            guard n >= 2 else { throw invalid }
+            let payload = try read(n-2)
+            if code == 0xe2 && payload.starts(with: signature) { continue }
+            if !inserted && !(0xe0...0xef).contains(code) {
+                for part in 0..<parts {
+                    let offset = part * chunk
+                    let bytes = profile.dropFirst(offset).prefix(chunk)
+                    let size = bytes.count + signature.count + 4
+                    var app = Data([0xff, 0xe2, UInt8(size >> 8), UInt8(size & 255)])
+                    app.append(signature)
+                    app.append(UInt8(part+1))
+                    app.append(UInt8(parts))
+                    app.append(bytes)
+                    try output.write(contentsOf: app)
+                }
+                inserted = true
+            }
+            try output.write(contentsOf: Data([0xff,code]) + length + payload)
+            if code == 0xda { break }
+        }
+        while let bytes = try input.read(upToCount: 256*1024), !bytes.isEmpty {
+            try Task.checkCancellation()
+            try output.write(contentsOf: bytes)
+        }
+        try output.synchronize()
+        complete = true
+    }
+}

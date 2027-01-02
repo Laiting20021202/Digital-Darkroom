@@ -10,8 +10,7 @@ permissions:
 
 jobs:
   apple:
-    # Exercise both Mac architectures while the port is being integrated.
-    runs-on: ${{ github.ref == 'refs/heads/codex/ipad-editor' && 'macos-15-intel' || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -31,3 +30,9 @@ jobs:
         run: bash ipad/test-apple.sh simulator
       - name: Launch iPad, edit a fixture, reopen and export
         run: bash ipad/test-apple.sh launch
+      - name: Save the self-contained app playground
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: build/iPad/DigitalDarkroom.swiftpm.zip
+          archive: false
+          if-no-files-found: error
