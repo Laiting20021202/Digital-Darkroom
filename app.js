@@ -126,7 +126,7 @@ const exporter=setupExport({original,notify,runExport})
 const canvas=attachCanvas({stroke,compare,viewChanged:scheduleDetail,finish:()=>controls.finishTool()})
 const controls=createControls($('controls'),{change,action,
   aspect:()=>current?.info?.fullWidth/current?.info?.fullHeight,
-  isRaw:()=>!!current?.info?.raw, hasReference:()=>!!current?.info?.reference})
+  isRaw:()=>!!current?.info?.raw, rawInfo:()=>current?.info})
 function persist(p=current) {
   if(p && writable && !transient.has(p.id))db.save('photos',p.id,p).catch(storageError)
 }
@@ -641,9 +641,9 @@ function showOptions(){
   button('重設所有調整',()=>{sheet.close();change(current.defaults||{},true,true)})
   if(current.info?.raw&&current.info.model) {
     const model=current.info.model
-    button('將描述檔與沖印設為 '+model+' 預設',()=>{
+    button('將顯色、描述檔與沖印設為 '+model+' 預設',()=>{
       options.cameras??={}
-      options.cameras[model]=keep(current.recipe,['look','look_amount','film_print','film_stock','film_paper','film_ev','paper_ev','film_grain','film_halo'])
+      options.cameras[model]=keep(current.recipe,['camera_match','look','look_amount','film_print','film_stock','film_paper','film_ev','paper_ev','film_grain','film_halo'])
       setting('options',options);sheet.close();notify('已套用至之後匯入的 '+model+' RAW')
     })
     if(options.cameras?.[model])button('清除這台相機的預設',()=>{
@@ -654,7 +654,7 @@ function showOptions(){
     theme(v);options.theme=v;setting('options',options);requestPreview()
   })
   button('安裝與離線使用',showHelp)
-  elem('small','Digital Darkroom　0.23.6　·　'+(offline?'離線就緒':'尚未確認離線快取'))
+  elem('small','Digital Darkroom　0.23.7　·　'+(offline?'離線就緒':'尚未確認離線快取'))
 }
 function showHelp(){
   modal('安裝與離線使用')

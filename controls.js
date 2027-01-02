@@ -120,7 +120,7 @@ function curvePath(points) {
   return d
 }
 
-export function createControls(host,{change,action,aspect,isRaw,hasReference}) {
+export function createControls(host,{change,action,aspect,isRaw,rawInfo}) {
   host.classList.add('dc-host')
   const nav = el(host,'div','dc-nav')
   const heading = el(nav,'div','dc-heading')
@@ -266,8 +266,15 @@ export function createControls(host,{change,action,aspect,isRaw,hasReference}) {
   function drawProfiles() {
     if(isRaw?.()) {
       flag('RAW 自然顯色','raw_base')
-      if(hasReference?.() && value('raw_base') && !value('hdr')) flag('參考機內色彩','camera_match')
-      note('先用「自動」校正光色，再選底片。切換底片會保留校正。')
+      const info=rawInfo()
+      const source=['相機矩陣','DNG 單光源矩陣','DNG 雙光源矩陣'][info.dngProfile||0]
+      const wb=['估算白平衡','拍攝白平衡','已套用白平衡'][info.rawWB||0]
+      if(value('raw_base')) {
+        if(info.reference && !value('hdr'))
+          choices(['中性校正','機內顯色'],()=>+!!value('camera_match'),camera_match=>change({camera_match}))
+        else section('中性校正')
+        note(source+' · '+wb+'。先按「自動」調整明暗，再選底片。')
+      } else note(source+' · '+wb+'。開啟自然顯色可選擇 RAW 底色。')
     }
     flag('Film Print · 底片沖印','film_print')
     if(value('film_print')) {
@@ -335,7 +342,7 @@ export function createControls(host,{change,action,aspect,isRaw,hasReference}) {
       const white=row()
       run(white,'自動白平衡','wb')
       mode(white,'白平衡選擇器','sample')
-      if(tool==='sample') note('在相片上點選中性的灰色區域。')
+      if(tool==='sample') note(isRaw?.()?'點選均勻的中性灰區域，避開邊緣和過曝處。':'在相片上點選中性的灰色區域。')
       sliders([['色溫','temperature'],['色調','tint'],['自然飽和度','vibrance'],['飽和度','saturation']])
       flag('黑白','monochrome')
     } else if(colorMode===1) {
@@ -689,7 +696,7 @@ export function createControls(host,{change,action,aspect,isRaw,hasReference}) {
   const panels={light:drawLight,profile:drawProfiles,color:drawColors,curve:drawCurves,effects:drawEffects,
     details:drawDetails,optics:drawOptics,crop:drawCrop,mask:drawMasks,remove:drawMasks,styles:drawStyles}
   function layout() {
-    if(page==='profile') return [value('film_print'),!!isRaw?.(),!!hasReference?.(),value('raw_base'),value('hdr')].join('/')
+    if(page==='profile') return [value('film_print'),!!isRaw?.(),rawInfo?.()?.reference,rawInfo?.()?.dngProfile,rawInfo?.()?.rawWB,value('raw_base'),value('hdr')].join('/')
     if(page==='light') return value('hdr')+'/'+!!isRaw?.()
     if(page==='color') return value('monochrome')
     if(page==='crop') return (recipe.guides?.length||0)+'/'+!!aspect?.()
