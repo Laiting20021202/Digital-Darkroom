@@ -117,7 +117,7 @@ private struct PrintMark {
         var natural: CGSize
         if o.mark == 2 {
             guard let png = o.logo, let source = CGImageSourceCreateWithData(png as CFData, nil),
-                  CGImageSourceGetType(source) as String? == UTType.png.identifier else {
+                  let type = CGImageSourceGetType(source), type as String == UTType.png.identifier else {
                 throw PhotoIOError("請先選擇 PNG 浮水印。")
             }
             let p = PhotoIO.properties(source)
@@ -133,7 +133,7 @@ private struct PrintMark {
                 NSAttributedString.Key(kCTFontAttributeName as String): font,
                 NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1)
             ])
-            let label = CTLineCreateWithAttributedString(text)
+            let label = CTLineCreateWithAttributedString(text as CFAttributedString)
             line = label
             var ascent: CGFloat = 0
             let extent = CTLineGetTypographicBounds(label, &ascent, &baseline, nil)

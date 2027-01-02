@@ -146,11 +146,14 @@ struct WorkCanvas: View {
         studio.edit(r,separate:true)
     }
     private func trace(_ frame: CGRect) -> some View {
-        Canvas { ctx,_ in
+        let recipe = studio.recipe, engine = studio.engine
+        let tool = studio.tool, selectedMask = studio.selectedMask, overlay = studio.overlay
+        let stroke = self.stroke
+        return Canvas { ctx,_ in
             ctx.clip(to:Path(frame))
             func xy(_ coords: [Double]) -> CGPoint {
-                guard let engine = studio.engine, coords.count == 2 else { return .zero }
-                let uv = engine.output(studio.recipe,x:coords[0],y:coords[1])
+                guard let engine, coords.count == 2 else { return .zero }
+                let uv = engine.output(recipe,x:coords[0],y:coords[1])
                 return CGPoint(x:frame.minX+CGFloat(uv[0])*frame.width,y:frame.minY+CGFloat(uv[1])*frame.height)
             }
             func line(_ pts: [CGPoint],_ color: Color,_ width: CGFloat) {
@@ -159,13 +162,13 @@ struct WorkCanvas: View {
                 path.move(to:first); path.addLines(pts)
                 ctx.stroke(path,with:.color(color),style:StrokeStyle(lineWidth:width,lineCap:.round,lineJoin:.round))
             }
-            if studio.tool == "guided" {
-                for guide in studio.recipe.guides { line(guide.map(xy),.yellow,2) }
+            if tool == "guided" {
+                for guide in recipe.guides { line(guide.map(xy),.yellow,2) }
             }
-            if studio.recipe.masks.indices.contains(studio.selectedMask) {
-                let mask = studio.recipe.masks[studio.selectedMask]
+            if recipe.masks.indices.contains(selectedMask) {
+                let mask = recipe.masks[selectedMask]
                 let removal = [3.0,4.0].contains(mask["kind"])
-                if studio.overlay || removal && !studio.tool.isEmpty {
+                if overlay || removal && !tool.isEmpty {
                     for m in [mask]+mask.parts {
                         let c: Color = m["subtract"] == 1 ? .cyan : .orange
                         let a = xy([m["x"],m["y"]]), b = xy([m["bx"],m["by"]])
@@ -185,7 +188,7 @@ struct WorkCanvas: View {
                 }
             }
             if let a = stroke.first, let b = stroke.last {
-                if studio.tool == "crop" {
+                if tool == "crop" {
                     let box = CGRect(x:a.x,y:a.y,width:b.x-a.x,height:b.y-a.y).standardized
                     ctx.stroke(Path(box),with:.color(.white),lineWidth:2)
                     for t: CGFloat in [1/3,2/3] {
@@ -193,10 +196,10 @@ struct WorkCanvas: View {
                         line([CGPoint(x:x,y:box.minY),CGPoint(x:x,y:box.maxY)],.white.opacity(0.7),1)
                         line([CGPoint(x:box.minX,y:y),CGPoint(x:box.maxX,y:y)],.white.opacity(0.7),1)
                     }
-                } else if studio.tool.hasPrefix("radial") {
+                } else if tool.hasPrefix("radial") {
                     let rx = abs(b.x-a.x), ry = abs(b.y-a.y)
                     ctx.stroke(Path(ellipseIn:CGRect(x:a.x-rx,y:a.y-ry,width:rx*2,height:ry*2)),with:.color(.white),lineWidth:2)
-                } else if studio.tool == "guided" || studio.tool.hasPrefix("linear") { line([a,b],.white,2) }
+                } else if tool == "guided" || tool.hasPrefix("linear") { line([a,b],.white,2) }
                 else { line(stroke,.orange.opacity(0.65),5) }
             }
         }

@@ -3,7 +3,11 @@ import CoreGraphics
 import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
+#if canImport(os.proc)
+import os.proc
+#else
 import os
+#endif
 
 enum PhotoIO {
     static let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
@@ -11,7 +15,7 @@ enum PhotoIO {
         CGImageAlphaInfo.premultipliedLast.rawValue
     private static let context = CIContext(options: [
         .useSoftwareRenderer: true, .cacheIntermediates: false, .workingColorSpace: linear,
-        .workingFormat: CIFormat.RGBAf.rawValue
+        .workingFormat: NSNumber(value: CIFormat.RGBAf.rawValue)
     ])
     private static let rawExtensions = Set("3fr arw cr2 cr3 crw dcr dng erf fff iiq kdc mef mos mrw nef nrw orf pef raf raw rw2 rwl sr2 srf srw x3f".split(separator: " ").map(String.init))
 
@@ -49,10 +53,13 @@ enum PhotoIO {
         guard w > 0, h > 0, w <= 65535, h <= 65535, w*h <= 120_000_000 else {
             throw PhotoIOError("影像尺寸無效或超過 1.2 億像素。")
         }
+        // os/proc.h exposes this for iOS processes, not native macOS.
+        #if os(iOS) && !targetEnvironment(macCatalyst)
         let available = os_proc_available_memory()
         if full && available > 0 && w*h*20 + 48*1024*1024 > available {
             throw PhotoIOError("裝置可用記憶體不足，請關閉其他 App 再試。")
         }
+        #endif
     }
 
     private static func decode(_ url: URL, limit: Int) throws -> CIImage {
