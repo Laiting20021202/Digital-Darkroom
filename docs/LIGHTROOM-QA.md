@@ -2,6 +2,24 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.24.1 · 2027-01-02 · 夜景燈軌和自動操作
+
+使用者的暗房截圖顯示 RAW 亮部復原關閉，路面反光和燈軌呈洋紅。Lightroom 截圖使用「以底片為靈感 06」，構圖、顯色和處理設定不完全相同。[Adobe 行動版操作說明](https://helpx.adobe.com/lightroom/mobile/adjust-light-and-color/apply-auto-settings.html)以一次 Auto 提供光色起點。這裡對照操作和症狀，沒有取得原始 DSC02089.ARW、同條件 Lightroom 匯出或實體 iPad。
+
+**獨立驗收**　Chromium 147 與 Linux WebKit 27.2，隔離圖庫。0.24.0 匯入 RAW，關閉亮部復原並按自動，從更新入口升級後斷網，回到原圖再按一次自動。五個升級案例包含兩種瀏覽器的中性光漸層、同時停用顯色與復原、400H 與沖印、Sony α7R II。原設定保留，重按不疊加，復原與重做、離線重開、匯出和原始檔逐位元比對通過。網頁光線面板僅一個自動按鈕、六個滑桿、曲線與收合的進階。另驗收 390、635、740、1280 像素寬的操作和 GTK 850 × 520、1360 × 860 的觸控與焦點。
+
+| 測試及範圍 | 0.24.0 | 0.24.1 |
+| --- | ---: | ---: |
+| 合成 Bayer DNG 中性亮部偏粉，舊檔關閉復原後按自動 | 59.91% | 0% |
+| 同一中性區塊的預覽 RGB | 255、213、250 | 240、240、240 |
+| Sony α7R II，兩版皆開復原，自動後預覽單通道達 255 | 6.53% | 4.90% |
+| 同一實拍 7968 × 5320 sRGB JPEG，單通道達 255 | 5.18% | 3.87% |
+| 同一 JPEG 兩個通道達 255 的像素數 | 237 | 247 |
+
+合成檔 1080 × 720，白平衡倍率 2.3、1、1.7。在 60 列中性漸層計算紅、藍均至少 210 且均比綠高 30 階以上的像素。預覽和品質 100 的 sRGB JPEG 均由 59.91% 降至 0%，真正的洋紅色塊仍為 255、120、237。另測極硬彎曲白線，RGB 最大與最小差距超過 30 的像素從 1041 降至 259，仍殘留假色。過渡寬度參數為 1 像素時由 507 降至 0。
+
+實拍兩版 JPEG 全白像素都是 0。新版預覽亮度中位數由 210.72 降到 206.55，第 95 百分位由 241.79 降到 235.86。降低單通道達頂比例的代價是這張照片的亮部稍暗。舊版若關閉復原，單通道達頂比例為 7.04%，雙通道為 8427 個像素。這些是輸出影像統計，無法由此推論所有相機的色準或 Lightroom 等效性。
+
 ## 0.24.0 · 2027-01-02 · 基礎調色到膠片仿色
 
 [Lightroom 行動版描述檔](https://helpx.adobe.com/lightroom/mobile/adjust-light-and-color/apply-profiles.html)可在基本調整後套用，保留其他滑桿。依[手勢說明](https://helpx.adobe.com/lightroom/mobile/get-started/gesture-controls-in-lightroom-for-mobile.html)區分整體前後比較與暫停一組調整。[效果工具](https://helpx.adobe.com/lightroom/mobile/adjust-light-and-color/adjust-effects-in-lightroom-for-mobile.html)分開處理紋理、邊緣反差與霧感。[darktable 的局部對比](https://docs.darktable.org/usermanual/development/en/module-reference/processing-modules/local-contrast/)提供抑制光暈的另一路徑。這次沿用暗房的細節處理，針對測光及調整目標修正，未使用 Adobe 私有演算法。

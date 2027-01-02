@@ -176,7 +176,7 @@ struct RawSource {
         return {flip&1 ? w-1-x:x, flip&2 ? h-1-y:y};
     }
 
-    camera::Triplet patch(int x,int y) const {
+    camera::Triplet patch(int x,int y,bool for_recovery=false) const {
         camera::Triplet p{};
         if(linear) {
             const auto* pixel=&samples[3*(y*w+x)];
@@ -184,7 +184,13 @@ struct RawSource {
         } else {
             for(int j=y;j<y+2;++j) for(int i=x;i<x+2;++i) {
                 int k=bayer.channel(i,j);
-                p[k==3?1:k]+=cal.normalize(samples[j*w+i],k,i,j);
+                float value=cal.normalize(samples[j*w+i],k,i,j);
+                if(k==3) k=1;
+                // A Bayer cell straddling a light trail may pair a bright red
+                // with a dark blue. Its two greens reveal the discontinuity.
+                if(for_recovery && k==1 && j!=y &&
+                   std::abs(value-p[1])>.12f*std::max(value,p[1])) return {};
+                p[k]+=value;
             }
             p[1]*=.5f;
         }
@@ -449,8 +455,12 @@ void recover_channels(const RawSource& src,int x,int y,float& r,float& g,float& 
         for(auto offset:std::array<std::array<int,2>,4>{{{1,0},{-1,0},{0,1},{0,-1}}}) {
             int u=x+distance*offset[0],v=y+distance*offset[1];
             if(u<0 || v<0 || u>=src.w-1 || v>=src.h-1) continue;
-            auto ref=src.patch(u,v);
+            auto ref=src.patch(u,v,true);
             if(ref[anchor]<.02f || ref[anchor]>.97f*cal.gain[anchor]) continue;
+            // With only one surviving channel we cannot check the neighbour's
+            // hue. Use the same intact samples for both missing ratios.
+            if(other<0 && (ref[anchor]<.25f*values[anchor] || ref[0]>=.97f*cal.gain[0] ||
+                           ref[1]>=.97f*cal.gain[1] || ref[2]>=.97f*cal.gain[2])) continue;
             for(int k=0;k<3;++k) if(clipped[k] && ref[k]<.97f*cal.gain[k]) {
                 float w=ref[anchor]/distance;
                 // With two surviving channels, reject ratios from a differently
@@ -546,14 +556,28 @@ void read_raw_block(const Image& image,bool v3,int left,int top,int w,int h,floa
                 b=at_green?vert:(p[-stride-1]+p[-stride+1]+p[stride-1]+p[stride+1])*.25f;
             } else {
                 g=green[i];
-                // Chroma varies more slowly than luminance at fine edges.
-                auto diff=[&](int offset) {return p[offset]-green[i+offset];};
+                // Once green clips, R-G and B-G describe lost headroom as
+                // well as colour. Do not carry it across a bright/dark edge.
+                auto interpolate=[&](auto offsets) {
+                    float sum=0, weight=0;
+                    for(int offset:offsets) {
+                        float neighbor=green[i+offset], w=1;
+                        float peak=std::max(g,neighbor);
+                        if(recover && peak>.90f) {
+                            float d=std::max(0.f,std::abs(g-neighbor)-.05f);
+                            w=std::lerp(1.f,1/(1+2500*d*d),tone::smooth((peak-.90f)/.08f));
+                        }
+                        sum+=w*(p[offset]-neighbor);
+                        weight+=w;
+                    }
+                    return g+sum/std::max(1.f,weight);
+                };
                 if(at_green) {
-                    r=g+(diff(-1)+diff(1))*.5f;
-                    b=g+(diff(-stride)+diff(stride))*.5f;
+                    r=interpolate(std::array{-1,1});
+                    b=interpolate(std::array{-stride,stride});
                 } else {
                     r=p[0];
-                    b=g+(diff(-stride-1)+diff(-stride+1)+diff(stride-1)+diff(stride+1))*.25f;
+                    b=interpolate(std::array{-stride-1,-stride+1,stride-1,stride+1});
                 }
                 r=std::max(0.f,r); b=std::max(0.f,b);
             }

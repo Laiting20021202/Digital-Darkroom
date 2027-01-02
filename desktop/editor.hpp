@@ -136,7 +136,7 @@ struct Editor {
     static constexpr float dd::Geometry::*transform_fields[]={&dd::Geometry::vertical,
         &dd::Geometry::horizontal,&dd::Geometry::aspect};
     ColorSlider headroom;
-    GtkWidget* hdr{};
+    GtkWidget *hdr{}, *advanced_light{};
     bool batch_match=false;
     size_t current=size_t(-1), requested=0;
     Session photo;
@@ -349,7 +349,7 @@ struct Editor {
         return !unsaved;
     }
 
-    void edit(dd::Edits edits, int index=-1) {
+    void edit(dd::Edits edits, int index=-1, dd::Image* recovered=nullptr) {
         if (busy || view.cropping || !photo.original.width || updating) return;
         cancel_draft();
         if(edits==photo.edits) return;
@@ -360,7 +360,7 @@ struct Editor {
             notify("保留舊版顯影中。請先選「升級顯影」，可復原。");
             refresh(); return;
         }
-        if(!transition(edits)) { refresh(); return; }
+        if(!transition(edits,recovered)) { refresh(); return; }
         history.resize(pos+1);
         if(index<0 || changing!=index) {
             if(history.size()>=200) history.erase(history.begin());
@@ -469,10 +469,19 @@ struct Editor {
     }
 
     void auto_adjust() {
+        if(busy || view.cropping || !photo.original.width || updating) return;
         auto x=photo.edits;
-        if(x.process<11) x.exposure=dd::auto_exposure(photo.small);
-        else if(!dd::auto_light_color(photo.small,x)) { notify("找不到合適的調整"); return; }
-        edit(x);
+        try {
+            if(x.process<11) { x.exposure=dd::auto_exposure(photo.small); edit(x); return; }
+            // Meter the same recovered pixels we'll display. Avoid decoding twice on large RAWs.
+            dd::Image recovered;
+            if(photo.original.raw && photo.original.camera.valid && !x.recover)
+                recovered=dd::raw_preview(photo.original,1600,x.v3,true);
+            if(!dd::auto_light_color(recovered.width?recovered:photo.small,x)) {
+                notify("找不到合適的調整"); return;
+            }
+            edit(x,-1,recovered.width?&recovered:nullptr);
+        } catch(const std::exception& ex) { notify(ex.what(),true); }
     }
     void sample(double x,double y) {
         if(busy || picker<0) return;
@@ -652,8 +661,10 @@ struct Editor {
         try {
             if(reading) {
                 switch_photo(loading.get());
+                gtk_check_button_set_active(GTK_CHECK_BUTTON(sdr_preview),FALSE);
                 if(new_import) {
                     profile_return=0;
+                    gtk_expander_set_expanded(GTK_EXPANDER(advanced_light),FALSE);
                     go(0);
                     gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(profile_scroll)),0);
                 }
@@ -1148,16 +1159,23 @@ struct Editor {
         presets.batch=[this](dd::Format out,bool match){choose_batch(out,match);};
         gtk_stack_add_named(GTK_STACK(pages),presets.build(),"presets");
         auto* light=group(basic);
-        auto* head=box(light,7);
-        label(head,"光線","heading",true);
-        automatic=button(head,nullptr,"自動","自動調整光線與顏色",G_CALLBACK(+[](GtkButton*,Editor* e){
+        automatic=button(light,nullptr,"自動","自動調整光線與顏色",G_CALLBACK(+[](GtkButton*,Editor* e){
             e->auto_adjust();
-        }),this,"number");
-        build_natural(head,light);
-        for(auto* b:{automatic,natural_button}) gtk_widget_set_size_request(b,-1,44);
+        }),this,"primary");
+        gtk_widget_set_size_request(automatic,-1,44);
         for(int i:{0,1,2,3,8,9}) control(light,i);
         child(light,"曲線",1);
-        profiles(light);
+        auto* advanced=box(nullptr,5,true);
+        build_natural(advanced);
+        profiles(advanced,light);
+        advanced_light=add(light,gtk_expander_new("進階"));
+        gtk_widget_set_size_request(gtk_expander_get_label_widget(GTK_EXPANDER(advanced_light)),-1,44);
+        gtk_expander_set_child(GTK_EXPANDER(advanced_light),advanced);
+        g_signal_connect(advanced_light,"notify::expanded",G_CALLBACK(+[](GtkExpander* w,GParamSpec*,Editor* e){
+            if(gtk_expander_get_expanded(w)) return;
+            e->end_natural(false);
+            gtk_check_button_set_active(GTK_CHECK_BUTTON(e->sdr_preview),FALSE);
+        }),this);
         auto* colors=box(nullptr,0,true);
         gtk_stack_add_named(GTK_STACK(pages),colors,"color");
         auto* col=group(colors);
@@ -1192,8 +1210,9 @@ struct Editor {
         for(int i:{4,5,6,7}) control(col,i);
         output_space_controls(group(colors));
         for(auto& slider:sliders) slider.clipping=[this](bool active){set_clip(active);};
-        auto* dynamic=group(basic);
+        auto* dynamic=box(advanced,3,true);
         hdr=add(dynamic,gtk_check_button_new_with_label("在 HDR 模式中編輯"));
+        gtk_widget_set_size_request(hdr,-1,44);
         g_signal_connect(hdr,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Editor* e){
             if(e->updating) return;
             auto params=e->photo.edits; params.hdr=gtk_check_button_get_active(b);

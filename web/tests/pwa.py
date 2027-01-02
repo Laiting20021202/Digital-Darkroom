@@ -302,6 +302,7 @@ def check_raw_calibration(page, folder):
                               -120583, 215300, 8154283])
     choose_files(page, path)
     assert page.locator('.dc-pane').get_attribute('data-page') == 'light'
+    page.get_by_role('button', name='進階', exact=True).tap()
     assert 'DNG 單光源矩陣' in page.locator('.dc-pane').inner_text()
     assert '中性校正' in page.locator('.dc-pane').inner_text()
     assert not page.get_by_role('button', name='機內顯色').count()
@@ -376,6 +377,26 @@ def check_raw_detail(page, folder):
     choose_files(page, path)
     assert page.locator('#sourceType').text_content() == 'RAW'
     start = wait_image(page)
+    advanced = page.get_by_role('button', name='進階', exact=True)
+    assert advanced.get_attribute('aria-expanded') == 'false'
+    assert page.locator('.dc-pane .dc-btn').all_text_contents() == ['自動']
+    assert not page.locator('.dc-pane [role=switch]').count()
+    assert page.locator('.dc-pane input[type=range]').count() == 6
+    advanced.tap()
+    recover = page.get_by_role('switch', name='RAW 亮部復原')
+    assert recover.get_attribute('aria-checked') == 'true'
+    recover.tap()
+    assert recover.get_attribute('aria-checked') == 'false'
+    advanced.tap()
+    page.get_by_role('button', name='自動', exact=True).tap()
+    wait_image(page, old=start)
+    advanced.tap()
+    assert recover.get_attribute('aria-checked') == 'true'
+    page.tap('#undo')
+    assert recover.get_attribute('aria-checked') == 'false'
+    page.tap('#undo')
+    assert recover.get_attribute('aria-checked') == 'true'
+    wait_image(page, want=start)
     standard = page.get_by_role('button', name='標準顯色', exact=True)
     assert standard.get_attribute('aria-pressed') == 'true'
     page.get_by_role('button', name='中性校正', exact=True).tap()
@@ -383,15 +404,16 @@ def check_raw_detail(page, folder):
     page.tap('#undo')
     wait_image(page, want=start)
     assert standard.get_attribute('aria-pressed') == 'true'
-    # A zero amount on the Styles page must not disable the Light action.
+    # Natural remains an optional style with its own adjustable amount.
     page.select_option('.dc-heading select', 'styles')
     amount = page.locator('input[data-key=amount]')
     amount.scroll_into_view_if_needed()
     box = amount.bounding_box()
     page.touchscreen.tap(box['x']+1, box['y']+box['height']/2)
     assert amount.input_value() == '0'
-    page.tap('.dc-tab[data-page=light]')
     natural = page.get_by_role('button', name='自然增強', exact=True)
+    page.get_by_role('button', name='套用總量 0，點一下重設').tap()
+    assert amount.input_value() == '100'
     natural.tap()
     enhanced = wait_image(page, old=start)
     natural.tap()
@@ -399,6 +421,9 @@ def check_raw_detail(page, folder):
     assert wait_image(page) == enhanced
     page.tap('#undo')
     wait_image(page, want=start)
+    page.tap('.dc-tab[data-page=light]')
+    assert advanced.get_attribute('aria-expanded') == 'false'
+    advanced.tap()
     base = page.get_by_role('switch', name='RAW 自然顯色')
     assert base.get_attribute('aria-checked') == 'true'
     base.tap()
@@ -432,7 +457,8 @@ def check_raw_detail(page, folder):
     settled = '#viewport:not([aria-busy=true]) #detailImage:not([hidden])'
     page.wait_for_selector(settled)
     page.tap('.dc-tab[data-page=light]')
-    page.get_by_role('switch', name='RAW 亮部復原').tap()
+    advanced.tap()
+    recover.tap()
     page.wait_for_selector(settled)
     page.tap('#undo')
     page.wait_for_selector(settled)

@@ -21,10 +21,16 @@ std::array<ColorSlider,std::size(print_fields)> print_sliders;
 static bool reprepare(const dd::Edits& a,const dd::Edits& b) {
     return a.v3!=b.v3 || a.process!=b.process || a.recover!=b.recover;
 }
-bool transition(const dd::Edits& to) {
+bool transition(const dd::Edits& to,dd::Image* recovered=nullptr) {
     if(!reprepare(photo.edits,to)) return true;
     stop_preview();
-    try { prepare_preview(photo,to); }
+    try {
+        // Recovery changes the pixels but not the user's camera defaults.
+        if(photo.original.raw && photo.original.camera.valid && to.process>=11 &&
+           to.process==photo.edits.process && to.v3==photo.edits.v3)
+            photo.small=recovered?std::move(*recovered):dd::raw_preview(photo.original,1600,to.v3,to.recover);
+        else prepare_preview(photo,to);
+    }
     catch(const std::exception& x) { notify(x.what(),true); redraw(); return false; }
     return true;
 }
@@ -80,7 +86,7 @@ void build_print_controls(GtkWidget* page) {
     Presets::note(print_controls,"相紙曝光越多，印出的照片越暗。可搭配描述檔，或選「中性」單獨試印。");
 }
 
-void profiles(GtkWidget* parent) {
+void profiles(GtkWidget* parent,GtkWidget* light) {
     profile_page=box(nullptr,0,true);
     auto* head=box(profile_page,5,true);
     gtk_widget_add_css_class(head,"film-head");
@@ -153,7 +159,7 @@ void profiles(GtkWidget* parent) {
         renderings[i]=selector(raw_modes,rendering_names[i],renderings[0],int(i),set_rendering,this);
         gtk_widget_set_size_request(renderings[i],-1,44);
     }
-    recover=add(parent,gtk_check_button_new_with_label("重建 RAW 亮部"));
+    recover=add(parent,gtk_check_button_new_with_label("RAW 亮部復原"));
     for(auto* b:{raw_base,recover}) gtk_widget_set_size_request(b,-1,44);
     gtk_widget_set_tooltip_text(recover,"亮部重建只估算仍留有可用訊號的區域");
     g_signal_connect(recover,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Editor* e){
@@ -169,7 +175,7 @@ void profiles(GtkWidget* parent) {
             if(save_camera_default(e->photo)) e->notify("已儲存此機型的描述檔、總量與底片沖印");
             else e->notify("無法儲存此機型的預設設定",true);
         }),this);
-    profile_entry=add(parent,gtk_button_new(),"film-entry");
+    profile_entry=add(light,gtk_button_new(),"film-entry");
     auto* line=box(nullptr,7);
     gtk_button_set_child(GTK_BUTTON(profile_entry),line);
     add(line,gtk_image_new_from_icon_name("view-grid-symbolic"));
@@ -229,6 +235,6 @@ void refresh_profiles() {
     const char* source=cam.dng_profile==2?"DNG 雙光源矩陣":cam.dng_profile==1?"DNG 單光源矩陣":"相機矩陣";
     std::string base=!e.raw_base?"":e.hdr?"HDR · ":std::string(rendering_names[mode])+" · ";
     gtk_widget_set_visible(camera_status,bool(photo.original.raw));
-    text(camera_status,cam.model+"  ·  "+base+source+" · "+
+    text(camera_status,std::string(raw?"按「自動」會開啟亮部復原。\n":"")+cam.model+"  ·  "+base+source+" · "+
         (cam.wb_applied?"已套用白平衡":cam.valid && cam.as_shot?"拍攝白平衡":"估算白平衡"));
 }

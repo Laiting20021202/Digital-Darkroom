@@ -334,8 +334,9 @@ static void check_wide_process() {
     for(float w:weights) {sum+=w; active+=w>0;}
     require(std::abs(sum-1)<1e-6f && active==2);
     dd::Image scene{2,2,{.025f,.02f,.01f, .22f,.19f,.17f, .03f,.025f,.026f, .45f,.35f,.32f}};
-    e.temperature=10; e.geometry.turns=1;
+    e.temperature=10; e.geometry.turns=1; e.recover=false;
     require(dd::auto_light_color(scene,e));
+    require(!e.recover); // A normal bitmap has no camera channels to reconstruct.
     require(e.exposure && e.contrast && e.whites && e.blacks && e.shadows && e.highlights &&
             e.saturation && e.vibrance && e.temperature==10 && e.geometry.turns==1);
     auto again=e;
@@ -548,6 +549,16 @@ static void check_raw_scene_contrast() {
     std::array<uint16_t,300> row{};
     dd::render_row(im,paper,0,row.data());
     require(row[150]<row[240] && row[240]<row[297] && row[297]<65535);
+    // Neutral high-key metering must not defeat the highlight shoulder if
+    // one channel clips over an appreciable part of the image.
+    for(int x=65;x<70;++x) {
+        im.rgb[3*x]=1.4f;
+        im.rgb[3*x+1]=.62f;
+    }
+    auto reflection=base;
+    require(dd::auto_light_color(im,reflection) && reflection.highlights<paper.highlights);
+    require(reflection.exposure==paper.exposure && reflection.shadows==paper.shadows);
+    for(int x=65;x<70;++x) set(x,.82f);
     for(int x=65;x<98;++x) im.rgb[3*x+2]=0;
     auto lamps=base;
     require(dd::auto_light_color(im,lamps) && lamps.exposure<-.15f && lamps.highlights<0);

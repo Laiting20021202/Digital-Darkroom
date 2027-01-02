@@ -91,6 +91,15 @@ int main() {
             !pango_layout_is_ellipsized(gtk_label_get_layout(GTK_LABEL(ui.info))),"compact color label");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.output.color_buttons[0]),TRUE);
     require(ui.compact_width && ui.compact_height && !gtk_widget_get_visible(ui.chart),"narrow layout");
+    require(gtk_widget_get_mapped(ui.automatic) && !gtk_widget_get_mapped(ui.natural_button) &&
+            !gtk_widget_get_mapped(ui.hdr),"light should start with only one automatic action");
+    for(int i:{0,1,2,3,8,9}) require(gtk_widget_get_mapped(ui.sliders[i].row),"basic light control hidden");
+    auto* advanced=GTK_EXPANDER(ui.advanced_light);
+    require(gtk_widget_grab_focus(ui.advanced_light) && gtk_widget_activate(ui.advanced_light),"advanced keyboard access");
+    settle_layout();
+    require(gtk_widget_get_mapped(ui.natural_button) && gtk_widget_get_mapped(ui.hdr) &&
+            gtk_widget_get_width(ui.panel)<=gtk_widget_get_width(ui.scroll),"compact advanced controls");
+    gtk_expander_set_expanded(advanced,FALSE);
     gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.touch_gap),TRUE);
     require(gtk_widget_has_css_class(ui.window,"touch-gap") && fs::exists(Editor::preference("touch-gap")),
             "larger touch spacing");
@@ -198,7 +207,7 @@ int main() {
     ui.edit(stable);
     ui.history={stable}; ui.pos=0;
     ui.persist();
-    ui.auto_adjust();
+    g_signal_emit_by_name(ui.automatic,"clicked");
     require(ui.photo.edits!=stable,"automatic tone and color");
     ui.step(-1);
     require(ui.photo.edits==stable,"auto undo");
@@ -306,6 +315,12 @@ int main() {
     require(!ui.wb_draft && ui.picker==-1 && ui.photo.edits==stable && !ui.pos,"touch cancel WB");
     ui.go(0);
     auto toggle_natural=[&]{g_signal_emit_by_name(ui.natural_button,"clicked");};
+    gtk_expander_set_expanded(advanced,TRUE);
+    toggle_natural();
+    gtk_expander_set_expanded(advanced,FALSE);
+    require(!ui.natural_goal && !ui.audition_edits && ui.photo.edits==stable && !ui.pos &&
+            gtk_widget_get_sensitive(ui.automatic),"collapsed preview should not lock auto or commit edits");
+    gtk_expander_set_expanded(advanced,TRUE);
     toggle_natural();
     require(ui.natural_goal && ui.natural_strength.current==60 && gtk_widget_get_visible(ui.natural_panel),"natural start");
     auto goal=*ui.natural_goal;
@@ -445,10 +460,15 @@ int main() {
     while(ui.view.dirty) g_main_context_iteration(nullptr,TRUE);
     require(ui.hdr_levels.pixels && ui.hdr_levels.peak>0,"HDR extended histogram");
     auto hdr_settings=ui.photo.edits;
+    auto hdr_pixels=ui.view.after.pixels;
+    gtk_expander_set_expanded(advanced,TRUE);
     gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.sdr_preview),TRUE);
     while(ui.view.dirty) g_main_context_iteration(nullptr,TRUE);
     require(ui.hdr_levels.pixels && hdr_settings==ui.photo.edits,"SDR preview does not edit HDR");
-    gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.sdr_preview),FALSE);
+    gtk_expander_set_expanded(advanced,FALSE);
+    while(ui.view.dirty) g_main_context_iteration(nullptr,TRUE);
+    require(!gtk_check_button_get_active(GTK_CHECK_BUTTON(ui.sdr_preview)) &&
+            ui.view.after.pixels==hdr_pixels && ui.photo.edits==hdr_settings,"collapsed SDR preview must restore HDR");
     const auto initial=ui.photo.edits;
     ui.local.draft.kind=dd::LocalKind::brush;
     ui.local.draft.exposure=.5f;
@@ -542,6 +562,10 @@ int main() {
         std::abs(tagged.metadata.latitude-24.25)<.0001,"include only chosen metadata");
     ui.write_original(dir/"original.jpg"); finish();
     require(file_identity(dir/"original.jpg")==file_identity(b),"original copy identical");
+    ui.go(0);
+    gtk_expander_set_expanded(advanced,TRUE);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.hdr),TRUE);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.sdr_preview),TRUE);
     ui.go(9); ui.go(12); settle_layout();
     auto* gallery=gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(ui.profile_scroll));
     auto* sidebar=gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(ui.scroll));
@@ -552,8 +576,11 @@ int main() {
             "failed import moved the film browser");
     ui.select(1); finish();
     require(ui.tab==12 && ui.photo.source==a,"switching thumbnails reset the active tool");
+    require(ui.photo.edits.hdr && !gtk_check_button_get_active(GTK_CHECK_BUTTON(ui.sdr_preview)),
+            "temporary SDR preview leaked to another HDR photo");
     ui.import({dir/"edited.jpg"}); finish(); settle_layout();
     require(ui.photo.source==dir/"edited.jpg" && ui.tab==0 && ui.profile_return==0 &&
+            !gtk_expander_get_expanded(advanced) &&
             gtk_adjustment_get_value(sidebar)==0 && gtk_adjustment_get_value(gallery)==0 &&
             gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui.nav[0])),"new import retained film browser state");
     gtk_window_destroy(GTK_WINDOW(ui.window));

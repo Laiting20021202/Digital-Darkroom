@@ -198,10 +198,14 @@ bool auto_light_color(const Image& im,Edits& e) {
     // auto result. Percentiles keep isolated specular points from dominating.
     Edits wb;
     wb.temperature=e.temperature; wb.tint=e.tint;
-    wb.process=e.process; wb.recover=e.recover;
+    wb.process=e.process;
+    // RAW Auto meters a reconstructed preview even when an old edit disabled
+    // recovery. Commit that choice with the sliders only if metering succeeds.
+    wb.recover=(im.camera.valid && e.process>=11) || e.recover;
     // RAW Auto establishes the same base whether a stock was picked before
     // or after metering. The camera's as-shot WB and manual WB remain in force.
     wb.raw_base=e.raw_base && im.camera.valid;
+    wb.raw_standard=e.raw_standard;
     wb.camera_match=e.camera_match;
     raw_defaults(im,wb);
     if(!wb.raw_base) { wb.look=e.look; wb.look_amount=e.look_amount; }
@@ -209,7 +213,7 @@ bool auto_light_color(const Image& im,Edits& e) {
     // Measure scene light before the SDR response curve or any film look.
     const tone::Basic basic(wb,balance.active,false);
     std::vector<float> light,chroma;
-    float diffuseWhite=0;
+    float diffuseWhite=0, coloredPeaks=0;
     auto [width,height]=output_size(im,e.geometry);
     int stride=std::max(1,std::max(width,height)/160);
     for(int y=0;y<height;y+=stride) for(int x=0;x<width;x+=stride) {
@@ -222,11 +226,18 @@ bool auto_light_color(const Image& im,Edits& e) {
         if(c.luma()>.30f && c.luma()<1.15f)
             diffuseWhite+=tone::smooth((c.luma()-.30f)/.20f)*tone::smooth((1.15f-c.luma())/.30f)*
                           tone::smooth((.45f-(c.high()-c.low())/c.high())/.30f);
+        // A light wall and a coloured reflection can share the same luma.
+        // Watch the strongest channel as well, discounting tiny pin lights.
+        if(wb.raw_base && c.high()>.85f)
+            coloredPeaks+=tone::smooth((c.high()-.85f)/.25f)*
+                          tone::smooth(((c.high()-c.low())/c.high()-.22f)/.30f);
         if(c.luma()>.015f && c.luma()<.92f)
             chroma.push_back(tone::unit((c.high()-c.low())/c.high()));
     }
     if(light.empty()) return false;
+    e.recover=wb.recover;
     e.raw_base=wb.raw_base;
+    e.raw_standard=wb.raw_standard;
     if(e.raw_base) e.highlight_curve=true;
     e.camera_match=wb.camera_match;
     e.temperature=wb.temperature; e.tint=wb.tint;
@@ -319,7 +330,12 @@ bool auto_light_color(const Image& im,Edits& e) {
     // The new positive SDR control reaches paper white much sooner.
     if(e.raw_base) {
         float correction=std::clamp((.88f-head)*250,-40.f,e.hdr?24.f:6.f);
-        e.highlights=std::round(correction<0 ? correction*(1-highKey) : correction);
+        if(correction<0) correction*=1-highKey;
+        if(sdr_raw && e.raw_standard && !e.camera_match) {
+            float risk=tone::smooth((coloredPeaks/light.size()-.002f)/.03f);
+            correction=std::lerp(correction,std::min(correction,-12.f),risk);
+        }
+        e.highlights=std::round(correction);
     } else {
         head=std::max(head,std::min(1.f,percentile(light,.999f)*gain));
         e.highlights=std::round(std::clamp((.86f-head)*60,-60.f,24.f));

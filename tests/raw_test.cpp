@@ -20,7 +20,7 @@ static void require(bool ok, const char* message) {
 // An uncompressed DNG with no preview: a dark upper half and a brighter lower
 // half. A camera whose ColorMatrix1 maps XYZ to sRGB simplifies the oracle.
 static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_tag = true, bool chart=false,
-                      float clipped=0, dd::camera::Triplet color={1,1,1},bool as_shot=true) {
+                      float clipped=0, dd::camera::Triplet color={1,1,1},bool as_shot=true, bool trail=false) {
     const int width=chart?336:96, height=chart?272:64;
     std::unique_ptr<TIFF, decltype(&TIFFClose)> file(TIFFOpen(path.string().c_str(), "w"), TIFFClose);
     require(bool(file), "could not create test DNG");
@@ -74,7 +74,8 @@ static void write_dng(const fs::path& path, int phase, bool linear, bool matrix_
             const int ch = linear ? x % 3 : cfa[site];
             const float floor = linear ? 0 : black[site];
             // A smooth achromatic slanted grating crosses 128- and 256-pixel tile edges.
-            const float intensity = clipped ? std::min(clipped*color[ch],1.f/neutral[ch]) : chart ? .32f+.24f*std::cos((x+.26f*y)*.88f)
+            const float intensity = trail && (y<15 || y>=48) ? .055f :
+                                    clipped ? std::min(clipped*color[ch],1.f/neutral[ch]) : chart ? .32f+.24f*std::cos((x+.26f*y)*.88f)
                                           : (y < 32 ? .125f : .25f) * (ch + 1);
             // Missing-WB reference scene with a neutral area and two hues.
             constexpr float patches[][3]={{.33f,.30f,.27f},{.55f,.30f,.10f},{.11f,.30f,.44f}};
@@ -134,6 +135,27 @@ static void test_chart(const fs::path& path, int phase) {
 }
 
 static void check_highlights(const fs::path& path) {
+    // A neutral light trail clips green and blue. Test both sides of the
+    // boundary, including the 2/4/8/16-pixel recovery sampling distances.
+    for(int phase=0;phase<4;++phase) {
+        write_dng(path,phase,false,true,false,1.7f,{1,1,1},true,true);
+        auto raw=dd::open_raw(path);
+        auto preview=dd::raw_preview(raw,100,true,true);
+        dd::Edits e; e.process=11; e.recover=false;
+        require(dd::auto_light_color(preview,e) && e.recover && e.raw_standard,"Auto skipped RAW defaults");
+        auto again=e;
+        require(dd::auto_light_color(preview,again) && again==e,"second Auto changed the recovered result");
+        std::vector<std::uint16_t> row(3*raw.width),small(row.size());
+        dd::render_row(raw,e,30,row.data());
+        dd::render_row(preview,e,30,small.data());
+        require(row==small,"light trail preview differs from full resolution");
+        for(int x=0;x<raw.width;++x) {
+            auto p=row.data()+3*x;
+            auto [lo,hi]=std::minmax_element(p,p+3);
+            require(*hi-*lo<4*257,"colour fringe across a clipped RAW edge");
+            require((x>=16 && x<49) ? *lo>210*257 : *hi<180*257,"lost the light trail edge");
+        }
+    }
     // The last red site approaches saturation at 1.96 and clips at 2.0.
     for(bool linear:{false,true}) for(float level:{1.2f,1.305f,1.308f,1.6f,1.959f,1.961f,1.978f,1.999f,2.2f}) {
         write_dng(path,0,linear,true,false,level);

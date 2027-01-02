@@ -52,10 +52,11 @@ void begin_natural() {
         notify(ex.what(),true);
     }
 }
-void build_natural(GtkWidget* head,GtkWidget* light) {
-    natural_button=button(head,nullptr,"自然增強","依構圖試調光線、色彩與 RAW 細節",G_CALLBACK(+[](GtkButton*,Editor* e){
+void build_natural(GtkWidget* light) {
+    natural_button=button(light,nullptr,"自然增強","依構圖試調光線、色彩與 RAW 細節",G_CALLBACK(+[](GtkButton*,Editor* e){
         if(e->natural_goal) e->end_natural(false); else e->begin_natural();
     }),this,"compact",true);
+    gtk_widget_set_size_request(natural_button,-1,44);
     natural_panel=box(light,4,true);
     auto* actions=box(natural_panel,6);
     natural_value=label(actions,"","muted",true);
