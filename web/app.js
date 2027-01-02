@@ -1,6 +1,7 @@
 import {attachCanvas} from './canvas.js'
 import {createControls} from './controls.js'
 import {setupExport} from './export.js'
+import {rawLimit, readBytes, readFailure} from './codec.js'
 import * as db from './library.js'
 
 const $=id=>document.getElementById(id)
@@ -61,12 +62,12 @@ function engine() {
   const worker=new Worker(new URL('worker.js',import.meta.url),{type:'module'})
   const jobs=new Map()
   let count=0
-  worker.onmessage=({data:{id,result,error,progress}})=>{
+  worker.onmessage=({data:{id,result,error,code,progress}})=>{
     const task=jobs.get(id)
     if(!task)return
     if(progress!=null){task.progress?.(progress);return}
     jobs.delete(id)
-    if(error)task.reject(new Error(error))
+    if(error)task.reject(Object.assign(new Error(error),{code}))
     else task.resolve(result)
   }
   function stop(reason=new Error('已取消')) {
@@ -80,7 +81,12 @@ function engine() {
     run:(args,progress)=>new Promise((resolve,reject)=>{
       const id=++count
       jobs.set(id,{resolve,reject,progress})
-      worker.postMessage({...args,id})
+      try {worker.postMessage({...args,id})}
+      catch(e) {
+        jobs.delete(id)
+        const unreadable=args.file&&['DataCloneError','NotReadableError','NotFoundError'].includes(e.name)
+        reject(unreadable?readFailure():e)
+      }
     })
   }
   return client
@@ -126,7 +132,7 @@ function setting(key,value) {
   if(writable)db.save('settings',key,value).catch(storageError)
 }
 function run(args) {
-  return (previewer??=engine()).run({key:current.id,file,recipe:current.recipe,...args})
+  return (previewer??=engine()).run({key:current.id,name:current.name,file,recipe:current.recipe,...args})
 }
 function inProfiles(){return $('controls').querySelector('.dc-pane')?.dataset.page==='profile'}
 function compare(on) {
@@ -273,7 +279,10 @@ function display(p,f,result){
   $('previewLabel').hidden=true
   $('filename').textContent=p.title||p.name
   const {fullWidth:w,fullHeight:h,raw,iso}=p.info
-  $('dimensions').textContent=[raw?'RAW':p.name.split('.').pop().toUpperCase(),w+' × '+h,iso?'ISO '+iso:''].filter(Boolean).join('　·　')
+  const type=raw?'RAW':p.info.format||'影像'
+  $('sourceType').textContent=type
+  $('sourceType').classList.toggle('raw',!!raw)
+  $('dimensions').textContent=[type,w+' × '+h,iso?'ISO '+iso:''].filter(Boolean).join('　·　')
   canvas.paint(result);canvas.reset()
   controls.resetTool();controls.update(p.recipe)
   if(!transient.has(p.id))setting('recent',p.id)
@@ -293,26 +302,50 @@ async function openPhoto(p) {
   finally{if(n===loadNumber)lock(false)}
 }
 function runFor(p,f) {
-  return (previewer??=engine()).run({type:'preview',key:p.id,file:f,recipe:p.recipe})
+  return (previewer??=engine()).run({type:'preview',key:p.id,name:p.name,file:f,recipe:p.recipe})
+}
+// Open synchronously from the tap. An accept filter can grey out RAW files
+// when an iPad file provider returns an unknown type.
+function pickFiles() {
+  sheet.close()
+  $('files').click()
+}
+// Some temporary file-provider handles are readable only on the page. Retry
+// I/O once, in chunks, and store the readable copy. Never retry invalid RAW.
+async function readLocalCopy(f,reason) {
+  if(reason.code!=='READ_FAILED'||!f.size||f.size>rawLimit)throw reason
+  const parts=[],step=4*1024*1024
+  try {
+    for(let i=0;i<f.size;i+=step){
+      const bytes=await readBytes(f,i,Math.min(f.size,i+step))
+      parts.push(new Blob([bytes]))
+    }
+    return new File(parts,f.name,{type:f.type,lastModified:f.lastModified})
+  }catch{throw reason}
 }
 async function importFiles(files) {
-  if(!files.length)return
+  if(!files.length||busy)return
   sheet.close()
   const n=++loadNumber
   lock(true);generation++;needed=false
   navigator.storage?.persist?.().catch(()=>{})
-  let ok=0,firstError='',temporary=false
-  for(const [i,f] of files.entries()){
+  let ok=0,temporary=false
+  const importReport=[]
+  for(const [i,input] of files.entries()){
+    let f=input
     if(n!==loadNumber)return
-    notify('開啟 '+(i+1)+' / '+files.length+'　'+f.name,0)
-    const p=record(crypto.randomUUID(),f.name)
+    const p=record(crypto.randomUUID(),f.name||'未命名相片')
+    notify('開啟 '+(i+1)+' / '+files.length+'　'+p.name,0)
     try {
-      let result=await runFor(p,f)
+      let result
+      try {result=await runFor(p,f)}
+      catch(e){f=await readLocalCopy(f,e);result=await runFor(p,f)}
       if(n!==loadNumber)return
       if(result.info.raw&&options.cameras?.[result.info.model]){
         p.recipe=options.cameras[result.info.model]
         result=await runFor(p,f)
       }
+      if(result.info.warning)importReport.push(p.name+' · '+result.info.warning)
       p.info=result.info
       p.thumb=thumbnail(result)
       try {
@@ -325,16 +358,26 @@ async function importFiles(files) {
       photos.set(p.id,p)
       display(p,f,result)
       ok++
-    }catch(e){firstError||=e.message}
+    }catch(e){importReport.push(p.name+' · '+(e.message||'無法讀取檔案'))}
   }
   if(n!==loadNumber)return
   lock(false)
-  if(temporary)storageError()
-  else if(firstError)notify('匯入 '+ok+' / '+files.length+'　'+firstError,6500)
+  if(!ok) {
+    notify('')
+    modal('無法匯入相片','importSheet')
+    for(const line of importReport)elem('small',line)
+    elem('p','若要顯影 RAW，請從「檔案」選擇已下載的 .ARW、.DNG 等原始檔。')
+    button('重新選取',pickFiles,content,'primary')
+  } else if(temporary)storageError()
+  else if(importReport.length)notify('匯入 '+ok+' / '+files.length+'　'+importReport[0],9000)
   else notify('')
 }
-$('import').onclick=()=>$('files').click()
-$('files').onchange=e=>{importFiles([...e.target.files]);e.target.value=''}
+$('import').onclick=pickFiles
+$('files').onchange=async e=>{
+  const picker=e.target
+  try {await importFiles([...picker.files])}
+  finally {picker.value=''}
+}
 $('undo').onclick=()=>undo(past,future)
 $('redo').onclick=()=>undo(future,past)
 $('compare').onclick=()=>compare(!comparing)
@@ -401,6 +444,7 @@ function details(){
   modal('相片資訊')
   const {make,model,lens,iso,shutter,focal,aperture,fullWidth,fullHeight}=p.info
   elem('strong',p.name)
+  elem('span',p.info.raw?'RAW 原檔 · 感光資料顯影':(p.info.format||'一般相片')+' · 一般影像')
   elem('p',[fullWidth+' × '+fullHeight,(file.size/1048576).toFixed(2)+' MiB',
     make,model,lens,iso&&'ISO '+iso,shutter&&(shutter<1?'1/'+Math.round(1/shutter):shutter)+' s',
     focal&&focal+' mm',aperture&&'ƒ/'+aperture].filter(Boolean).join(' · '))
@@ -476,14 +520,15 @@ function showOptions(){
     theme(v);options.theme=v;setting('options',options);requestPreview()
   })
   button('安裝與離線使用',showHelp)
-  elem('small','Digital Darkroom　0.23.0　·　'+(offline?'離線就緒':'尚未確認離線快取'))
+  elem('small','Digital Darkroom　0.23.1　·　'+(offline?'離線就緒':'尚未確認離線快取'))
 }
 function showHelp(){
   modal('安裝與離線使用')
   elem('strong',offline?'離線就緒':'尚未確認離線快取').id='offlineStatus'
   elem('p','在 iPad 的 Safari 點「分享」→「檢視更多內容」→「加入主畫面」。若有「打開為網頁 App」，請開啟後點「加入」。')
   elem('p','從主畫面連網開啟一次，等這裡顯示「離線就緒」再匯入到主畫面版。Safari 分頁與主畫面版的圖庫可能分開。')
-  elem('p','點選「匯入」從檔案選 JPEG、PNG、WebP、支援的 RAW 或其他瀏覽器可解碼的影像。向下捲動工具面板可調整更多參數。按住相片比較，雙指縮放，點兩下切換大小。')
+  elem('p','點「匯入」直接從系統選取照片或檔案。匯入 RAW 建議從「檔案」選原檔。左下角會標出實際收到的格式，例如 RAW 或 JPEG。')
+  elem('p','向下捲動工具面板可調整更多參數。按住相片比較，雙指縮放，點兩下切換大小。')
   elem('p','相片與編輯記錄保存在本機。清除網站資料、移除 App 或裝置儲存空間不足可能使圖庫消失，請另存原檔並定期匯出。')
   button('重新檢查',async()=>{
     try {

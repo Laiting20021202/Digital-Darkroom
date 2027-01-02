@@ -1,7 +1,7 @@
 // The dedicated worker owns all linear pixels. Only display pixels and finished
 // files cross to the UI. A separate, short-lived worker frees the export heap.
 import init from './engine.js'
-import {decodeRaw, createEncoder} from './codec.js'
+import {decodeRawFile, readBytes, readFailure, createEncoder} from './codec.js'
 
 const ready = init()
 let M, source
@@ -11,17 +11,72 @@ const check = (value,msg='無法套用這組調整') => {
   return value
 }
 const alloc = size => check(M._malloc(size),'可用記憶體不足，請關閉其他分頁再試')
-async function decode(file,edge,recover) {
-  if (rawPattern.test(file.name)) {
-    check(file.size<=256*1024*1024,"RAW 超過 256 MiB，請改用桌面版")
-    const bytes = await file.arrayBuffer()
-    return {...decodeRaw(M,bytes,edge,recover),raw:true,recover}
+// TIFF-based RAW often puts a tiny rendered preview in IFD0. Never hand those
+// bytes to createImageBitmap, even when Photos supplies a JPEG name or MIME.
+async function tiffFormat(file,bytes,little) {
+  if(bytes.length<8)return 'RAW'
+  let ifd=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(4,little)
+  if(ifd<8||ifd+2>file.size)return 'RAW'
+  // Some TIFF writers put the image directory after all pixel strips.
+  if(ifd+2>bytes.length) {
+    bytes=await readBytes(file,ifd,Math.min(ifd+8192,file.size))
+    ifd=0
   }
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
+  const u16=at=>view.getUint16(at,little)
+  const u32=at=>view.getUint32(at,little)
+  const count=u16(ifd)
+  let raw=ifd+2+count*12>bytes.length
+  for(let i=0,pos=ifd+2;i<count&&pos+12<=bytes.length;i++,pos+=12) {
+    const tag=u16(pos)
+    if(tag===50706)return 'DNG' // DNGVersion
+    if(tag===33421 || tag===33422 || // CFA pattern
+        (tag===262&&[32803,34892].includes(u16(pos+8))) || // CFA or LinearRaw
+        (tag===254&&(u32(pos+8)&1)) || tag===330) raw=true // reduced image or SubIFDs
+  }
+  return raw?'RAW':'TIFF'
+}
+
+function identify(file,bytes,rawHint) {
+  const sig=String.fromCharCode(...bytes.subarray(0,32))
+  if(sig.startsWith('\xff\xd8\xff'))return 'JPEG'
+  if(sig.startsWith('\x89PNG\r\n\x1a\n'))return 'PNG'
+  if(sig.startsWith('RIFF')&&sig.slice(8,12)==='WEBP')return 'WebP'
+  if(sig.startsWith('GIF8'))return 'GIF'
+  if(sig.startsWith('II*\0')||sig.startsWith('MM\0*')) {
+    if(sig.slice(8,12)==='CR\x02\0')return 'CR2'
+    return tiffFormat(file,bytes,sig.startsWith('II'))
+  }
+  if(sig.slice(4,8)==='ftyp') {
+    const brand=sig.slice(8,12)
+    if(brand==='crx ')return 'CR3'
+    if(['avif','avis'].includes(brand))return 'AVIF'
+    if(['heic','heix','hevc','hevx','mif1','msf1'].includes(brand))return 'HEIF'
+  }
+  if(/^(FUJIFILMCCD-RAW|IIRO|IIRS|MMOR|IIU\0|II\x1a\0\0\0HEAPCCDR|\0MRM|FOVb)/.test(sig))return 'RAW'
+  return rawHint?'RAW':''
+}
+
+const mime={JPEG:'image/jpeg',PNG:'image/png',WebP:'image/webp',GIF:'image/gif',
+            TIFF:'image/tiff',HEIF:'image/heic',AVIF:'image/avif'}
+async function decode(file,name,edge,recover) {
+  check(file?.size,'檔案為空。請先在「檔案」下載完整原檔，再重新匯入。')
+  const rawHint=rawPattern.test(name.trim())||rawPattern.test('.'+(file.type||'').split(/[/-]/).pop())
+  const header=await readBytes(file,0,Math.min(8192,file.size))
+  const format=await identify(file,header,rawHint)
+  if(format&&!mime[format]) {
+    const photo=await decodeRawFile(M,file,header,edge,recover)
+    return {...photo,format,raw:true,recover}
+  }
+  const warning=rawHint?'收到的是 '+format+'，已按一般相片匯入。如要顯影 RAW，請從「檔案」選取未修改的原始檔。':''
   let image
   try {
-    image = await createImageBitmap(file)
-  } catch {
-    throw new Error('無法解碼「'+file.name+'」。請選擇支援的相機 RAW 或瀏覽器能讀取的相片。')
+    const type=mime[format]
+    image=await createImageBitmap(type&&type!==file.type?file.slice(0,file.size,type):file)
+  } catch(e) {
+    if(e.name==='NotReadableError'||e.name==='NotFoundError')
+      throw readFailure()
+    throw new Error('無法解碼'+(format?' '+format:'')+'。請確認檔案完整，並選擇瀏覽器支援的相片或相機 RAW 原檔。')
   }
   const fullWidth=image.width, fullHeight=image.height
   const scale=edge ? Math.min(1,edge/Math.max(fullWidth,fullHeight)) : 1
@@ -44,7 +99,7 @@ async function decode(file,edge,recover) {
       M.HEAPU8.set(ctx.getImageData(0,0,width,n).data,buffer)
       check(M._load_srgb(photo,buffer,width,y,n))
     }
-    return {photo,width,height,fullWidth,fullHeight}
+    return {photo,width,height,fullWidth,fullHeight,format,raw:false,warning}
   } catch(e) {
     M._dd_release_photo(photo)
     throw e
@@ -145,9 +200,9 @@ async function handle(job) {
   const {file,recipe={},type,key}=job
   M=await ready
   const recover=!!(recipe.recover??1)
-  if(!source || key!==source.key || (source.raw && recover!==source.recover)) {
+  if(!source || key==null || key!==source.key || (source.raw && recover!==source.recover)) {
     if(source) { M._dd_release_photo(source.photo); source=null }
-    source={...await decode(file,type==='export'?0:1440,recover),key}
+    source={...await decode(file,job.name||file?.name||'',type==='export'?0:1440,recover),key}
   }
   const {photo}=source
   const r=recipeFor(photo,recipe)
@@ -167,7 +222,7 @@ onmessage=({data})=>{
       const result=await handle(data)
       postMessage({id:data.id,result},result.pixels?[result.pixels.buffer]:[])
     } catch(e) {
-      postMessage({id:data.id,error:e?.message||'記憶體不足或無法解碼這張相片'})
+      postMessage({id:data.id,code:e?.code==='READ_FAILED'?e.code:undefined,error:e?.message||'記憶體不足或無法解碼這張相片'})
     }
   })
 }

@@ -116,6 +116,68 @@ def fit(page, width, height):
         assert -.5 <= box['y'] <= height - box['height'] + .5, (selector, box)
 
 
+def choose_files(page, files, trigger='#import'):
+    # A single tap must open the unfiltered OS picker, even after an error.
+    with page.expect_file_chooser() as chooser:
+        page.tap(trigger)
+    assert chooser.value.element.get_attribute('id') == 'files'
+    assert chooser.value.is_multiple() and not chooser.value.element.get_attribute('accept')
+    assert not page.locator('#sheet').is_visible()
+    chooser.value.set_files(files)
+    page.wait_for_selector('#import:enabled')
+
+
+def check_raw_import(page, folder, dng):
+    # File providers can lose the extension or supply the wrong MIME type.
+    source = dng.read_bytes()
+    for name, mime in [('檔案', 'application/octet-stream'), ('照片.jpg', 'image/jpeg')]:
+        choose_files(page, {'name': name, 'mimeType': mime, 'buffer': source})
+        assert page.locator('#filename').text_content() == name
+        assert page.locator('#sourceType').text_content() == 'RAW'
+        assert page.locator('#image').evaluate('c => [c.width, c.height]') == [128, 192]
+
+    # Preserve the actual bytes but remove File metadata on IndexedDB readback.
+    page.evaluate('''async () => {
+        const db = await import('./library.js')
+        const id = await db.read('settings', 'recent'), file = await db.read('originals', id)
+        await db.save('originals', id, file.slice(0, file.size, 'application/octet-stream'))
+    }''')
+    page.reload()
+    page.wait_for_selector('#import:enabled')
+    assert 'RAW' in page.locator('#dimensions').text_content()
+    assert export(page, folder, 'original', None).read_bytes() == source
+    raw = check_jpeg(export(page, folder, 'jpeg', 0), (128, 192), 'sRGB')
+    assert raw[96, 32].mean() > raw[96, 96].mean() + 30
+
+    # A JPEG delivered with a RAW label must not appear as a RAW negative.
+    jpeg = io.BytesIO()
+    Image.new('RGB', (321, 199), (112, 80, 70)).save(jpeg, 'JPEG')
+    choose_files(page, {'name': 'preview.DNG', 'mimeType': 'image/x-adobe-dng', 'buffer': jpeg.getvalue()})
+    assert page.locator('#sourceType').text_content() == 'JPEG'
+    assert not page.locator('#sheet').is_visible()
+    assert export(page, folder, 'original', None).read_bytes() == jpeg.getvalue()
+
+    # A failed import must leave the selected image and library untouched.
+    before = wait_image(page)
+    count = """async () => (await (await import('./library.js')).read('photos')).length"""
+    previous = page.evaluate(count)
+    choose_files(page, {'name': 'truncated.dng', 'mimeType': 'image/x-adobe-dng', 'buffer': source[:32]})
+    assert page.evaluate(count) == previous and page.evaluate(PROBE) == before
+    page.wait_for_selector('#sheet.importSheet[open]')
+    assert 'truncated.dng' in page.locator('#sheet').inner_text()
+    assert not page.locator('#status').is_visible()
+    choose_files(page, [{'name': 'shared.jpg', 'mimeType': 'image/jpeg', 'buffer': jpeg.getvalue()},
+                        {'name': 'real.DnG', 'mimeType': 'application/octet-stream', 'buffer': source}],
+                 trigger='#sheet button:has-text("重新選取")')
+    assert not page.locator('#sheet').is_visible()
+    assert page.locator('#sourceType').text_content() == 'RAW'
+    assert page.evaluate(count) == previous + 2
+    page.tap('#library')
+    page.locator('.tile', has_text='shared.jpg').tap()
+    page.wait_for_selector('#import:enabled')
+    assert page.locator('#sourceType').text_content() == 'JPEG'
+
+
 def exercise(ctx, url, folder):
     png, dng = fixtures(folder)
     page = ctx.new_page()
@@ -228,6 +290,7 @@ def exercise(ctx, url, folder):
     assert page.locator('.tile', has_text=dng.name).count() == 1
     page.locator('.tile', has_text=png.name).tap()
     wait_image(page, want=result)
+    check_raw_import(page, folder, dng)
 
 
 def main():

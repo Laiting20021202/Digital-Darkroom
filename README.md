@@ -2,9 +2,9 @@
 
 [![Build and test](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml/badge.svg)](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/build.yml)
 
-**0.23.0 · [直接開啟 Digital Darkroom 網頁版](https://laiting20021202.github.io/Digital-Darkroom/)**
+**0.23.1 · [直接開啟 Digital Darkroom 網頁版](https://laiting20021202.github.io/Digital-Darkroom/)**
 
-iPad 以 Safari 開啟，點「分享 → 加入主畫面」。從主畫面開啟一次，等「⋯ → 安裝與離線使用」顯示「離線就緒」再匯入。支援本機 RAW 顯影、20 款膠卷描述檔、Film Print、觸控局部編輯及全尺寸輸出。無需自備 Mac、安裝 Xcode 或付費加入開發者計畫。請保留獨立原檔，瀏覽器圖庫與原生版分開。詳見 [安裝、格式限制與重建方法](docs/PWA.md)。
+iPad 以 Safari 開啟，點「分享 → 加入主畫面」。從主畫面開啟一次，等「⋯ → 安裝與離線使用」顯示「離線就緒」再匯入。點一次「匯入」即可從系統選取照片或檔案。要顯影 Sony .ARW 等原檔，建議從「檔案」選取，確認左下角顯示 RAW。支援本機 RAW 顯影、20 款膠卷描述檔、Film Print、觸控局部編輯及全尺寸輸出。無需自備 Mac、安裝 Xcode 或付費加入開發者計畫。請保留獨立原檔，瀏覽器圖庫與原生版分開。詳見 [安裝、格式限制與重建方法](docs/PWA.md)。
 
 **Ubuntu 桌面版**。本機多張 RAW、JPEG、PNG 和 TIFF 匯入、無損編輯與全尺寸輸出。顯影、裁切、調色與匯出全程可用 CPU，桌面預設使用 Cairo。執行時不需要登入、網路或遠端運算。介面使用繁體中文，沒有上傳照片的功能。
 

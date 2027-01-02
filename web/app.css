@@ -83,3 +83,9 @@ h2{font-size:18px;letter-spacing:.5px;margin:0;overflow-wrap:anywhere}
 .library .content input[type=search]{max-width:100%}
 #bar #install{color:var(--muted);margin-right:12px;font-size:13px}
 @media(max-width:950px){#bar #install{display:none}}
+#sourceType{flex:none;color:var(--muted);border:1px solid var(--line);padding:2px 6px;border-radius:5px;font:600 11px/1.25 system-ui;letter-spacing:.4px}
+#sourceType:empty{display:none}
+#sourceType.raw{color:var(--accent);border-color:currentColor}
+#status{overflow-wrap:anywhere}
+.importSheet small{-webkit-user-select:text;user-select:text;color:var(--ink)}
+@media(max-width:390px){#info #details .icon{display:none}#info #details{padding-inline:3px}}

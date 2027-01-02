@@ -1,4 +1,4 @@
-# Digital Darkroom 0.23.0 · 離線網頁版
+# Digital Darkroom 0.23.1 · 離線網頁版
 
 [在 Safari 開啟 Digital Darkroom](https://laiting20021202.github.io/Digital-Darkroom/)
 
@@ -7,10 +7,16 @@
 1. 使用一般 Safari 分頁開啟上方網址。先前已經開啟的舊版本可先關閉所有暗房分頁與主畫面視窗，再連網開啟一次。
 2. 點 Safari 的「分享」→「檢視更多內容」→「加入主畫面」。如有「打開為網頁 App」，請開啟後點「加入」。不同 iPadOS 版本的選單會有差異，詳見 [Apple 操作說明](https://support.apple.com/zh-tw/guide/ipad/ipad8f1f7a29/ipados)。
 3. **從主畫面開啟並保持連網**。點右上「⋯」→「安裝與離線使用」，確認顯示「離線就緒」。示範照片可直接調色、匯出。首次快取約 2.2 MB，無需 Apple 開發者會員或註冊帳號。
-4. 確認要保留相片的圖庫後，再用「匯入」選取「檔案」中的本機原圖。若檔案只在 iCloud，請先下載。經「照片」挑選的檔案可能由系統轉換，匯入 RAW 建議用「檔案」。
+4. 點一下「匯入」，直接用系統選擇器從照片圖庫或「檔案」挑選。可一次選多張，無需指定格式。不同系統的選項名稱可能不同。
 5. 可先用一張不重要的相片試用，開飛航模式再重開，確認能調色並匯出後再開始正式工作。
 
 **Safari 網頁和加入主畫面後的 App 可能有各自的圖庫。** [WebKit 的說明](https://webkit.org/blog/14787/webkit-features-in-safari-17-2/)指出建立主畫面 App 時，不會複製完整的網站儲存內容。原圖複本與版本在本機 IndexedDB，與 Ubuntu、原生 iPad、其他瀏覽器或裝置不互通。保留獨立的原始檔和成品。清除網站資料、移除 App 或裝置空間不足可能造成資料遺失。App 會嘗試申請[持久儲存](https://webkit.org/blog/14403/updates-to-storage-policy/)，是否核准由瀏覽器決定。若系統無法儲存，請在關閉前先匯出。
+
+## 確認匯入的是 RAW
+
+- 想試用 Sony RAW，可以先將 [α7 III 測試原檔](https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Sony-a7III.ARW)下載至「檔案」，點「匯入」後選取該檔。相片左下角應顯示 **RAW**，點檔名可查看相機資訊與尺寸。這份範例顯影後為 6024 × 4024。
+- 左下角若顯示 **JPEG** 或 **HEIF**，表示系統送到網頁的是一般影像。若要使用感光資料，請從「檔案」或記憶卡選 .ARW、.DNG 等原檔。若原檔只在「照片」，請參照 [Apple 說明](https://support.apple.com/zh-tw/108306)，點「分享」→「輸出未修改的原始檔」並存到「檔案」。更改副檔名無法還原 RAW。
+- 僅存在 iCloud 的檔案需先下載。若完全無法讀取，畫面會保留目前相片並顯示原因，點「重新選取」可直接再試。更新時先連網，在「⋯ → 安裝與離線使用」點「重新檢查」，下載完關閉所有暗房分頁與視窗再開啟。請保留網站資料。
 
 ## 操作
 

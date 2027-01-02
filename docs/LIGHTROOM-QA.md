@@ -2,6 +2,13 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.23.1 · 2027-01-02 · 單次點按匯入與 Sony RAW
+
+- 0.23.0 能開啟正常命名的 Sony α6000 和 α7 III ARW。重現失敗的條件包括 ARW 被標為 JPEG、DNG 缺少副檔名、存回圖庫後只有無名稱的 Blob。收到的海景附件為 JPEG，無法由附件推斷原始 RAW 失敗的確切原因。
+- 獨立測試者在 Ubuntu 的 Chrome 147 與 WebKit 27.2 驗證點一次「匯入」即觸發瀏覽器選擇器。一般相片、RAW 與混選都不經格式確認。測過取消、同時選兩張有效和一張損壞相片、全部失敗時保留當前畫面並重新選取，以及 320 × 568 到 1180 × 820 的操作。模擬 Worker 讀檔錯誤和同步 DataCloneError，各重試一次成功。
+- 斷網後從選擇器匯入 Sony α6000、[α7 III](https://github.com/tellodaniel/revelraw-sample-raw-files)（各 6024 × 4024）與 [α7R II](https://www.rawsamples.ch/index.php/en/sony)（7968 × 5320）實拍 ARW。逐張套用暖調人像 400 與 Film Print，離線重開比對預覽與原始檔內容，再匯出並解碼全尺寸 Adobe RGB JPEG。測試原始檔不隨網站發行。
+- 兩種瀏覽器從 0.23.0 更新後，既有 DNG、描述檔與離線原檔匯出仍可用。瀏覽器測試可驗證網頁有要求系統開啟選擇器，無法代替實體 iPad 上的相簿轉檔、選單、檔案供應者與記憶體壓力測試。
+
 ## 0.23.0 · 2027-01-02 · 離線網頁版
 
 - Ubuntu 22.04 Release 和停用 GLX 的 Xvfb 共 16/16 通過。網頁版在 Ubuntu 上以 Chrome 147 停用 GPU 與 Playwright WebKit 27.2 測試，檢查 390×844、740×415、820×1180、1180×820。正式 HTTPS 站台另跑離線關頁重開、保留配方、匯入、調整、原檔複製和色彩回讀。
