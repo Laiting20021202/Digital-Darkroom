@@ -4,34 +4,49 @@ const names={target:'在相片上拖曳調整選取色彩',sample:'點選中性�
 export function attachCanvas({stroke,compare,finish,viewChanged}) {
   const view=el('viewport'), frame=el('frame'), canvas=el('image'), overlay=el('overlay')
   const ctx=overlay.getContext('2d'), active=new Map()
-  let tool={}, zoom=1, dx=0,dy=0,start,points=[],hold,last=0,press=false,pinch=false
-  const distance=()=>{
-    const [a,b]=active.values()
-    return Math.hypot(b.x-a.x,b.y-a.y)
-  }
-  function layout() {
-    const margin=view.clientWidth<650?12:24
-    const scale=Math.min((view.clientWidth-margin*2)/canvas.width,(view.clientHeight-margin*2)/canvas.height)
-    const w=canvas.width*scale*zoom, h=canvas.height*scale*zoom
-    const boundX=Math.max(0,(w-view.clientWidth)/2+margin)
-    const boundY=Math.max(0,(h-view.clientHeight)/2+margin)
-    dx=clamp(dx,-boundX,boundX); dy=clamp(dy,-boundY,boundY)
-    Object.assign(frame.style,{width:w+'px',height:h+'px',transform:'translate('+dx+'px,'+dy+'px)'})
-    el('fit').textContent=zoom===1?'符合':Math.round(zoom*100)+'%'
-    el('reduce').disabled=zoom===1
-    el('enlarge').disabled=zoom===8
+  let tool={},start,points=[],hold,last,press=false,pinch=false
+  // Store a point in the cropped photo and a physical pixel ratio. A zero
+  // ratio means fit, which alone follows a changing viewport automatically.
+  let nativeWidth=canvas.width,nativeHeight=canvas.height,zoom=0,fit=1,cx=.5,cy=.5
+  function layout(anchor,x,y) {
+    const box=view.getBoundingClientRect(), dpr=window.devicePixelRatio||1
+    const margin=box.width<650?12:24
+    const availableW=Math.max(1,box.width-2*margin), availableH=Math.max(1,box.height-2*margin)
+    fit=dpr*Math.min(availableW/nativeWidth,availableH/nativeHeight)
+    const min=Math.min(fit,1), max=Math.max(4,8*fit)
+    if(zoom)zoom=clamp(zoom,min,max)
+    const scale=(zoom||fit)/dpr, w=nativeWidth*scale, h=nativeHeight*scale
+    if(anchor) {
+      cx=anchor[0]-(x-box.left-box.width/2)/w
+      cy=anchor[1]-(y-box.top-box.height/2)/h
+    }
+    const edgeX=Math.min(.5,availableW/(2*w)), edgeY=Math.min(.5,availableH/(2*h))
+    cx=clamp(cx,edgeX,1-edgeX); cy=clamp(cy,edgeY,1-edgeY)
+    // Align the native-resolution detail layer to the device pixel grid.
+    const left=Math.round((box.left+box.width/2-cx*w)*dpr)/dpr-box.left
+    const top=Math.round((box.top+box.height/2-cy*h)*dpr)/dpr-box.top
+    Object.assign(frame.style,{width:w+'px',height:h+'px',transform:'translate('+left+'px,'+top+'px)'})
+    el('fit').textContent=zoom?Math.round(zoom*100)+'%':'符合'
+    el('actualSize').setAttribute('aria-pressed',zoom===1)
+    el('reduce').disabled=(zoom||fit)<=min
+    el('enlarge').disabled=(zoom||fit)>=max
     viewChanged()
   }
-  function scaleTo(v){zoom=clamp(v,1,8);layout()}
-  function position(e) {
-    const rect=frame.getBoundingClientRect()
-    return [clamp((e.clientX-rect.x)/rect.width),clamp((e.clientY-rect.y)/rect.height)]
+  function scaleTo(ratio,anchor,x,y) {
+    zoom=fit<=1 && ratio<=fit ? 0:ratio
+    layout(anchor,x,y)
   }
-  function reset(){dx=dy=0;scaleTo(1)}
-  new ResizeObserver(layout).observe(view)
-  el('reduce').onclick=()=>scaleTo(zoom/1.5)
-  el('enlarge').onclick=()=>scaleTo(zoom*1.5)
+  function relative(x,y) {
+    const rect=frame.getBoundingClientRect()
+    return [(x-rect.left)/rect.width,(y-rect.top)/rect.height]
+  }
+  const position=e=>relative(e.clientX,e.clientY).map(v=>clamp(v))
+  function reset(){cx=cy=.5;zoom=0;last=null;layout()}
+  new ResizeObserver(()=>layout()).observe(view)
+  el('reduce').onclick=()=>scaleTo((zoom||fit)/1.5)
+  el('enlarge').onclick=()=>scaleTo((zoom||fit)*1.5)
   el('fit').onclick=reset
+  el('actualSize').onclick=()=>{zoom=1;layout()}
   el('focus').onclick=()=>el('focus').setAttribute('aria-pressed',document.body.classList.toggle('focus'))
   el('endTool').onclick=finish
   view.oncontextmenu=e=>e.preventDefault()
@@ -66,29 +81,41 @@ export function attachCanvas({stroke,compare,finish,viewChanged}) {
     clearTimeout(hold)
     if(press){press=false;compare(false)}
   }
+  function fingers() {
+    const [a,b]=active.values()
+    return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))}
+  }
   view.onpointerdown=e=>{
-    if(e.target.closest('button')||e.button!==0)return
+    if(e.target.closest('button')||e.button!==0||active.size>=2)return
     view.setPointerCapture(e.pointerId)
     active.set(e.pointerId,e)
     if(active.size>1){
-      unpress();points=[];clear();pinch=true
-      start={scale:zoom,d:Math.max(1,distance())}
+      unpress();points=[];clear();pinch=true;last=null
+      const {x,y,d}=fingers()
+      start={scale:zoom||fit,d,anchor:relative(x,y)}
       return
     }
-    start={x:e.x,y:e.y,dx,dy,time:Date.now()}
+    start={x:e.x,y:e.y,anchor:relative(e.x,e.y),time:Date.now()}
     if(tool.name) {points=[position(e)];trace()}
     else hold=setTimeout(()=>{press=true;compare(true)},380)
   }
   view.onpointermove=e=>{
     if(!active.has(e.pointerId))return
     active.set(e.pointerId,e)
-    if(pinch){if(active.size>1)scaleTo(start.scale*distance()/start.d);return}
+    if(pinch){
+      if(active.size>1){
+        const {x,y,d}=fingers()
+        scaleTo(start.scale*d/start.d,start.anchor,x,y)
+      }
+      return
+    }
     if(points.length){
       if(points.length>=512)points=points.filter((_,i)=>i%2===0)
       points.push(position(e));trace()
     }else{
-      if(Math.hypot(e.x-start.x,e.y-start.y)>6)unpress()
-      dx=start.dx+e.x-start.x;dy=start.dy+e.y-start.y;layout()
+      if(!start.moved&&Math.hypot(e.x-start.x,e.y-start.y)<6)return
+      start.moved=true;last=null;unpress()
+      if(zoom)layout(start.anchor,e.x,e.y)
     }
   }
   function end(e,cancelled){
@@ -99,21 +126,25 @@ export function attachCanvas({stroke,compare,finish,viewChanged}) {
       if(points.length===512)points.pop()
       points.push(position(e))
       stroke(tool,points)
-    } else if(!cancelled && Date.now()-start.time<250 && Math.hypot(e.x-start.x,e.y-start.y)<6) {
-      if(Date.now()-last<300){scaleTo(zoom===1?2:1);last=0}
-      else last=Date.now()
+    } else if(!cancelled && !start.moved && Date.now()-start.time<250 && Math.hypot(e.x-start.x,e.y-start.y)<6) {
+      if(last && Date.now()-last.time<320 && Math.hypot(e.x-last.x,e.y-last.y)<32){
+        last=null
+        if(zoom)reset()
+        else {zoom=1;layout(position(e),e.x,e.y)}
+      } else last={x:e.x,y:e.y,time:Date.now()}
     }
     points=[];clear()
   }
   view.onpointerup=e=>end(e,false)
-  view.onpointercancel=e=>end(e,true)
+  view.onpointercancel=view.onlostpointercapture=e=>end(e,true)
   return {
     reset,
     visibleRegion() {
-      if(zoom<=1)return null
+      if(!zoom)return null
       const a=frame.getBoundingClientRect(), b=view.getBoundingClientRect()
       if(!a.width||!a.height)return null
-      return {left:clamp((b.left-a.left)/a.width),top:clamp((b.top-a.top)/a.height),
+      return {nativeWidth,nativeHeight,atNative:zoom>=1,
+              left:clamp((b.left-a.left)/a.width),top:clamp((b.top-a.top)/a.height),
               right:clamp((b.right-a.left)/a.width),bottom:clamp((b.bottom-a.top)/a.height)}
     },
     paintDetail({pixels,width,height,x,y,columns,rows}) {
@@ -132,8 +163,9 @@ export function attachCanvas({stroke,compare,finish,viewChanged}) {
       view.style.cursor=t.name?'crosshair':'default'
       clear()
     },
-    paint({pixels,width,height}) {
-      if(canvas.width!==width||canvas.height!==height){
+    paint({pixels,width,height,nativeWidth:w=width,nativeHeight:h=height}) {
+      if(canvas.width!==width||canvas.height!==height||w!==nativeWidth||h!==nativeHeight){
+        nativeWidth=w;nativeHeight=h
         overlay.width=canvas.width=width
         overlay.height=canvas.height=height
         layout()
