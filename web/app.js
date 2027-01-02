@@ -154,8 +154,10 @@ function previewRecipe(){
 // The small whole-photo worker remains responsive during gestures. A second
 // worker serves only the visible rectangle and is released at fit or export.
 let detailWorker, detailTimer, detailRevision=0, detailRunning=false, detailPending=false
+let detailView, detailEdit
 function clearDetail(release=false) {
   ++detailRevision
+  detailView=detailEdit=undefined
   clearTimeout(detailTimer)
   detailPending=false
   const detail=$('detailImage')
@@ -166,14 +168,25 @@ function clearDetail(release=false) {
     detail.width=detail.height=1
   }
 }
-function scheduleDetail(){
-  clearDetail()
-  if(!current||busy||$('exportDialog').open)return
+function scheduleDetail(edit=false){
+  if(!current||busy||$('exportDialog').open)return clearDetail()
   const region=canvas.visibleRegion()
   const {fullWidth:w,fullHeight:h}=current.info
   if(!region||Math.max(w,h)<=1440)return clearDetail(true)
+  // Keep the last sharp frame while the user adjusts tone. Moving, cropping
+  // or comparing must invalidate it before the next frame can be displayed.
+  const view=JSON.stringify([current.id,region,comparing,keep(current.recipe,[...framing,...optical])])
+  if(view!==detailView) {
+    clearDetail()
+    if(edit===true)return // wait for the new preview geometry
+    detailView=view
+  }
+  if(detailEdit===generation)return
+  detailEdit=generation
   $('viewport').setAttribute('aria-busy','true')
-  detailTimer=setTimeout(renderDetail,160)
+  clearTimeout(detailTimer)
+  if(edit===true)renderDetail()
+  else detailTimer=setTimeout(renderDetail,160)
 }
 async function renderDetail() {
   if(detailRunning){detailPending=true;return}
@@ -181,12 +194,10 @@ async function renderDetail() {
   if(!region||!current||busy||$('exportDialog').open)return clearDetail()
   detailRunning=true
   try {
-    const {fullWidth:w,fullHeight:h,width,height}=current.info
     // Use a middle resolution for broad views. Narrow views render actual
     // source pixels at the same coordinates used by the full-size exporter.
-    const crop=Math.min(1,$('image').width*$('image').height/(width*height))
-    const visible=w*h*crop*(region.right-region.left)*(region.bottom-region.top)
-    const edge=visible>5e6?3072:0
+    const visible=region.nativeWidth*region.nativeHeight*(region.right-region.left)*(region.bottom-region.top)
+    const edge=!region.atNative && visible>5e6?3072:0
     const result=await (detailWorker??=engine()).run({type:'detail',key:current.id,
       file,name:current.name,recipe:previewRecipe(),region,edge})
     if(revision===detailRevision)canvas.paintDetail(result)
@@ -196,15 +207,15 @@ async function renderDetail() {
       notify('無法載入放大細節，已保留預覽。'+e.message,5000)
     }
   } finally {
-    if(revision===detailRevision)$('viewport').removeAttribute('aria-busy')
+    if(revision===detailRevision&&!detailPending)$('viewport').removeAttribute('aria-busy')
     detailRunning=false
     if(detailPending){detailPending=false;renderDetail()}
   }
 }
 $('exportDialog').addEventListener('close',scheduleDetail)
 function requestPreview(){
-  clearDetail()
   generation++
+  scheduleDetail(true)
   needed=true
   if(!rendering)renderLatest()
 }
@@ -277,12 +288,22 @@ async function applyStroke(t,path) {
   }
   try {
     if(t.name==='target'){
-      const band=await run({type:'band',x:u,y:v})
-      if(band<0||current.recipe!==r)return
-      controls.setBand(band)
+      const weights=await run({type:'weights',x:u,y:v})
+      if(epoch!==drawingEpoch||busy||current.recipe!==r)return
+      const peak=Math.max(...weights)
+      if(!peak)return notify('此處接近灰色，請選擇有顏色的區域。',2200)
+      controls.setBand(weights.indexOf(peak))
       const dx=(a-u)*$('frame').clientWidth,dy=(v-b)*$('frame').clientHeight
-      const key='hsl.'+band+'.'+t.key
-      return change({[key]:Math.round(Math.max(-100,Math.min(100,(r[key]||0)+(Math.abs(dx)>Math.abs(dy)?dx:dy)/1.5)))})
+      const delta=(Math.abs(dx)>Math.abs(dy)?dx:dy)/1.5
+      const patch={}
+      weights.forEach((weight,i)=>{
+        if(!weight)return
+        const key='hsl.'+i+'.'+t.key, before=r[key]||0
+        const value=Math.round(Math.max(-100,Math.min(100,before+delta*weight/peak)))
+        if(value!==before)patch[key]=value
+      })
+      if(Object.keys(patch).length)change(patch)
+      return
     }
     const {points,color}=await run({type:'map',path,sample:t.name==='mask'&&t.kind>=5})
     // The worker returns paths in input order. Merge with all earlier strokes
@@ -580,7 +601,7 @@ function showOptions(){
     theme(v);options.theme=v;setting('options',options);requestPreview()
   })
   button('安裝與離線使用',showHelp)
-  elem('small','Digital Darkroom　0.23.2　·　'+(offline?'離線就緒':'尚未確認離線快取'))
+  elem('small','Digital Darkroom　0.23.3　·　'+(offline?'離線就緒':'尚未確認離線快取'))
 }
 function showHelp(){
   modal('安裝與離線使用')
@@ -588,7 +609,7 @@ function showHelp(){
   elem('p','在 iPad 的 Safari 點「分享」→「檢視更多內容」→「加入主畫面」。若有「打開為網頁 App」，請開啟後點「加入」。')
   elem('p','從主畫面連網開啟一次，等這裡顯示「離線就緒」再匯入到主畫面版。Safari 分頁與主畫面版的圖庫可能分開。')
   elem('p','點「匯入」直接從系統選取照片或檔案。匯入 RAW 建議從「檔案」選原檔。左下角會標出實際收到的格式，例如 RAW 或 JPEG。')
-  elem('p','向下捲動工具面板可調整更多參數。按住相片比較，雙指縮放，點兩下切換大小。')
+  elem('p','向下捲動工具面板可調整更多參數。按住相片比較，雙指縮放或平移。點兩下在符合畫面與 100% 原圖之間切換。')
   elem('p','相片與編輯記錄保存在本機。清除網站資料、移除 App 或裝置儲存空間不足可能使圖庫消失，請另存原檔並定期匯出。')
   button('重新檢查',async()=>{
     try {

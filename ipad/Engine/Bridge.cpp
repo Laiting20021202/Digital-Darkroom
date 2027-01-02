@@ -240,6 +240,13 @@ int dd_size(const DDPhoto *p,const DDRecipe *r,int *w,int *h) {
     });
 }
 
+int dd_native_size(int sourceWidth,int sourceHeight,const DDRecipe *r,int *w,int *h) {
+    DDPhoto original;
+    original.image.width=sourceWidth;
+    original.image.height=sourceHeight;
+    return dd_size(&original,r,w,h);
+}
+
 int dd_position(const DDPhoto *p,const DDRecipe *r,int toOutput,double x,double y,double *u,double *v) {
     if (!p || !r || !u || !v) return 0;
     return checked([&]{
@@ -262,6 +269,15 @@ int dd_band(const DDPhoto *p,const DDRecipe *r,double x,double y) {
         auto uv=position(p->image,r->edits.geometry,false,x,y);
         return dd::hue_band(sample(p->image,uv[0],uv[1]),r->edits);
     } catch (...) { return -1; }
+}
+
+int dd_band_weights(const DDPhoto *p,const DDRecipe *r,double x,double y,float *weights) {
+    if (!p || !r || !weights) return 0;
+    return checked([&]{
+        auto uv=position(p->image,r->edits.geometry,false,x,y);
+        auto bands=dd::hue_weights(p->image,sample(p->image,uv[0],uv[1]),r->edits);
+        std::copy(bands.begin(),bands.end(),weights);
+    });
 }
 
 int dd_adjust(const DDPhoto *p,const DDRecipe *r,const char *action,double amount,double x,double y,

@@ -23,11 +23,15 @@ int dd_mask(const DDPhoto *photo, DDRecipe *recipe, int child, void *context, DD
             const float *xy, int count);
 
 int dd_size(const DDPhoto *photo, const DDRecipe *recipe, int *width, int *height);
+// Apply the same geometry to original dimensions without decoding another image.
+int dd_native_size(int sourceWidth, int sourceHeight, const DDRecipe *recipe, int *width, int *height);
 int dd_position(const DDPhoto *photo, const DDRecipe *recipe, int toOutput,
                 double x, double y, double *u, double *v);
 // Normalized, uncropped coordinates. Returns three linear source channels.
 int dd_sample(const DDPhoto *photo, double x, double y, float *rgb);
 int dd_band(const DDPhoto *photo, const DDRecipe *recipe, double x, double y);
+// Normalized output coordinates. Writes eight HSL weights, all zero for neutrals.
+int dd_band_weights(const DDPhoto *photo, const DDRecipe *recipe, double x, double y, float *weights);
 int dd_adjust(const DDPhoto *photo, const DDRecipe *recipe, const char *action,
               double amount, double x, double y, void *context, DDWrite write);
 

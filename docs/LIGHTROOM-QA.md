@@ -2,6 +2,13 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.23.3 · 2027-01-02 · 實際操作對照、原圖倍率與相鄰色帶
+
+- 實際開啟 [Lightroom 網頁版](https://lightroom.adobe.com/) 和 0.23.2 網頁版，使用同一張合成島嶼格紋 JPEG，紋理 +12、清晰度 0、去朦朧 +75、暈映 0。兩者島嶼都變深，暗房的天空也明顯變暗，灰階格紋觀感仍有差異。Lightroom 要登入才能下載，僅做預覽觀察。未取得同圖成品，不報品牌間色差或勝負。私人照片沒有送往 Adobe。
+- 測試者在 Chrome 147、WebKit 27.2 的裝置像素比 1 和 2 各驗一輪。9504 × 6336 測試圖以非中央位置雙點，定位誤差從舊版約 173 CSS 像素降至最多 0.19。切換直橫向偏差最多 0.25 個原圖像素。調銳利度、色溫及連續改曝光，逐幀記錄的相片和細節層位置均固定，沒有隱藏細節。另驗證旋轉、裁切、復原及小圖 1:1。兩指實際觸控事件由 Chrome 測試協定模擬。
+- 兩個瀏覽器在離線狀態分別通過青藍雙帶連動、近灰不修改、單次復原。另以本機 Canon CR2、Sony ARW、Nikon NEF 套用「暖調人像 400」和 Film Print，關閉重開後畫面相符，原檔複本位元一致。Adobe RGB JPEG 全圖解碼通過，分別為 5634 × 3752、6024 × 4024、4284 × 2844。
+- 以 30 色 JPEG 匯入再輸出 Display P3，先前路徑將 P3 純綠區從 (0, 255, 1) 變成 (117, 251, 76)。同一組 sRGB 對照檔與 LittleCMS 換算結果每通道最大差 1。這是輸入色彩管理問題，和大圖能否輸出分開處理。詳見[比較方法](COLOR-SCIENCE.md)。
+
 ## 0.23.2 · 2027-01-02 · 大圖、邊界和放大細節
 
 - 0.23.1 在 Ubuntu 的 Chrome 147 和 WebKit 27.2 均能重現 9504 × 6336 JPEG 的匯出失敗。新版於離線狀態調整曝光並放大至 800% 後，兩端皆可匯出全圖 Display P3 JPEG、品質 100。兩份輸出逐位元相同。回讀全圖、ICC、量化表、各行列與 99 處細紋。另以相同尺寸套用紋理 +12、去朦朧 +75、暈映 +2，WebKit 全圖回讀通過。

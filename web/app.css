@@ -25,17 +25,18 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) var(--
 #stage{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--work)}
 #viewport{position:relative;display:flex;justify-content:center;align-items:center;flex:1;overflow:hidden;min-height:0;touch-action:none;-webkit-touch-callout:none}
 #viewport.dragging{outline:2px dashed var(--accent);outline-offset:-10px}
-#frame{position:relative;box-shadow:0 5px 32px var(--shadow);flex:none}
+#frame{position:absolute;top:0;left:0;box-shadow:0 5px 32px var(--shadow);flex:none}
 #image,#overlay{display:block;width:100%;height:100%}
 #detailImage{position:absolute;pointer-events:none}
 #viewport[aria-busy=true]::after{content:'載入細節…';position:absolute;right:12px;bottom:12px;pointer-events:none;background:var(--glass);color:var(--ink);padding:6px 12px;border-radius:18px;font-size:12px;animation:detailWait .6s}
 @keyframes detailWait{0%,85%{opacity:0}100%{opacity:1}}
 #overlay{position:absolute;inset:0;pointer-events:none}
 #info{padding:3px 12px;color:var(--muted);border-top:1px solid var(--line);background:var(--bg);font-size:13px;font-variant-numeric:tabular-nums;gap:0}
-#info button{flex:none;padding:0 11px}
-#info #details{flex:0 1 auto;min-width:0}
+#info button{flex:none;min-width:44px;padding:0 11px}
+#info #details{flex:0 1 auto;min-width:0;overflow:hidden}
 #filename{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#fit{min-width:64px}
+#info #fit{min-width:64px}
+#info #actualSize{font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.4px}
 #panel{background:linear-gradient(155deg,var(--soft),transparent 34%),var(--glass);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;min-width:0}
 #scope{padding:15px 20px 8px;border-bottom:1px solid var(--line)}
 #histogram{display:block;width:100%;height:clamp(50px,8.5vh,90px);border-bottom:1px solid var(--line)}
@@ -91,4 +92,4 @@ h2{font-size:18px;letter-spacing:.5px;margin:0;overflow-wrap:anywhere}
 #sourceType.raw{color:var(--accent);border-color:currentColor}
 #status{overflow-wrap:anywhere}
 .importSheet small{-webkit-user-select:text;user-select:text;color:var(--ink)}
-@media(max-width:390px){#info #details .icon{display:none}#info #details{padding-inline:3px}}
+@media(max-width:390px){#info #details .icon,#info .rule{display:none}#info #details{padding-inline:3px;gap:4px}#info #fit{padding-inline:3px}}

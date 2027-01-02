@@ -205,8 +205,15 @@ def check_large_jpeg(page, folder):
 
 
 def check_zoom(page):
-    page.tap('#enlarge')
-    page.tap('#enlarge')
+    box = page.locator('#image').bounding_box()
+    x, y = box['x'] + .63 * box['width'], box['y'] + .4 * box['height']
+    for _ in range(2):
+        page.touchscreen.tap(x, y)
+    wait_until(page, "document.querySelector('#actualSize').getAttribute('aria-pressed') === 'true'")
+    actual = page.locator('#image').bounding_box()
+    assert abs(actual['width'] * page.evaluate('devicePixelRatio') - 2017) < 1
+    assert abs(actual['x'] + .63 * actual['width'] - x) < 3
+    assert abs(actual['y'] + .4 * actual['height'] - y) < 3
     page.wait_for_selector('#detailImage:not([hidden])')
     # The detail canvas only covers the visible region of the preview.
     wait_until(page, """() => {
@@ -215,8 +222,55 @@ def check_zoom(page):
       const density = c => c.width / c.getBoundingClientRect().width
       return !detail.hidden && detail.clientWidth > 0 && density(detail) > density(preview)
     }""")
+    # Never expose the low-resolution base while a new tonal edit renders.
+    page.evaluate('''() => {
+      window.detailLost = false
+      const c = document.querySelector('#detailImage')
+      new MutationObserver(list => {
+        if (c.hidden || list.some(m => m.oldValue !== null)) window.detailLost = true
+      }).observe(c, {attributeFilter:['hidden'], attributeOldValue:true})
+    }''')
+    pixels = PROBE.replace('#image', '#detailImage')
+    before = page.evaluate(pixels)
+    page.get_by_role('button', name='增加曝光度', exact=True).tap()
+    wait_until(page, pixels, lambda v: v and v != before)
+    page.tap('#undo')
+    wait_until(page, pixels, lambda v: v == before)
+    assert not page.evaluate('window.detailLost')
     page.tap('#fit')
     page.wait_for_selector('#detailImage[hidden]', state='attached')
+
+
+def check_target(page, folder):
+    path = folder / 'cyan-gray.png'
+    chart = Image.new('RGB', (960, 640), (20, 140, 215))
+    chart.paste((110, 110, 110), (480, 0, 960, 640))
+    chart.save(path)
+    choose_files(page, path)
+    page.select_option('.dc-heading select', 'color')
+    page.get_by_role('button', name='混合', exact=True).tap()
+    page.get_by_role('button', name='飽和度', exact=True).tap()
+    start = wait_image(page)
+    box = page.locator('#image').bounding_box()
+    for fraction in (.65, .25):
+        x = box['x'] + fraction * box['width']
+        y = box['y'] + box['height'] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 60, y, steps=4)
+        page.mouse.up()
+        if fraction > .5:
+            wait_until(page, "document.querySelector('#status').textContent.includes('接近灰色')")
+            assert page.is_disabled('#undo')
+    wait_image(page, old=start)
+    for name, band in [('青色', 4), ('藍色', 5)]:
+        page.get_by_role('button', name=name, exact=True).tap()
+        value = page.locator(f'input[data-key="hsl.{band}.saturation"]').input_value()
+        assert 0 < float(value) <= 41, (band, value)
+    page.tap('#undo')
+    wait_image(page, want=start)
+    assert page.is_disabled('#undo')
+
 
 
 def exercise(ctx, url, folder):
@@ -333,6 +387,7 @@ def exercise(ctx, url, folder):
     page.locator('.tile', has_text=png.name).tap()
     wait_image(page, want=result)
     check_raw_import(page, folder, dng)
+    check_target(page, folder)
     check_large_jpeg(page, folder)
 
 

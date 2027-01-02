@@ -139,15 +139,19 @@ function recipeFor(photo,recipe) {
   } catch(e){ M._dd_release_recipe(r); throw e }
   finally { M.settings=null }
 }
-function size(photo,r) {
+function size(photo,r,native=false) {
   const ptr=alloc(8)
   try {
-    check(M._dd_size(photo,r,ptr,ptr+4),'裁切範圍無效')
+    if(native) {
+      check(source.fullWidth*source.fullHeight<=120e6,'相片超過顯影上限（1 億 2 千萬像素）')
+      check(M._dd_native_size(source.fullWidth,source.fullHeight,r,ptr,ptr+4),'原圖裁切範圍無效')
+    } else check(M._dd_size(photo,r,ptr,ptr+4),'裁切範圍無效')
     return [M.HEAP32[ptr/4],M.HEAP32[ptr/4+1]]
   } finally { M._free(ptr) }
 }
 function preview(photo,r,region) {
   const [columns,rows]=size(photo,r)
+  const [nativeWidth,nativeHeight]=size(photo,r,true)
   const x=region?Math.floor(columns*region.left):0
   const y=region?Math.floor(rows*region.top):0
   const width=region?Math.ceil(columns*region.right)-x:columns
@@ -158,7 +162,7 @@ function preview(photo,r,region) {
     check(M._dd_preview_region(photo,r,x,y,width,height,buffer),'無法顯影，請復原上一項調整')
     const pixels=new Uint8ClampedArray(M.HEAPU8.buffer,buffer,width*height*4).slice()
     const {photo:_,...info}=source
-    return {info,width,height,x,y,columns,rows,pixels}
+    return {info,width,height,nativeWidth,nativeHeight,x,y,columns,rows,pixels}
   } finally { M._free(buffer) }
 }
 function adjust(photo,r,{action,amount=100,x=0,y=0}) {
@@ -220,6 +224,13 @@ async function handle(job) {
     if(type==='map') return mapPath(photo,r,job)
     if(type==='adjust') return adjust(photo,r,job)
     if(type==='band') return M._dd_band(photo,r,job.x,job.y)
+    if(type==='weights') {
+      const ptr=alloc(8*4)
+      try {
+        check(M._dd_band_weights(photo,r,job.x,job.y,ptr),'無法取樣，請點選相片內的顏色')
+        return Array.from(M.HEAPF32.subarray(ptr/4,ptr/4+8))
+      } finally { M._free(ptr) }
+    }
     return preview(photo,r,job.region)
   } finally {
     M._dd_release_recipe(r)

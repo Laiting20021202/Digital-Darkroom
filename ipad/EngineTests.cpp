@@ -23,6 +23,28 @@ using Recipe=std::unique_ptr<DDRecipe,decltype(&dd_release_recipe)>;
 Recipe recipe(Fields values) {
     return Recipe(dd_recipe(&values,read),dd_release_recipe);
 }
+void checkBands() {
+    std::unique_ptr<DDPhoto,decltype(&dd_release_photo)> photo(dd_photo(2,1),dd_release_photo);
+    const float src[]={.025f,.25f,.8f,1, .2f,.2f,.2f,1};
+    check(dd_load(photo.get(),src,0,1),"load HSL swatches");
+    dd::Edits e;
+    e.process=11;
+    auto r=recipe({});
+    auto sample=[&](int i) {
+        std::array<float,8> weights{};
+        check(dd_band_weights(photo.get(),r.get(),.25+.5*i,.5,weights.data()),"sample HSL weights");
+        const auto *rgb=src+4*i;
+        check(weights==dd::hue_weights({}, {rgb[0],rgb[1],rgb[2]},e),"HSL differs from desktop");
+        return weights;
+    };
+    auto blue=sample(0);
+    check(blue[4]>0 && blue[5]>0 && blue[4]+blue[5]==1,"aqua-blue transition");
+    check(sample(1)==std::array<float,8>{},"neutral selects no band");
+    r=recipe({{"temperature",35},{"tint",-15},{"look",4}});
+    e.temperature=35; e.tint=-15; e.look=dd::Look::portra400;
+    check(sample(0)!=blue,"HSL should reflect white balance and profile");
+    check(!dd_band_weights(photo.get(),r.get(),.5,.5,nullptr),"reject missing weights");
+}
 void checkRender(const DDPhoto *photo, const DDRecipe *settings, const dd::Image& image, const dd::Edits& e) {
     auto s=dd::output_size(image,e.geometry);
     int w=0,h=0;
@@ -59,6 +81,7 @@ void checkRender(const DDPhoto *photo, const DDRecipe *settings, const dd::Image
 } // namespace
 
 int main() {
+    checkBands();
     constexpr int w=48,h=36;
     check(!dd_photo(0,h) && !dd_photo(12001,10000),"reject invalid dimensions");
     std::unique_ptr<DDPhoto,decltype(&dd_release_photo)> photo(dd_photo(w,h),dd_release_photo);
@@ -107,6 +130,14 @@ int main() {
     e.look=dd::Look::portra400; e.exposure=.5f; e.film_print=true; e.film_stock=1; e.film_paper=0;
     e.film_ev=.75f; e.paper_ev=-.25f; e.film_grain=70; e.film_halo=50;
     e.geometry.left=.125; e.geometry.turns=1; e.geometry.angle=3; e.geometry.flip_x=true;
+    dd::Image original;
+    original.width=9503; original.height=6335;
+    auto native=dd::output_size(original,e.geometry);
+    int nw=0,nh=0;
+    check(dd_native_size(original.width,original.height,r.get(),&nw,&nh) &&
+          nw==native.width && nh==native.height,"native rotated crop differs from desktop");
+    check(!dd_native_size(0,10,r.get(),&nw,&nh) && !dd_native_size(12001,10000,r.get(),&nw,&nh),
+          "reject invalid native dimensions");
     e.texture=15; e.parametric[0]=-25; e.hsl[4].hue=40; e.grades[2]={28,14,0};
     float xy[]={0,0,.25f,.4f,1,1};
     check(!dd_curve(r.get(),1,xy,2) && dd_curve(r.get(),1,xy,3),"free curve");
