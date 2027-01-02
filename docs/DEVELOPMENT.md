@@ -44,7 +44,7 @@ iPad 請從原始碼根目錄執行 `python3 ipad/package.py`，再用 Xcode 開
 
 ## 0.22.0 · 2027-01-02 · 原生 iPad 專案與 Film Print
 
-基於 2b0310e。使用者確認要移植整套修圖軟體，並將 Film Print 放入描述檔。以 SwiftUI 重建 iPad 觸控工作流程。面板與圖庫保留系統無障礙控制項，iPadOS 26 採原生玻璃，支援舊系統的材質回退。C++ 顯影橋將 Swift 稀疏配方轉為 Edits。每個編輯器只保留一份縮圖用的解碼器和最近使用的參數，暫時預覽不寫回圖庫。匯出獨立開啟原始複本，以帶狀緩衝處理。TIFF 分列寫入，JPEG 使用暫存像素檔後交給 ImageIO。Apple 解碼器會先去馬賽克，所以沒有呼叫原感光元件的 read_raw_block。
+基於 2b0310e。使用者確認要移植整套修圖軟體，並將 Film Print 放入描述檔。以 SwiftUI 重建 iPad 觸控工作流程。面板與圖庫保留系統無障礙控制項，iPadOS 26 採原生玻璃，支援舊系統的材質回退。C++ 顯影橋將 Swift 稀疏配方轉為 Edits。每個編輯器只保留一份縮圖用的解碼器和最近使用的參數，暫時預覽不寫回圖庫。匯出獨立開啟原始複本，以帶狀緩衝處理。TIFF 分列寫入，JPEG 使用暫存像素檔後交給 ImageIO，完成後以有界緩衝補入或替換目的色域的 ICC APP2。Apple 解碼器會先去馬賽克，所以沒有呼叫原感光元件的 read_raw_block。
 
 - `ipad/App` 有本機圖庫、匯入、編輯器、觸控手勢、全尺寸輸出和模擬器檢查。`ipad/Engine` 放置 C 介面和型別轉換。`ipad/package.py` 僅複製明列的 Swift、橋接、render.cpp、geometry.cpp 和共用標頭。打包產物、測試影像及個人資料不進 Git。
 - `core/filmprint.hpp` 在既有基本顯影後及 HSL 與曲線前處理負片和相紙。密度顆粒依畫面位置產生。光暈在 `core/effects.hpp` 讀取左右上下的亮度，隨來源大小調整半徑。未啟用時保持 0.21.0 路徑。未變更沖印的 Ubuntu 配方保留 13 或 14，改過沖印參數才寫 15，顯影流程仍為 11。

@@ -4,7 +4,7 @@
 
 ## 取得與開啟
 
-1. 在專案根目錄執行 `python3 ipad/package.py`。會產生完整的 `build/iPad/DigitalDarkroom.swiftpm` 及同名 ZIP。打包只需要 Python 3，請勿只複製原始的 ipad 資料夾，共用引擎位於 core。
+1. 可以從 [iPad editor](https://github.com/Laiting20021202/Digital-Darkroom/actions/workflows/ipad.yml) 通過驗收的建置下載 DigitalDarkroom.swiftpm.zip，或在專案根目錄執行 `python3 ipad/package.py`。會產生完整的 `build/iPad/DigitalDarkroom.swiftpm` 及同名 ZIP。打包只需要 Python 3，請勿只複製原始的 ipad 資料夾，共用引擎位於 core。
 2. 若使用 iPad，將 ZIP 存入「檔案」，點一下解壓縮，嘗試以 [Swift Playground](https://apps.apple.com/tw/app/swift-playground/id908519492) 開啟整個 DigitalDarkroom.swiftpm，按執行。這是含本機 C++ 目標的 App Playground。尚未確認 iPad 內的 Swift Playground 能編譯這個混合語言專案，請保留 Mac 建置途徑。
 3. Mac 使用 Xcode 開啟整個套件，選擇 DigitalDarkroom、iPad 模擬器或已信任的實體 iPad，按 Run。實機需在 Signing & Capabilities 選擇自己的 Team，必要時更改 bundle identifier。請維持相同識別碼及簽署團隊以沿用本機圖庫。
 4. 要驗證乾淨建置可在有 Xcode 和 iOS Simulator runtime 的 Mac，從版本庫根目錄執行 `bash ipad/test-apple.sh`。該腳本另建及清除專用模擬器，無須使用個人相片。裝置建置關閉簽署，無法當成 IPA 安裝。
