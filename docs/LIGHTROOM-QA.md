@@ -2,6 +2,15 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.23.0 · 2027-01-02 · 離線網頁版
+
+- Ubuntu 22.04 Release 和停用 GLX 的 Xvfb 共 16/16 通過。網頁版在 Ubuntu 上以 Chrome 147 停用 GPU 與 Playwright WebKit 27.2 測試，檢查 390×844、740×415、820×1180、1180×820。正式 HTTPS 站台另跑離線關頁重開、保留配方、匯入、調整、原檔複製和色彩回讀。
+- 合成的直向 Bayer DNG 無縮圖，輸出方向為 128×192，線性綠色樣本 0.500488 與 0.122070。2017×1231 PNG 顯示 1440×879，套用暖調人像 400、沖印與筆刷，輸出保留 2017×1231。切換描述檔時主圖矩形不變。離線再次開啟，驗證各工具的像素與編輯記錄。
+- 實拍測試檔 Nikon NEF 4284×2844、Sony ARW 6024×4024、Canon CR2 5634×3752，兩個瀏覽器均在斷網後匯入、套用暖調人像 400 與 Film Print，匯出的 Adobe RGB JPEG 各自保有上述尺寸。未發布任何測試原檔。合成 24 MP DNG 離線加筆刷、膠卷與沖印，兩種瀏覽器產生逐位元相同的 4024×6024 JPEG。量得約 6.6 秒，僅代表這台 Ubuntu 的 Worker 與傳輸。
+- 快速連續畫 10 筆時，舊實作會因非同步回覆時配方已改而漏掉 5 筆。改用同一張相片最新的圖層合併，換圖與復原時丟棄過期操作，複驗 10/10。兩張同名相片批次匯出分別保留尺寸並加序號。測試過離線搜尋、四星、留用、相簿、預設、版本、批次貼上前還原、損壞 RAW 不改動現有圖庫。
+- JPEG 緩衝滿時曾取到過期的剩餘空間，造成熵編碼片段缺失。修正為完整送出 65536 bytes，僅最後一段讀剩餘長度。2.35 和 2.36 EV 局部曝光的影像差由最大 159 降到 5，未選取下半部差為零。保留多段 JPEG 對照相同配方 Adobe RGB TIFF16 的誤差測試，並回讀三種 ICC 與線性 TIFF。
+- 尚未驗證實機 iPad 的主畫面安裝、Apple Pencil、記憶體壓力、HEIC 或實際分享至「照片」。尚無同一批相片與 Lightroom 的色彩盲測。網頁版差異見 [操作文件](PWA.md)。
+
 ## 0.22.0 · 2027-01-02 · iPad 原生專案與底片沖印
 
 Ubuntu 22.04 兩個 Release 目錄皆通過 16/16。Xvfb、GTK Cairo、關閉 GLX。850×520 及 1360×860 檢查描述檔捲動及 Film Print 連動。測試者以滑鼠將相紙由 −0.15 EV 改至 +0.32 EV，版本 15 重開後 448×336 的畫布相同。使用者安裝檔與 DEB 內執行檔逐位元相同。

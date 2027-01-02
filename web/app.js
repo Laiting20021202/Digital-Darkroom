@@ -128,11 +128,13 @@ function setting(key,value) {
 function run(args) {
   return (previewer??=engine()).run({key:current.id,file,recipe:current.recipe,...args})
 }
+function inProfiles(){return $('controls').querySelector('.dc-pane')?.dataset.page==='profile'}
 function compare(on) {
   if(!current)return
   comparing=on
   $('compare').setAttribute('aria-pressed',on)
   $('previewLabel').hidden=!on
+  $('previewLabel').textContent=on&&inProfiles()?'關閉描述檔與沖印':'調整前'
   requestPreview()
 }
 function requestPreview(){
@@ -146,7 +148,7 @@ async function renderLatest(){
     needed=false
     const revision=generation
     let recipe=current.recipe
-    if(comparing)recipe=keep(recipe,[...framing,...optical])
+    if(comparing)recipe=inProfiles()?{...recipe,look:0,film_print:0}:keep(recipe,[...framing,...optical])
     try {
       const result=await run({type:'preview',recipe})
       if(revision===generation || (needed && result.info.key===current.id && !busy))canvas.paint(result)
@@ -184,7 +186,7 @@ function undo(from,to) {
   lock(false)
 }
 async function action(name,params={}) {
-  if(name==='tool'){canvas.tool(params);return}
+  if(name==='tool'){canvas.tool(params);if(comparing)compare(false);return}
   if(!current||busy)return
   const base=current.recipe
   try {
@@ -368,6 +370,10 @@ async function start(){
   }catch{storageError()}
   theme(options.theme||'dark')
   if(!loadNumber)await openPhoto(photos.get(recent)||photos.get('demo'))
+  if(!current&&!busy&&recent&&recent!=='demo'){
+    await openPhoto(photos.get('demo'))
+    notify('無法還原上一張相片。已保留圖庫記錄，請選取其他相片。',6000)
+  }
   if(!writable)storageError()
 }
 start().catch(error)
@@ -475,7 +481,7 @@ function showOptions(){
 function showHelp(){
   modal('安裝與離線使用')
   elem('strong',offline?'離線就緒':'尚未確認離線快取').id='offlineStatus'
-  elem('p','在 iPad 的 Safari 點「分享」→「加入主畫面」。如有「以網頁 App 打開」，請保持啟用。')
+  elem('p','在 iPad 的 Safari 點「分享」→「檢視更多內容」→「加入主畫面」。若有「打開為網頁 App」，請開啟後點「加入」。')
   elem('p','從主畫面連網開啟一次，等這裡顯示「離線就緒」再匯入到主畫面版。Safari 分頁與主畫面版的圖庫可能分開。')
   elem('p','點選「匯入」從檔案選 JPEG、PNG、WebP、支援的 RAW 或其他瀏覽器可解碼的影像。向下捲動工具面板可調整更多參數。按住相片比較，雙指縮放，點兩下切換大小。')
   elem('p','相片與編輯記錄保存在本機。清除網站資料、移除 App 或裝置儲存空間不足可能使圖庫消失，請另存原檔並定期匯出。')

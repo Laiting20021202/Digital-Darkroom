@@ -121,6 +121,10 @@ def exercise(ctx, url, folder):
     page = ctx.new_page()
     launch(page, url)
     page.wait_for_selector('#import:enabled')
+    page.tap('#install')
+    wait_until(page, "document.querySelector('#offlineStatus')?.textContent === '離線就緒'")
+    assert '加入主畫面' in page.locator('#sheet').inner_text()
+    page.tap('#sheet .dismiss')
     page.set_input_files('#files', png)
     wait_until(page, "document.getElementById('filename').textContent.includes('梯度') && document.getElementById('image').width===1440")
     start = wait_image(page)
@@ -129,10 +133,14 @@ def exercise(ctx, url, folder):
     fit(page, 820, 1180)
     fit(page, 1180, 820)
     before = page.locator('#image').bounding_box()
+    slider = page.locator('#controls input[data-key=contrast]')
+    box = slider.bounding_box()
+    page.touchscreen.tap(box['x'] + box['width'] * .65, box['y'] + box['height'] / 2)
+    manual = wait_image(page, old=start)
     page.locator('.dc-link', has_text='描述檔').tap()
     assert page.locator('.dc-stock').count() == 20
     page.get_by_role('button', name='暖調人像 400', exact=True).tap()
-    toned = wait_image(page, old=start)
+    toned = wait_image(page, old=manual)
     page.get_by_role('switch', name='Film Print · 底片沖印').tap()
     printed = wait_image(page, old=toned)
     page.tap('#undo')
@@ -141,7 +149,15 @@ def exercise(ctx, url, folder):
     wait_image(page, want=printed)
     assert before == page.locator('#image').bounding_box(), 'image shifted while editing'
 
+    # Profile-only comparison preserves manual edits. Leaving it restores the print.
+    page.tap('#compare')
+    wait_image(page, want=manual)
     page.select_option('.dc-heading select', 'mask')
+    wait_image(page, want=printed)
+    page.tap('#compare')
+    wait_image(page, want=start)
+    page.tap('#compare')
+    wait_image(page, want=printed)
     page.get_by_role('button', name='筆刷', exact=True).tap()
     x = before['x'] + before['width'] / 2
     y = before['y'] + before['height'] / 2
@@ -199,6 +215,19 @@ def exercise(ctx, url, folder):
                 np.testing.assert_allclose(data[96, [32, 96], 1], np.array([2050, 500]) / 4096, atol=.002)
     original = dng.read_bytes()
     assert export(page, folder, 'original', None).read_bytes() == original
+
+    # Simulate a missing original only inside the disposable browser profile.
+    page.evaluate('''async () => {
+        const db = await import('./library.js')
+        await db.save('originals', await db.read('settings', 'recent'), null)
+    }''')
+    page.reload()
+    wait_until(page, "document.querySelector('#filename').textContent.includes('示範照')")
+    assert '已保留圖庫記錄' in page.locator('#status').text_content()
+    page.tap('#library')
+    assert page.locator('.tile', has_text=dng.name).count() == 1
+    page.locator('.tile', has_text=png.name).tap()
+    wait_image(page, want=result)
 
 
 def main():

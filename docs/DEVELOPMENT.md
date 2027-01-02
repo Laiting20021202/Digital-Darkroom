@@ -1,6 +1,6 @@
 # 開發紀錄與跨機交接
 
-更新於 2027-01-02。基準版本為 0.22.0，主分支為 `main`。已依使用者要求啟動 iPad 原生開發，透過同一個 C++ 核心維護兩個平台。
+更新於 2027-01-02。基準版本為 0.23.0，主分支為 `main`。Ubuntu、原生 iPad 和網頁版共用 C++ 顯影核心。靜態站台位於獨立的 `gh-pages` 發行分支。
 
 ## 接手時先做的事
 
@@ -8,6 +8,10 @@
 2. 依平台重建，建置目錄不能複製到另一台機器。Ubuntu 安裝 xvfb 和 xauth 後可執行完整測試，沒有 xvfb-run 會略過 editor，macOS 僅執行共享核心測試。測試使用程式生成的影像，不需連網或下載個人相片。
 3. 用 `git switch -c codex/short-description` 分開工作。每個變更一個目的，提交前檢查 `git diff --check` 和 `git diff --cached --stat`。勿提交原始照片、個人調整檔、簽署憑證、建置產物或私人路徑。
 4. 發行前同步更新根目錄 CMake 版本、[CHANGELOG](../CHANGELOG.md) 和這份交接紀錄。記錄驗收環境、失敗條件與尚未驗證事項。依 GitHub Actions 在 Ubuntu 22.04、24.04 及 Apple Silicon macOS 上的實際結果判讀。
+
+## PWA 接手方法
+
+依 [PWA 操作、建置與發行](PWA.md) 使用 Linux 的 Emscripten 4.0.15。正式站從根目錄以外的子路徑載入，所有 URL 都要能相對解析。先在測試用的瀏覽器資料夾驗收，再更新公開網站。僅發行分支可包含網站所需的編譯結果。
 
 ## Mac 接手方法
 
@@ -41,6 +45,14 @@ iPad 請從原始碼根目錄執行 `python3 ipad/package.py`，再用 Xcode 開
 | [tests](../tests) | RAW、色彩與預覽、編解碼、編輯儲存及原像素顯示測試 |
 
 0.2.0 的相片在記憶體中佔用約 12 bytes/像素，另有解碼器、快取與畫布開銷。逐列輸出只控制輸出暫存，沒有解決整張 RAW 解碼與完整浮點影像所需的記憶體。大檔及不同 RAM 壓力的量測仍是下一個技術關卡。
+
+## 0.23.0 · 2027-01-02 · 離線 Web App
+
+- `core/raw.cpp` 增加從記憶體解包的入口，與檔案讀取共用相機校正和感光資料重建。WebAssembly 建置使用 LibRaw 0.22.3、libjpeg-turbo 3.1.3、Emscripten 4.0.15 和桌面 LittleCMS 產生的六組 ICC，來源及校驗值見 web/build-codec.sh。
+- `web/bridge.cpp` 透過 ipad/Engine/Bridge.cpp 的欄位表和 C 介面套用參數。web/worker.js 僅回傳顯示用像素。匯出重新解碼原檔，分帶形成 Blob，工作完成釋放獨立 Worker。Bayer RAW 保留原始陣列按需處理。一般照片在 OffscreenCanvas 分帶讀入，仍需全尺寸線性緩衝。
+- `web/app.js` 與 library.js 分開管理編輯記錄和原始檔。只在資料庫交易完成後確認匯入，失敗時明示本次工作階段暫存。controls.js 控制 11 個觸控分頁，canvas.js 管理座標和手勢。遮罩保留原圖座標和線性選色。檔名相同的原圖有獨立 ID。
+- `web/pack.py` 由站台內容產生快取版本。sw.js 僅處理專案範圍內的 GET，更新不會清除圖庫。發行時排除私有影像與建置快取。驗收腳本 web/tests/pwa.py 用無內嵌預覽的合成 RAW 和 PNG，補足 64 KiB JPEG 邊界、連續筆畫、切換比較與遺失原圖的回歸測試。
+- 這一版同步遞增原生版本號，未改動既有原生配方格式或已安裝的 Ubuntu 程式。不能把 Ubuntu 瀏覽器的測量當成 iPad 記憶體上限。
 
 ## 0.22.0 · 2027-01-02 · 原生 iPad 專案與 Film Print
 

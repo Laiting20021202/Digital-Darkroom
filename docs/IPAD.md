@@ -1,4 +1,6 @@
-# Digital Darkroom 0.22.0 · iPad 原生預覽
+# Digital Darkroom 0.23.0 · iPad 原生預覽
+
+若要直接在 iPad 安裝，請參考 [PWA 網頁版](PWA.md)。以下為需要 Apple 工具鏈的原生程式。
 
 這是整套相片編輯器的 iPad 專案。包內含 SwiftUI、ImageIO、Core Image 與 C++20 程式，沒有網頁、遠端服務、內嵌私人相片或預先計算的試印。開啟後從自己的「檔案」或「照片」開始。專案宣告 iPadOS 17 起，實際建置和安裝還受開發工具及裝置版本影響。
 
