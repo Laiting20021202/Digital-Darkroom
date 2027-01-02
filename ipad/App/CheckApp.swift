@@ -41,8 +41,13 @@ import UniformTypeIdentifiers
             film["look"] = 4
             film["look_amount"] = 100
             let baseline = try bytes(engine.preview(neutral))
+            let profiled = try bytes(engine.preview(film))
+            try require(baseline != profiled, "Portra 400 did not change pixels")
+            film["film_print"] = 1
+            film["film_stock"] = 1
+            film["paper_ev"] = -0.25
             let developed = try bytes(engine.preview(film))
-            try require(baseline != developed, "Portra 400 did not change pixels")
+            try require(profiled != developed, "Film Print did not change pixels")
             var brush = BrushMask()
             brush["kind"] = 2
             brush["radius"] = 0.12

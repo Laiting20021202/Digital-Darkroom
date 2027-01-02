@@ -21,9 +21,13 @@ import Foundation
         photo.versions = [NamedEdit(name:"版本 1",recipe:recipe)]
         var catalog = Catalog()
         catalog.photos = [photo]
+        catalog.cameraDefaults = ["Demo":recipe.profileOnly]
         try catalog.save(in:root)
         let after = try Catalog.open(root)
         precondition(after.photos == [photo])
+        let profile = after.cameraDefaults!["Demo"]!
+        precondition(profile["film_print"] == 1 && profile["paper_ev"] == -0.4 && profile["look"] == 16)
+        precondition(profile.masks.isEmpty && profile["exposure"] == 0 && profile["angle"] == 0)
         let copy = recipe.copyingTone(onto:Recipe())
         precondition(copy.masks.isEmpty && copy["angle"] == 0 && copy["look"] == 16 && copy["exposure"] == 1.4)
         precondition(recipe.comparison["angle"] == 7 && recipe.comparison["look"] == 0)

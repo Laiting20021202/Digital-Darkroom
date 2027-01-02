@@ -190,6 +190,8 @@ struct DarkroomHome: View {
             EditorPanels(recipe:Binding(get:{ studio.recipe },set:{ studio.edit($0) }),
                          tool:$studio.tool,selectedMask:$studio.selectedMask,space:$studio.output.space,
                          sourceAspect:studio.engine.map { Double($0.width)/Double($0.height) } ?? 0,
+                         camera:studio.photo?.camera,
+                         hasDefault:studio.catalog.cameraDefaults?[studio.photo?.camera ?? ""] != nil,
                          action:studio.action)
                 .id(studio.current)
         }.padding(.vertical,10).surfaceGlass().disabled(studio.engine == nil)

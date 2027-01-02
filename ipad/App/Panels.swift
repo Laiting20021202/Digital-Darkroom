@@ -7,6 +7,8 @@ struct EditorPanels: View {
     @Binding var selectedMask: Int
     @Binding var space: Int
     var sourceAspect: Double = 0
+    var camera: String?
+    var hasDefault = false
     let action: (String, Double) -> Void
 
     enum Tab: String, CaseIterable {
@@ -46,6 +48,7 @@ struct EditorPanels: View {
         part = 0
         tool = page == .crop ? "crop" : ""
         tab = page
+        action("profileView", page == .profile ? 1 : 0)
     }
 
     var body: some View {
@@ -73,6 +76,12 @@ struct EditorPanels: View {
                     case .light: light
                     case .profile:
                         filmPrint
+                        if let camera {
+                            DisclosureGroup("相機預設 · " + camera) {
+                                Button("將描述檔與沖印用於新匯入的 RAW") { action("camera", 100) }.frame(minHeight:44)
+                                if hasDefault { Button("清除此機型的預設") { action("clearCamera", 0) }.frame(minHeight:44) }
+                            }
+                        }
                         FilmLibrary(selection: profileID, amount: value("look_amount"))
                     case .color: colors
                     case .curves: ToneCurves(recipe: $recipe)
@@ -92,6 +101,13 @@ struct EditorPanels: View {
         }
         .buttonStyle(.borderless)
         .onChange(of: selectedMask) { _, _ in part = 0 }
+        .onDisappear {
+            if !trial.isEmpty { finish(false) }
+            action("profileView", 0)
+            if overlay { action("overlay", 0) }
+            tool = ""
+            selectedMask = -1
+        }
     }
 
     private var profileID: Binding<Double> {
@@ -606,7 +622,7 @@ private struct MaskInspector: View {
         if kind == 2 { slider("流量 %","flow",0...100,shape: true,factor: 100) }
         if kind == 1 { slider("旋轉 °","angle",-180...180,shape: true) }
         if kind == 5 || kind == 6 { slider("範圍 %","range",0.1...100,step: 0.1,shape: true,factor: 100) }
-        if kind != 2 {
+        if [0,1,3,4].contains(kind) {
             DisclosureGroup(removal ? "來源位置" : "調整位置") {
                 if removal {
                     slider("來源 X %","sx",0...100,step: 0.1,shape: true,factor: 100)

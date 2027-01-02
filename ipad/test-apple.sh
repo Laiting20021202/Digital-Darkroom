@@ -16,7 +16,7 @@ trap cleanup EXIT
 # Fail early on missing iPhoneOS API and C bridge changes.
 echo 'module DarkroomCore { header "Darkroom.h" export * }' > "$work/module.modulemap"
 cp Engine/include/Darkroom.h "$work"
-xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.0 -swift-version 5 -I "$work" -typecheck App/*.swift
+xcrun --sdk iphoneos swiftc -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios17.0 -swift-version 5 -I "$work" -typecheck App/*.swift
 echo "DDCHECK iPadOS type check passed"
 xcodebuild -scheme DigitalDarkroom -destination 'generic/platform=iOS' -derivedDataPath "$work/device" CODE_SIGNING_ALLOWED=NO -quiet build
 echo "DDCHECK arm64 device build passed"

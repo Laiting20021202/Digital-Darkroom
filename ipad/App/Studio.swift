@@ -50,6 +50,7 @@ private func histogram(_ image: CGImage) -> [Double] {
     @Published var recipe = Recipe()
     @Published var trial: Recipe?
     @Published var comparing = false
+    @Published var checkingProfile = false
     @Published var busy = ""
     @Published var message: String?
     @Published var copied: Recipe?
@@ -102,7 +103,7 @@ private func histogram(_ image: CGImage) -> [Double] {
         grid = false
         selected = []
         image = nil; bins = []; engine = nil; displayingID = nil
-        tool = ""; selectedMask = -1; overlay = false
+        tool = ""; selectedMask = -1; overlay = false; checkingProfile = false
         lastChange = nil; history = []; future = []; trial = nil
         recipe = p.recipe; comparing = false
         let file = p.url(in:root)
@@ -131,16 +132,21 @@ private func histogram(_ image: CGImage) -> [Double] {
     }
     func render() {
         renderTask?.cancel()
-        guard let engine, let id = current, let photo else { return }
+        guard !grid, let engine, let id = current, let photo else { return }
         let editing = trial ?? recipe
-        let value = comparing ? editing.comparison : editing
+        var value = comparing ? editing.comparison : editing
+        if comparing && checkingProfile {
+            value = editing
+            for key in Recipe.profileKeys { value.values[key] = nil }
+        }
+        let display = value
         let thumbnail = photo.thumbnail(in:root)
         let commit = !comparing && trial == nil
         renderTask = Task {
             do {
                 if displayingID == id { try await Task.sleep(for:.milliseconds(18)) }
                 let worker = Task.detached(priority:.userInitiated) {
-                    let frame = try engine.preview(value)
+                    let frame = try engine.preview(display)
                     return (frame,histogram(frame))
                 }
                 let (frame,hist) = try await withTaskCancellationHandler(operation: { try await worker.value },
@@ -199,6 +205,16 @@ private func histogram(_ image: CGImage) -> [Double] {
         guard let engine else { return }
         switch name {
         case "overlay": overlay = amount != 0
+        case "profileView":
+            checkingProfile = amount > 0
+            if comparing { render() }
+        case "camera":
+            guard let camera = photo?.camera else { return }
+            if catalog.cameraDefaults == nil { catalog.cameraDefaults = [:] }
+            catalog.cameraDefaults?[camera] = recipe.profileOnly
+            save()
+        case "clearCamera":
+            if let camera = photo?.camera { catalog.cameraDefaults?[camera] = nil; save() }
         case "cancel": trial = nil; render()
         case "accept":
             if let trial { self.trial = nil; edit(trial,separate:true); render() }
@@ -243,6 +259,7 @@ private func histogram(_ image: CGImage) -> [Double] {
     func add(files:[URL] = [], picks:[PhotosPickerItem] = []) {
         guard busy.isEmpty, !frozen, !files.isEmpty || !picks.isEmpty else { return }
         busy = "匯入相片"
+        let cameraDefaults = catalog.cameraDefaults ?? [:]
         let root = self.root
         Task {
             var errors = [String]()
@@ -269,6 +286,13 @@ private func histogram(_ image: CGImage) -> [Double] {
                             try fs.copyItem(at:source,to:dest)
                             let decoder = try PhotoIO.load(dest,limit:320)
                             item.info = PhotoIO.info(dest)
+                            if let input = PhotoIO.source(dest),
+                               let type = CGImageSourceGetType(input), UTType(type as String)?.conforms(to:.rawImage) == true,
+                               let tags = PhotoIO.properties(input)[kCGImagePropertyTIFFDictionary] as? [CFString:Any],
+                               let model = tags[kCGImagePropertyTIFFModel] as? String, !model.isEmpty {
+                                item.camera = model
+                                item.recipe = cameraDefaults[model] ?? Recipe()
+                            }
                             let frame = try decoder.preview(item.recipe)
                             try Self.thumb(frame)?.write(to:item.thumbnail(in:root),options:.atomic)
                             return item

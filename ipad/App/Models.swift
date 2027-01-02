@@ -48,6 +48,11 @@ struct Recipe: Codable, Equatable {
         result.guides = other.guides
         return result
     }
+    static let profileKeys = ["look","look_amount","film_print","film_stock","film_paper",
+                              "film_ev","paper_ev","film_grain","film_halo"]
+    var profileOnly: Recipe {
+        Recipe(values: values.filter { Self.profileKeys.contains($0.key) })
+    }
     var comparison: Recipe {
         var neutral = Recipe()
         for key in Self.framing + Self.lens { neutral.values[key] = values[key] }
@@ -65,6 +70,7 @@ struct Photograph: Codable, Identifiable, Equatable {
     var info: String
     var title = ""
     var keywords = ""
+    var camera: String?
     var rating = 0
     var flag = 0
     var albums: [String] = []
@@ -80,6 +86,7 @@ struct Catalog: Codable {
     var presets: [NamedEdit] = []
 
     var albums: [String] = []
+    var cameraDefaults: [String:Recipe]?
     func save(in directory: URL) throws {
         try FileManager.default.createDirectory(at:directory, withIntermediateDirectories:true)
         try JSONEncoder().encode(self).write(to:directory.appendingPathComponent("Catalog.json"), options:.atomic)
