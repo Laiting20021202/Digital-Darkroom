@@ -1,7 +1,7 @@
 const el=id=>document.getElementById(id)
 const clamp=(v,lo=0,hi=1)=>Math.max(lo,Math.min(hi,v))
 const names={target:'在相片上拖曳調整選取色彩',sample:'點選中性灰或白色',crop:'拖曳框選裁切範圍',guide:'沿水平或垂直邊緣拖曳',mask:'在相片上繪製範圍'}
-export function attachCanvas({stroke,compare,finish}) {
+export function attachCanvas({stroke,compare,finish,viewChanged}) {
   const view=el('viewport'), frame=el('frame'), canvas=el('image'), overlay=el('overlay')
   const ctx=overlay.getContext('2d'), active=new Map()
   let tool={}, zoom=1, dx=0,dy=0,start,points=[],hold,last=0,press=false,pinch=false
@@ -20,6 +20,7 @@ export function attachCanvas({stroke,compare,finish}) {
     el('fit').textContent=zoom===1?'符合':Math.round(zoom*100)+'%'
     el('reduce').disabled=zoom===1
     el('enlarge').disabled=zoom===8
+    viewChanged()
   }
   function scaleTo(v){zoom=clamp(v,1,8);layout()}
   function position(e) {
@@ -108,6 +109,21 @@ export function attachCanvas({stroke,compare,finish}) {
   view.onpointercancel=e=>end(e,true)
   return {
     reset,
+    visibleRegion() {
+      if(zoom<=1)return null
+      const a=frame.getBoundingClientRect(), b=view.getBoundingClientRect()
+      if(!a.width||!a.height)return null
+      return {left:clamp((b.left-a.left)/a.width),top:clamp((b.top-a.top)/a.height),
+              right:clamp((b.right-a.left)/a.width),bottom:clamp((b.bottom-a.top)/a.height)}
+    },
+    paintDetail({pixels,width,height,x,y,columns,rows}) {
+      const detail=el('detailImage')
+      detail.width=width;detail.height=height
+      detail.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0)
+      Object.assign(detail.style,{left:100*x/columns+'%',top:100*y/rows+'%',
+                                  width:100*width/columns+'%',height:100*height/rows+'%'})
+      detail.hidden=false
+    },
     tool(t){
       tool=t
       const hint=el('toolInfo')

@@ -52,6 +52,7 @@ function modal(title,cls='') {
 }
 function lock(on) {
   busy=on
+  if(on)clearDetail(true)
   $('controls').inert=on
   $('viewport').inert=on
   for(const id of ['library','options','import','export','compare','details'])$(id).disabled=on
@@ -92,6 +93,7 @@ function engine() {
   return client
 }
 async function runExport(args,progress,signal) {
+  clearDetail(true)
   if(!rendering&&!busy){previewer?.stop();previewer=null}
   const client=engine()
   const stop=()=>client.stop()
@@ -121,7 +123,7 @@ const original=async id=>{
   return stored
 }
 const exporter=setupExport({original,notify,runExport})
-const canvas=attachCanvas({stroke,compare,finish:()=>controls.finishTool()})
+const canvas=attachCanvas({stroke,compare,viewChanged:scheduleDetail,finish:()=>controls.finishTool()})
 const controls=createControls($('controls'),{change,action,
   aspect:()=>current?.info?.fullWidth/current?.info?.fullHeight,
   isRaw:()=>!!current?.info?.raw})
@@ -143,7 +145,65 @@ function compare(on) {
   $('previewLabel').textContent=on&&inProfiles()?'關閉描述檔與沖印':'調整前'
   requestPreview()
 }
+function previewRecipe(){
+  const r=current.recipe
+  if(!comparing)return r
+  return inProfiles()?{...r,look:0,film_print:0}:keep(r,[...framing,...optical])
+}
+
+// The small whole-photo worker remains responsive during gestures. A second
+// worker serves only the visible rectangle and is released at fit or export.
+let detailWorker, detailTimer, detailRevision=0, detailRunning=false, detailPending=false
+function clearDetail(release=false) {
+  ++detailRevision
+  clearTimeout(detailTimer)
+  detailPending=false
+  const detail=$('detailImage')
+  detail.hidden=true
+  $('viewport').removeAttribute('aria-busy')
+  if(release) {
+    detailWorker?.stop();detailWorker=null
+    detail.width=detail.height=1
+  }
+}
+function scheduleDetail(){
+  clearDetail()
+  if(!current||busy||$('exportDialog').open)return
+  const region=canvas.visibleRegion()
+  const {fullWidth:w,fullHeight:h}=current.info
+  if(!region||Math.max(w,h)<=1440)return clearDetail(true)
+  $('viewport').setAttribute('aria-busy','true')
+  detailTimer=setTimeout(renderDetail,160)
+}
+async function renderDetail() {
+  if(detailRunning){detailPending=true;return}
+  const revision=detailRevision, region=canvas.visibleRegion()
+  if(!region||!current||busy||$('exportDialog').open)return clearDetail()
+  detailRunning=true
+  try {
+    const {fullWidth:w,fullHeight:h,width,height}=current.info
+    // Use a middle resolution for broad views. Narrow views render actual
+    // source pixels at the same coordinates used by the full-size exporter.
+    const crop=Math.min(1,$('image').width*$('image').height/(width*height))
+    const visible=w*h*crop*(region.right-region.left)*(region.bottom-region.top)
+    const edge=visible>5e6?3072:0
+    const result=await (detailWorker??=engine()).run({type:'detail',key:current.id,
+      file,name:current.name,recipe:previewRecipe(),region,edge})
+    if(revision===detailRevision)canvas.paintDetail(result)
+  } catch(e) {
+    if(revision===detailRevision) {
+      clearDetail(true)
+      notify('無法載入放大細節，已保留預覽。'+e.message,5000)
+    }
+  } finally {
+    if(revision===detailRevision)$('viewport').removeAttribute('aria-busy')
+    detailRunning=false
+    if(detailPending){detailPending=false;renderDetail()}
+  }
+}
+$('exportDialog').addEventListener('close',scheduleDetail)
 function requestPreview(){
+  clearDetail()
   generation++
   needed=true
   if(!rendering)renderLatest()
@@ -153,14 +213,14 @@ async function renderLatest(){
   while(needed) {
     needed=false
     const revision=generation
-    let recipe=current.recipe
-    if(comparing)recipe=inProfiles()?{...recipe,look:0,film_print:0}:keep(recipe,[...framing,...optical])
+    const recipe=previewRecipe()
     try {
       const result=await run({type:'preview',recipe})
       if(revision===generation || (needed && result.info.key===current.id && !busy))canvas.paint(result)
     } catch(e){if(revision===generation)error(e)}
   }
   rendering=false
+  scheduleDetail()
 }
 function change(patch,commit=true,replace=false) {
   if(!current||busy)return
@@ -520,7 +580,7 @@ function showOptions(){
     theme(v);options.theme=v;setting('options',options);requestPreview()
   })
   button('安裝與離線使用',showHelp)
-  elem('small','Digital Darkroom　0.23.1　·　'+(offline?'離線就緒':'尚未確認離線快取'))
+  elem('small','Digital Darkroom　0.23.2　·　'+(offline?'離線就緒':'尚未確認離線快取'))
 }
 function showHelp(){
   modal('安裝與離線使用')

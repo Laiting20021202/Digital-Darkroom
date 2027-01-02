@@ -83,15 +83,17 @@ async function decode(file,name,edge,recover) {
   const width=Math.max(1,Math.round(fullWidth*scale)),height=Math.max(1,Math.round(fullHeight*scale))
   let photo=0,buffer=0,canvas
   try {
-    check(width*height<=54e6 && width<=16384,'相片超過本機全尺寸解碼上限')
-    photo=check(M._dd_photo(width,height),'相片過大，記憶體不足')
-    // Banded scratch surface avoids Safari's single-canvas area limit.
-    const step=Math.min(height,edge?height:128)
+    check(width*height<=120e6 && width<=16384,'相片超過顯影上限（1 億 2 千萬像素，寬度 16384）')
+    photo=check(edge ? M._dd_photo(width,height) : M._bitmap_photo(width,height),
+                '無法準備相片，請關閉其他分頁再試')
+    // WebKit can convert the entire bitmap per drawImage. Read bands once,
+    // bounded to about two megapixels, then serve tiles from packed RGB.
+    const step=edge?height:Math.min(height,512,Math.floor(2097152/width))
     buffer=alloc(width*step*4)
     canvas=new OffscreenCanvas(width,step)
     const ctx=check(canvas.getContext('2d',{willReadFrequently:true,colorSpace:'srgb'}),'請使用支援 OffscreenCanvas 的瀏覽器')
     ctx.imageSmoothingQuality='high'
-    for (let y=0;y<height;y+=step) {
+    for(let y=0;y<height;y+=step) {
       const n=Math.min(step,height-y)
       ctx.fillStyle='white'
       ctx.fillRect(0,0,width,n)
@@ -104,7 +106,7 @@ async function decode(file,name,edge,recover) {
     M._dd_release_photo(photo)
     throw e
   } finally {
-    if(canvas) canvas.width=canvas.height=1
+    if(canvas)canvas.width=canvas.height=1
     image.close()
     M._free(buffer)
   }
@@ -144,14 +146,19 @@ function size(photo,r) {
     return [M.HEAP32[ptr/4],M.HEAP32[ptr/4+1]]
   } finally { M._free(ptr) }
 }
-function preview(photo,r) {
-  const [width,height]=size(photo,r)
+function preview(photo,r,region) {
+  const [columns,rows]=size(photo,r)
+  const x=region?Math.floor(columns*region.left):0
+  const y=region?Math.floor(rows*region.top):0
+  const width=region?Math.ceil(columns*region.right)-x:columns
+  const height=region?Math.ceil(rows*region.bottom)-y:rows
+  check(width>0&&height>0&&width*height<=12e6,'放大範圍過大')
   const buffer=alloc(width*height*4)
   try {
-    check(M._dd_preview(photo,r,0,height,buffer),'無法顯影，請復原上一項調整')
+    check(M._dd_preview_region(photo,r,x,y,width,height,buffer),'無法顯影，請復原上一項調整')
     const pixels=new Uint8ClampedArray(M.HEAPU8.buffer,buffer,width*height*4).slice()
     const {photo:_,...info}=source
-    return {info,width,height,pixels}
+    return {info,width,height,x,y,columns,rows,pixels}
   } finally { M._free(buffer) }
 }
 function adjust(photo,r,{action,amount=100,x=0,y=0}) {
@@ -200,19 +207,27 @@ async function handle(job) {
   const {file,recipe={},type,key}=job
   M=await ready
   const recover=!!(recipe.recover??1)
-  if(!source || key==null || key!==source.key || (source.raw && recover!==source.recover)) {
+  const edge=type==='export'?0:type==='detail'?job.edge:1440
+  if(!source || key==null || key!==source.key || edge!==source.edge || (edge && source.raw && recover!==source.recover)) {
     if(source) { M._dd_release_photo(source.photo); source=null }
-    source={...await decode(file,job.name||file?.name||'',type==='export'?0:1440,recover),key}
+    source={...await decode(file,job.name||file?.name||'',edge,recover),key,edge}
   }
   const {photo}=source
-  const r=recipeFor(photo,recipe)
+  let r=0
   try {
+    r=recipeFor(photo,recipe)
     if(type==='export') return renderFile(photo,r,job)
     if(type==='map') return mapPath(photo,r,job)
     if(type==='adjust') return adjust(photo,r,job)
     if(type==='band') return M._dd_band(photo,r,job.x,job.y)
-    return preview(photo,r)
-  } finally { M._dd_release_recipe(r) }
+    return preview(photo,r,job.region)
+  } finally {
+    M._dd_release_recipe(r)
+    if(type==='export') {
+      M._dd_release_photo(photo)
+      source=null
+    }
+  }
 }
 // Awaiting a file read must never allow a later job to replace its photo.
 let queue=Promise.resolve()
