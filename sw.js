@@ -1,5 +1,5 @@
 // pack.py fills these from the files actually shipped, including the engine.
-const version='5f80e9f2792deb85edf2'
+const version='09c62105e28e8f8a0689'
 const prefix='digital-darkroom:'+self.registration.scope+':'
 const cacheName=prefix+version
 const assets=["index.html", "update.html", "update.js", "manifest.webmanifest", "app.css", "controls.css", "worker.js", "codec.js", "app.js", "controls.js", "library.js", "canvas.js", "export.js", "licenses.txt", "icon-180.png", "icon-192.png", "icon-512.png", "assets/Allura-OFL.txt", "assets/Allura.woff2", "assets/riviera.webp", "engine.js", "engine.wasm"]
