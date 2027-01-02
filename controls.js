@@ -120,7 +120,7 @@ function curvePath(points) {
   return d
 }
 
-export function createControls(host,{change,action,aspect,isRaw}) {
+export function createControls(host,{change,action,aspect,isRaw,hasReference}) {
   host.classList.add('dc-host')
   const nav = el(host,'div','dc-nav')
   const heading = el(nav,'div','dc-heading')
@@ -264,6 +264,11 @@ export function createControls(host,{change,action,aspect,isRaw}) {
     for(const k of Object.keys(tools).slice(2)) if(k!=='curve') iconLink(k)
   }
   function drawProfiles() {
+    if(isRaw?.()) {
+      flag('RAW 自然顯色','raw_base')
+      if(hasReference?.() && value('raw_base') && !value('hdr')) flag('參考機內色彩','camera_match')
+      note('先用「自動」校正光色，再選底片。切換底片會保留校正。')
+    }
     flag('Film Print · 底片沖印','film_print')
     if(value('film_print')) {
       section('負片調性')
@@ -684,7 +689,7 @@ export function createControls(host,{change,action,aspect,isRaw}) {
   const panels={light:drawLight,profile:drawProfiles,color:drawColors,curve:drawCurves,effects:drawEffects,
     details:drawDetails,optics:drawOptics,crop:drawCrop,mask:drawMasks,remove:drawMasks,styles:drawStyles}
   function layout() {
-    if(page==='profile') return value('film_print')
+    if(page==='profile') return [value('film_print'),!!isRaw?.(),!!hasReference?.(),value('raw_base'),value('hdr')].join('/')
     if(page==='light') return value('hdr')+'/'+!!isRaw?.()
     if(page==='color') return value('monochrome')
     if(page==='crop') return (recipe.guides?.length||0)+'/'+!!aspect?.()

@@ -252,6 +252,13 @@ async function handle(job) {
   let r=0
   try {
     r=recipeFor(photo,recipe)
+    if(job.initial && source.raw) {
+      const defaults=adjust(photo,r,{action:'rawDefaults'})
+      M._dd_release_recipe(r)
+      r=0
+      r=recipeFor(photo,{...recipe,...defaults})
+      return {...preview(photo,r),defaults}
+    }
     if(type==='export') return renderFile(photo,r,job)
     if(type==='map') return mapPath(photo,r,job)
     if(type==='adjust') return adjust(photo,r,job)
