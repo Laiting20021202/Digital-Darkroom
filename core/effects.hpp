@@ -58,10 +58,18 @@ public:
             if(!(v>=0 && v<=100)) throw std::invalid_argument("效果強度無效");
     }
 
-    bool active() const { return e.texture || e.clarity || e.dehaze || e.glow || (e.geometry.optics && (e.defringe || e.shading || e.ca_red || e.ca_blue)); }
+    bool active() const { return (e.film_print && e.film_halo) || e.texture || e.clarity || e.dehaze || e.glow || (e.geometry.optics && (e.defringe || e.shading || e.ca_red || e.ca_blue)); }
 
     template<class Pixel>
     RGB apply(int x,int y,RGB c,Pixel pixel) const {
+        if(e.film_print && e.film_halo && x>=2*fine && y>=2*fine && x+2*fine<w && y+2*fine<h) {
+            auto bright=[](RGB p){return std::clamp((luma(p)-.57f)*2.326f,0.f,1.f);};
+            auto ring=[&](int s) {
+                return bright(pixel(x-s,y))+bright(pixel(x+s,y))+bright(pixel(x,y-s))+bright(pixel(x,y+s));
+            };
+            float spill=e.film_halo*.00037f*std::max(0.f,(2*ring(fine)+ring(2*fine))/12-bright(c));
+            c[0]+=spill; c[1]+=.22f*spill;
+        }
         auto at=[&](int i,int j) {
             return pixel(std::clamp(x+i,0,w-1),std::clamp(y+j,0,h-1));
         };

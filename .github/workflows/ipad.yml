@@ -19,8 +19,6 @@ jobs:
       - name: Verify offline catalog
         run: swiftc ipad/App/Models.swift ipad/ModelChecks.swift -o /tmp/model-checks && /tmp/model-checks
       - name: Assemble and validate the app playground
-        if: hashFiles('ipad/App/DarkroomApp.swift') != ''
         run: |
           xcodebuild -version
-          python3 ipad/package.py
           bash ipad/test-apple.sh

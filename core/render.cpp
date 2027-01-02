@@ -1,6 +1,7 @@
 #include "image.hpp"
 #include "camera.hpp"
 #include "tone.hpp"
+#include "filmprint.hpp"
 #include "effects.hpp"
 
 #include <algorithm>
@@ -347,6 +348,13 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
     const bool mono=e.monochrome || (e.process>=10 && e.look==Look::mono);
     const Hdr hdr(extended ? e.headroom:2.f);
     const tone::Basic basic(e,balanced);
+    thread_local tone::PrintCurves print;
+    if(wide && e.film_print) print.prepare(e);
+    auto develop=[&](const float* p,int x) {
+        auto c=basic.apply(p,extended ? hdr.ceiling:1.f);
+        if constexpr(wide) if(e.film_print) return print.apply(c,ox+x,oy,e);
+        return c;
+    };
     const bool mixer=e.hsl!=std::array<Hsl,8>{};
     const bool grading=std::any_of(e.grades.begin(),e.grades.end(),[](const Grade& g) {
         return g.saturation!=0 || g.luminance!=0;
@@ -369,7 +377,7 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
     if(!mixer && !grading && !curves && !mono && !((extended || wide) && e.grain)) {
         for(int x=0;x<width;++x,src+=3) {
             if constexpr(wide) {
-                auto c=basic.apply(src,extended ? hdr.ceiling:1.f);
+                auto c=develop(src,x);
                 if constexpr(extended) {
                     if(!hdr_output) c=tone::srgb(hdr.map(hdr.limit(tone::wide_rgb(c))));
                 }
@@ -393,7 +401,7 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
     const auto curve=[&](int i,float v) { return free[i].count ? free[i](v) : fixed[i](v); };
     const auto quantize=[](float x) { return std::uint16_t(tone::unit(x)*65535+.5f); };
     for(int x=0;x<width;++x,src+=3) {
-        auto linear=basic.apply(src,extended ? hdr.ceiling:1.f);
+        auto linear=develop(src,x);
         if constexpr(wide) linear=tone::wide_rgb(linear);
         if constexpr(extended) linear=hdr.map(hdr.limit(linear));
         auto c=display(linear);

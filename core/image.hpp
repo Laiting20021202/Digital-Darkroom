@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <tuple>
 #include <cstdint>
 #include <filesystem>
 #include <vector>
@@ -129,6 +130,15 @@ struct Edits {
     Look look=Look::neutral;
     float look_amount=100;
     bool recover=true;
+    bool film_print=false;
+    int film_stock=0, film_paper=1;
+    float film_ev=0, paper_ev=-.15f, film_grain=24, film_halo=25;
+    auto print_settings() const {
+        return std::tuple(film_print,film_stock,film_paper,film_ev,paper_ev,film_grain,film_halo);
+    }
+    void copy_print(const Edits& e) {
+        std::tie(film_print,film_stock,film_paper,film_ev,paper_ev,film_grain,film_halo)=e.print_settings();
+    }
     std::array<float,4> parametric{};
     std::array<float,3> splits{25,50,75};
     float sharpen_detail=25,luma_detail=50,luma_contrast=0,color_detail=50,color_smooth=0;
