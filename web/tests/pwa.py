@@ -322,6 +322,48 @@ def check_raw_calibration(page, folder):
     wait_image(page, want=before)
 
 
+def check_raw_highlights(page, folder):
+    # Dark room, broad bright window and a small lamp. Orientation 6 puts
+    # the window on the right. Probe the preview after actual touch input.
+    path = folder / 'window.dng'
+    bayer = np.full((600, 400), 112, np.uint16)
+    bayer[:90] = np.linspace(2000, 900, 90, dtype=np.uint16)[:, None]
+    bayer[:6] = 4060
+    bayer[::2, ::2] //= 2
+    bayer[1::2, 1::2] = bayer[1::2, 1::2] * 3 // 4
+    write_bayer(path, bayer)
+    choose_files(page, path)
+    page.select_option('.dc-heading select', 'profile')
+    before = wait_image(page)
+    page.get_by_role('button', name='濃彩風景 50', exact=True).tap()
+    film = wait_image(page, old=before)
+    page.get_by_role('switch', name='Film Print · 底片沖印', exact=True).tap()
+    paper = wait_image(page, old=film)
+    page.get_by_role('button', name='自動', exact=True).tap()
+    adjusted = wait_image(page, old=paper)
+    page.select_option('.dc-heading select', 'light')
+    assert 0 < float(page.locator('input[data-key=exposure]').input_value()) < .65
+    slider = page.locator('input[data-key=highlights]')
+    slider.scroll_into_view_if_needed()
+    box = slider.bounding_box()
+    def measure():
+        return page.locator('#image').evaluate('''c => {
+            const ctx = c.getContext('2d')
+            return [100, 555].map(x => ctx.getImageData(x, 200, 1, 1).data[1])
+        }''')
+    page.touchscreen.tap(box['x']+1, box['y']+box['height']/2)
+    left = wait_image(page, old=adjusted)
+    dark, low = measure()
+    page.touchscreen.tap(box['x']+box['width']-1, box['y']+box['height']/2)
+    wait_image(page, old=left)
+    shadow, high = measure()
+    assert dark == shadow and high-low > 35, (dark, shadow, low, high)
+    page.tap('#undo')
+    wait_image(page, want=left)
+    page.tap('#undo')
+    wait_image(page, want=adjusted)
+
+
 def check_raw_detail(page, folder):
     # A rotating Bayer chart with fine bars and a small, bright window.
     path = folder / 'detail.dng'
@@ -542,6 +584,7 @@ def exercise(ctx, url, folder):
     check_raw_import(page, folder, dng)
     check_target(page, folder)
     check_raw_calibration(page, folder)
+    check_raw_highlights(page, folder)
     check_raw_detail(page, folder)
     p3_profile = check_large_jpeg(page, folder)
     check_wide_jpeg(page, folder, 1, p3_profile)

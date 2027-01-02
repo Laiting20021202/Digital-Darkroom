@@ -228,10 +228,11 @@ struct Basic {
     const CameraReference* reference=nullptr;
     RGB gain;
     float contrast, shadows, highlights, whites, blacks, saturation, vibrance, knee;
-    bool shaping, chroma, wide, raw_base;
+    bool shaping, chroma, wide, raw_base, highlight_curve;
     explicit Basic(const Edits& e,bool balanced=false,bool raw=true,const CameraReference* camera=nullptr): film(e) {
         wide=e.process>=11;
         raw_base=wide && raw && e.raw_base;
+        highlight_curve=raw_base && e.highlight_curve;
         if(raw_base && e.camera_match && camera && camera->valid) reference=camera;
         gain={std::exp2(e.temperature*.006f+e.tint*.002f),std::exp2(-e.tint*.004f),
               std::exp2(-e.temperature*.006f+e.tint*.002f)};
@@ -271,7 +272,15 @@ struct Basic {
             x+=whites*t*t/(x+.1f);
         }
         if(ceiling>1 || raw_base) {
-            if(highlights && x>.18f) {
+            if(ceiling==1 && highlight_curve && highlights && x>.08f) {
+                // A unit slope at the pivot and a positive slope all the
+                // way past scene white keep bright levels distinguishable.
+                float d=x-.08f;
+                if(highlights<0) {
+                    float k=-highlights*(10-180*highlights);
+                    x=.08f+2*d/(1+std::sqrt(1+k*d));
+                } else x+=1.6f*highlights*d*d/(d+.18f);
+            } else if(highlights && x>.18f) {
                 float d=x-.18f;
                 x+=.8f*highlights*d*(d/(d+(raw_base?.30f:.82f)));
             }

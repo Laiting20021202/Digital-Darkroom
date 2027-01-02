@@ -1084,7 +1084,11 @@ struct Editor {
             double min=i==0?-5:i<10?-100:i==13?.5:0, max=i==0?5:i==13?3:100;
             sliders[i].build(parent,c.label,min,max,i==0?.01:i==13?.1:1,c.key,[this,i,c](float value){
                 if(updating) return;
-                auto e=photo.edits; e.*c.field=value; edit(e,i);
+                auto e=photo.edits;
+                if(c.field==&dd::Edits::highlights && photo.original.raw)
+                    e.highlight_curve=use_highlight_curve(e,value);
+                e.*c.field=value;
+                edit(e,i);
             });
         };
         auto* fx=box(nullptr,0,true);

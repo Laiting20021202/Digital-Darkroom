@@ -53,6 +53,13 @@ inline bool auto_white(const dd::Image& im,dd::Edits& e) {
     return dd::white_balance(sum,e);
 }
 
+// On a legacy photo, switching to a stronger curve while easing the slider
+// towards zero could reverse the requested change in brightness.
+inline bool use_highlight_curve(const dd::Edits& e,float value) {
+    return e.highlight_curve || (e.process>=11 && e.raw_base &&
+        (value==0 || value*e.highlights<0 || std::abs(value)>std::abs(e.highlights)));
+}
+
 struct Transfer {
     static constexpr const char* names[]{"曝光度","對比","亮部","陰影","色溫","色調","自然飽和度","飽和度",
         "白色","黑色","雜訊減少","色彩雜訊減少","銳化","半徑","銳化遮色片","曲線","顏色混合與黑白","顏色分級","效果","光學","HDR","描述檔","重建 RAW 亮部"};
@@ -77,6 +84,7 @@ struct Transfer {
             auto field=i<8?controls[i].field:extra_controls[i-8].field;
             changed[i]=e.*field!=base.*field;
         }
+        changed[2]|=e.highlights!=0 && e.highlight_curve!=base.highlight_curve;
         changed[15]=e.splits!=base.splits || e.parametric!=base.parametric || e.curves!=base.curves || e.points!=base.points;
         changed[16]=e.hsl!=base.hsl || e.monochrome!=base.monochrome;
         changed[17]=e.grades!=base.grades || e.blend!=base.blend || e.balance!=base.balance;
@@ -103,6 +111,7 @@ struct Transfer {
             auto f=i<8?controls[i].field:extra_controls[i-8].field;
             dst.*f=src.*f;
         }
+        if(selected(2)) dst.highlight_curve=src.highlight_curve;
         if(selected(15)) { dst.splits=src.splits; dst.parametric=src.parametric; dst.curves=src.curves; dst.points=src.points; }
         if(selected(16)) { dst.hsl=src.hsl; dst.monochrome=src.monochrome; }
         if(selected(17)) { dst.grades=src.grades; dst.blend=src.blend; dst.balance=src.balance; }

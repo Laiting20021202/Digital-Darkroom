@@ -182,6 +182,7 @@ void raw_defaults(const Image& im,Edits& e) {
     const auto& camera=im.camera;
     if(e.process<11 || !camera.valid || e.raw_base) return;
     e.raw_base=true;
+    e.highlight_curve=true;
     // A camera JPEG can include a creative look. Its fitted curves are opt-in.
     e.camera_match=false;
     if(!camera.as_shot && !camera.wb_applied && !e.temperature && !e.tint) {
@@ -221,6 +222,7 @@ bool auto_light_color(const Image& im,Edits& e) {
     }
     if(light.empty()) return false;
     e.raw_base=wb.raw_base;
+    if(e.raw_base) e.highlight_curve=true;
     e.camera_match=wb.camera_match;
     e.temperature=wb.temperature; e.tint=wb.tint;
     std::sort(light.begin(),light.end());
@@ -236,17 +238,39 @@ bool auto_light_color(const Image& im,Edits& e) {
     double sum=0;
     for(size_t i=trim;i<light.size()-trim;++i) sum+=std::log2(light[i]);
     float mid=std::exp2(sum/(light.size()-2*trim));
-    float upper=percentile(light,.90f), white=percentile(light,.995f);
+    // Average around P90 so moving a window edge across one grid sample
+    // cannot switch a low-key scene abruptly between night and daylight.
+    auto band_mean=[&](size_t low,size_t high,float cap) {
+        const size_t begin=light.size()*low/1000, end=light.size()-light.size()*(1000-high)/1000;
+        double total=0;
+        for(size_t i=begin;i<end;++i) total+=std::min(cap,light[i]);
+        return float(total/(end-begin));
+    };
+    const bool sdr_raw=e.raw_base && !e.hdr;
+    float upper=sdr_raw ? band_mean(860,940,1.f) : percentile(light,.90f);
+    float white=sdr_raw ? band_mean(991,999,light.back()) : percentile(light,.995f);
     float night=tone::smooth((.12f-upper)/.09f)*tone::smooth((.04f-mid)/.03f);
     float target=e.raw_base?.125f:.20f;
     float ev=(mid>target?(e.raw_base?.15f:.34f):.82f)*std::log2(target/mid);
-    const bool matched=e.raw_base && !e.hdr && e.camera_match && im.camera.reference.valid;
+    const bool matched=sdr_raw && e.camera_match && im.camera.reference.valid;
     float adapt=matched?.24f+.76f*tone::smooth((white-.38f)/.60f):1.f;
-    float allowance=.35f;
+    float allowance=.35f, guarded=0;
     if(e.raw_base) {
-        // Preserve low-key photographs when neither a window nor a strong
-        // light source reaches the upper end of the scene range.
-        if(ev>0) ev*=.55f+.45f*tone::smooth((white-.30f)/.55f);
+        if(ev>0) {
+            float key=white, limit=ev;
+            if(!e.hdr) {
+                // Meter a band below the brightest 2%. A pin light shouldn't
+                // raise the key, while a large window needs exposure headroom.
+                const float band=band_mean(880,980,1.f);
+                key=std::min(white,band+.40f);
+                const float lift=.35f+.45f*tone::smooth((.027f-mid)/.018f);
+                limit=std::max(lift,std::log2(.30f/band));
+            }
+            ev*=.55f+.45f*tone::smooth((key-.30f)/.55f);
+            // Return part of the withheld lift to shadows, not the windows.
+            guarded=tone::smooth((std::min(ev,1.60f)-limit)/1.25f);
+            ev=std::min(ev,limit);
+        }
         // A few signs or windows can occupy the entire top half percent.
         // Give the body of the image room, fading back as the bright area grows.
         float room=std::clamp(std::log2(.90f/upper),.35f,1.60f);
@@ -260,6 +284,7 @@ bool auto_light_color(const Image& im,Edits& e) {
     float high=upper*gain, bright=white*gain;
     float spread=std::log2(std::max(1.f,high/std::max(.0001f,dark)));
     float backlit=tone::smooth((high-.4f)/.35f)*tone::smooth((.12f-dark)/.10f);
+    backlit=std::max(backlit,.65f*guarded);
     // Set the toe from the darkest half percent. The black slider shifts the
     // linear floor by at most .0002 per unit, so retain headroom there.
     e.blacks=bounded(-.72f*std::max(0.f,floor-.001f)/.0002f,80);
@@ -276,7 +301,8 @@ bool auto_light_color(const Image& im,Edits& e) {
     // lift the upper midtones or compress highlights above display white.
     wb.contrast=e.contrast; wb.whites=e.whites;
     float head=tone::Basic(wb,balance.active).tone(bright,1);
-    if(e.raw_base) e.highlights=std::round(std::clamp((.88f-head)*250,-40.f,24.f));
+    // The new positive SDR control reaches paper white much sooner.
+    if(e.raw_base) e.highlights=std::round(std::clamp((.88f-head)*250,-40.f,e.hdr?24.f:6.f));
     else {
         head=std::max(head,std::min(1.f,percentile(light,.999f)*gain));
         e.highlights=std::round(std::clamp((.86f-head)*60,-60.f,24.f));
@@ -429,7 +455,16 @@ void develop_v3(const float* src,int width,const Edits& e,std::uint16_t* out,
     if(wide && e.film_print) print.prepare(e);
     auto develop=[&](const float* p,int x) {
         auto c=basic.apply(p,extended ? hdr.ceiling:1.f);
-        if constexpr(wide) if(e.film_print) return print.apply(c,ox+x,oy,e);
+        if constexpr(wide) if(e.film_print) {
+            c=print.apply(c,ox+x,oy,e);
+            // The paper shoulder leaves little response to added exposure.
+            // Use the remaining display headroom on the same RGB ray.
+            if constexpr(!extended) if(basic.highlight_curve && basic.highlights>0 && c.luma()>.30f) {
+                float amount=.48f*basic.highlights*tone::smooth((c.luma()-.30f)/.42f);
+                float gain=1+amount*(1-c.high())/c.high();
+                c={c.r*gain,c.g*gain,c.b*gain};
+            }
+        }
         return c;
     };
     const bool mixer=e.hsl!=std::array<Hsl,8>{};

@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "adjust.hpp"
 #include "batch.hpp"
 #include "selection.hpp"
 #include "thumbnail.hpp"
@@ -219,17 +220,48 @@ int main() {
         first.edits.film_ev=.8f; first.edits.paper_ev=-.25f;
         first.edits.film_grain=39; first.edits.film_halo=68;
         first.edits.raw_base=first.edits.camera_match=true;
+        first.edits.highlights=-27;
+        require(save_edits(first));
+        auto legacy_light=open_photo(copy,&first).edits;
+        require(!legacy_light.highlight_curve && legacy_light==first.edits);
+        for(float sign:{-1.f,1.f}) {
+            auto slider=legacy_light;
+            slider.highlights=sign*27;
+            require(!use_highlight_curve(slider,sign*26));
+            require(use_highlight_curve(slider,sign*28));
+            require(use_highlight_curve(slider,0) && use_highlight_curve(slider,-sign));
+            slider.highlight_curve=true;
+            require(use_highlight_curve(slider,sign*26));
+            slider.highlight_curve=slider.raw_base=false;
+            require(!use_highlight_curve(slider,sign*28));
+        }
+        std::ofstream(first.recipe,std::ios::app)<<"version=17\n";
+        try { open_photo(copy,&first); return 1; } catch(const std::runtime_error&) {}
+        first.edits.highlight_curve=true;
         require(save_edits(first));
         require(open_photo(copy,&first).edits==first.edits);
         auto film=first.edits;
+        save_version(first,"新版亮部");
+        require(load_version(first,{"新版亮部",false})==film);
+        Transfer fields;
+        fields.copied[22]=true; // RAW recovery is independent of the global highlights slider.
+        require(fields.apply(film,legacy_light)==legacy_light);
+        fields.copied[22]=false;
+        fields.copied[2]=true;
+        require(fields.apply(film,legacy_light)==film && fields.apply(legacy_light,film)==legacy_light);
         save_preset("film-test",film);
+        require(load_preset("film-test").highlight_curve);
+        require(!preset_result(film,legacy_light,PresetOptions::color,100).highlight_curve);
+        require(!preset_result(film,legacy_light,PresetOptions::light,49).highlight_curve);
+        require(preset_result(film,legacy_light,PresetOptions::light,50).highlight_curve);
+        require(!preset_result(legacy_light,film,PresetOptions::light,100).highlight_curve);
         require(load_preset("film-test").look==film.look && load_preset("film-test").look_amount==187);
         require(load_preset("film-test").print_settings()==film.print_settings());
         require(preset_result(film,color,PresetOptions::color,100).print_settings()==film.print_settings());
         require(preset_result(film,color,PresetOptions::detail,100).print_settings()==color.print_settings());
         auto old_color=color; old_color.process=10;
         try { preset_result(film,old_color,PresetOptions::all,100); return 1; } catch(const std::runtime_error&) {}
-        for(auto invalid:{"version=13","process=10","look=23","look_amount=201","paper_ev=2","film_print=3","film_halo=-1","raw_base=2"}) {
+        for(auto invalid:{"version=13","process=10","look=23","look_amount=201","paper_ev=2","film_print=3","film_halo=-1","raw_base=2","highlight_curve=2"}) {
             require(save_edits(first));
             std::ofstream(first.recipe,std::ios::app)<<invalid<<"\n";
             try { open_photo(copy,&first); return 1; } catch(const std::runtime_error&) {}

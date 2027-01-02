@@ -388,13 +388,16 @@ static void check_raw_rendering() {
     im.camera.reference.valid=true;
     dd::raw_defaults(im,base);
     require(!base.camera_match);
-    require(base.raw_base && !base.exposure && base.look==dd::Look::neutral);
+    require(base.raw_base && base.highlight_curve && !base.exposure && base.look==dd::Look::neutral);
     auto natural=dd::tone::Basic(base);
     require(natural.tone(.01f,1)<.01f && natural.tone(.12f,1)>.25f);
     require(natural.tone(2,4)==2);
     for(float highlight:{-100.f,-40.f,0.f,75.f}) {
         auto e=base; e.highlights=highlight;
         dd::tone::Basic t(e);
+        require(t.tone(.06f,1)==natural.tone(.06f,1));
+        e.highlight_curve=false;
+        require(t.tone(2,4)==dd::tone::Basic(e).tone(2,4));
         float prev=0;
         for(int i=1;i<=4000;++i) {
             float y=t.tone(i*.001f,1);
@@ -435,6 +438,57 @@ static void check_raw_rendering() {
     film.raw_base=false;
     dd::render_row(im,film,0,b);
     require(std::equal(a,a+300,b));
+}
+
+static void check_raw_highlights() {
+    dd::Image im{100,1,std::vector<float>(300,.028f)};
+    im.camera.to_rgb=im.camera.from_rgb={{{1,0,0},{0,1,0},{0,0,1}}};
+    im.camera.valid=true;
+    dd::Edits old; old.process=11; old.raw_base=true;
+    auto dim=old;
+    require(dd::auto_light_color(im,dim) && dim.exposure>.9f);
+    // The subject and the sign stay put. Only the size of the window changes.
+    std::fill_n(im.rgb.data()+99*3,3,2.5f);
+    auto sign=old;
+    require(dd::auto_light_color(im,sign) && std::abs(sign.exposure-dim.exposure)<.15f);
+    std::fill_n(im.rgb.data()+85*3,14*3,.40f);
+    auto window=old;
+    require(dd::auto_light_color(im,window) && window.highlight_curve);
+    require(window.exposure>0 && window.exposure<.65f && window.highlights<0);
+    require(window.shadows>sign.shadows);
+    auto again=window;
+    require(dd::auto_light_color(im,again) && again==window);
+
+    // At the previously saved +1.60 EV, the print shoulder used to leave
+    // less than five display levels across the whole highlight slider.
+    old.look=dd::Look::velvia50; old.film_print=true;
+    old.film_halo=old.film_grain=0;
+    old.exposure=1.60f;
+    auto print=[&](float h,bool curve) {
+        dd::Edits e=old; e.highlights=h; e.highlight_curve=curve;
+        std::array<uint16_t,300> row{};
+        dd::render_row(im,e,0,row.data());
+        return row;
+    };
+    auto left=print(-100,true), center=print(0,true), right=print(100,true);
+    require(center==print(0,false));
+    int green=90*3+1;
+    require(left[green]+12*257<center[green] && center[green]+12*257<right[green]);
+    require(left[green]<left[99*3+1] && left[green]<print(-100,false)[green]);
+
+    // One sample crossing either metering percentile must not switch scenes.
+    im.height=100;
+    auto meter=[&](float mid,int count,float peak) {
+        im.rgb.assign(30000,mid);
+        std::fill_n(im.rgb.data(),count*3,peak);
+        auto e=old;
+        require(dd::auto_light_color(im,e));
+        return e;
+    };
+    auto a=meter(.005f,1000,.40f), b=meter(.005f,1001,.40f);
+    require(std::abs(a.exposure-b.exposure)<.04f);
+    a=meter(.23f,50,2.5f); b=meter(.23f,51,2.5f);
+    require(std::abs(a.whites-b.whites)<=2 && std::abs(a.highlights-b.highlights)<=2);
 }
 
 static void check_auto_meter() {
@@ -706,6 +760,7 @@ int main() {
     check_auto_meter();
     check_camera_reference();
     check_raw_rendering();
+    check_raw_highlights();
     check_camera();
     check_tone();
     check_curves();

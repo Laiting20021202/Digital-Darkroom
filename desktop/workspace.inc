@@ -168,6 +168,7 @@ void temporary(int group) {
     }
     else if(group==0 || group==1) {
         t.exposure=b.exposure; t.contrast=b.contrast; t.highlights=b.highlights;
+        t.highlight_curve=b.highlight_curve;
         t.shadows=b.shadows; t.whites=b.whites; t.blacks=b.blacks; t.points=b.points; t.curves=b.curves; t.splits=b.splits; t.parametric=b.parametric;
     } else if(group==9 || group==2 || group==3) {
         t.hsl=b.hsl; t.grades=b.grades; t.temperature=b.temperature; t.tint=b.tint;

@@ -30,7 +30,7 @@ struct RecipeLock {
 };
 
 namespace {
-constexpr int recipe_version=16,latest_process=11;
+constexpr int recipe_version=17,latest_process=11;
 // Keep the read and write schemas together. Unknown and incomplete records are
 // rejected before the editor can replace them with a partially restored recipe.
 template<class Field> void print_fields(dd::Edits& e, Field field) {
@@ -215,6 +215,7 @@ void recipe_fields(GKeyFile* file, dd::Edits& e, int version, bool reading) {
         field("raw_base",e.raw_base,0,1);
         field("camera_match",e.camera_match,0,1);
     }
+    if(version>=17) field("highlight_curve",e.highlight_curve,0,1);
 }
 dd::Edits read_settings(const fs::path& path) {
     dd::Edits edits;
@@ -340,6 +341,7 @@ static bool write_edits(const Session& photo,const PresetOptions* options) {
     // Keep recipes that do not use film profiles readable by 0.13–0.18.
     int version=edits.print_settings()!=dd::Edits{}.print_settings()?15:(int(edits.look)>2?14:13);
     if(edits.raw_base || edits.camera_match) version=16;
+    if(edits.highlight_curve) version=17;
     g_key_file_set_integer(data.get(),"edit","version",version);
     try { recipe_fields(data.get(),edits,version,false); }
     catch(const std::exception&) { return false; }
@@ -569,6 +571,7 @@ dd::Edits preset_result(const dd::Edits& src,dd::Edits dst,int sections,float am
     if((sections&P::light) && t>=.5f && dst.process>=11) {
         dst.raw_base=src.raw_base;
         dst.camera_match=src.camera_match;
+        dst.highlight_curve=src.highlight_curve;
     }
     if(sections&P::color) {
         if(dst.process>=10 && src.process>=10) {

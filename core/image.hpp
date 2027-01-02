@@ -150,6 +150,7 @@ struct Edits {
     float look_amount=100;
     bool recover=true;
     bool raw_base=false;
+    bool highlight_curve=false; // v17 RAW light controls, opt in on new edits
     bool camera_match=false;
     bool film_print=false;
     int film_stock=0, film_paper=1;
