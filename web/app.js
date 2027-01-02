@@ -125,6 +125,7 @@ const original=async id=>{
 const exporter=setupExport({original,notify,runExport})
 const canvas=attachCanvas({stroke,compare,viewChanged:scheduleDetail,finish:()=>controls.finishTool()})
 const controls=createControls($('controls'),{change,action,
+  compareBase:()=>compare(comparing!=='base','base'),
   aspect:()=>current?.info?.fullWidth/current?.info?.fullHeight,
   isRaw:()=>!!current?.info?.raw, rawInfo:()=>current?.info})
 function persist(p=current) {
@@ -136,19 +137,19 @@ function setting(key,value) {
 function run(args) {
   return (previewer??=engine()).run({key:current.id,name:current.name,file,recipe:current.recipe,...args})
 }
-function inProfiles(){return $('controls').querySelector('.dc-pane')?.dataset.page==='profile'}
-function compare(on) {
+function compare(on,mode='original') {
   if(!current)return
-  comparing=on
-  $('compare').setAttribute('aria-pressed',on)
+  comparing=on&&mode
+  $('compare').setAttribute('aria-pressed',comparing==='original')
+  controls.comparingBase(comparing==='base')
   $('previewLabel').hidden=!on
-  $('previewLabel').textContent=on&&inProfiles()?'關閉描述檔與沖印':'調整前'
+  $('previewLabel').textContent=comparing==='base'?'基礎調色 · 已暫停底片與沖印':'調整前'
   requestPreview()
 }
 function previewRecipe(){
   const r=current.recipe
   if(!comparing)return r
-  return inProfiles()?{...r,look:0,film_print:0}:{...current.defaults,...keep(r,[...framing,...optical])}
+  return comparing==='base'?{...r,look:0,film_print:0}:{...current.defaults,...keep(r,[...framing,...optical])}
 }
 
 // RAW uses the preview worker's unpacked mosaic. Other formats have a
@@ -416,7 +417,7 @@ function display(p,f,result){
   $('sourceType').classList.toggle('raw',!!raw)
   $('dimensions').textContent=[type,p.info.inputSpace,w+' × '+h,iso?'ISO '+iso:''].filter(Boolean).join('　·　')
   canvas.paint(result);canvas.reset()
-  controls.resetTool();controls.update(p.recipe)
+  controls.open('light');controls.update(p.recipe)
   if(!transient.has(p.id))setting('recent',p.id)
 }
 const record=(id,name)=>({id,name,recipe:{},versions:[],rating:0,flag:0,album:'',keywords:'',created:Date.now()})
@@ -514,7 +515,7 @@ $('files').onchange=async e=>{
 }
 $('undo').onclick=()=>undo(past,future)
 $('redo').onclick=()=>undo(future,past)
-$('compare').onclick=()=>compare(!comparing)
+$('compare').onclick=()=>compare(comparing!=='original')
 $('export').onclick=async()=>{await Promise.all([...strokes]);if(current&&!busy)exporter([current])}
 const view=$('viewport')
 view.ondragover=e=>{e.preventDefault();view.classList.add('dragging')}
@@ -655,7 +656,7 @@ function showOptions(){
     theme(v);options.theme=v;setting('options',options);requestPreview()
   })
   button('安裝與離線使用',showHelp)
-  elem('small','Digital Darkroom　0.23.9　·　'+(offline?'離線就緒':'尚未確認離線快取'))
+  elem('small','Digital Darkroom　0.24.0　·　'+(offline?'離線就緒':'尚未確認離線快取'))
 }
 function showHelp(){
   modal('安裝與離線使用')

@@ -533,6 +533,56 @@ static void check_raw_highlights() {
     require(std::abs(a.whites-b.whites)<=2 && std::abs(a.highlights-b.highlights)<=2);
 }
 
+static void check_raw_scene_contrast() {
+    dd::Image im{100,1,std::vector<float>(300)};
+    im.camera.valid=true;
+    im.camera.to_rgb=im.camera.from_rgb={{{1,0,0},{0,1,0},{0,0,1}}};
+    dd::Edits base; base.process=11;
+    dd::raw_defaults(im,base);
+    auto set=[&](int x,float level){std::fill_n(im.rgb.data()+3*x,3,level);};
+    // Diffuse white behind a darker subject. Colored light and overrange
+    // windows at the same location must still receive highlight protection.
+    for(int x=0;x<100;++x) set(x,x<24?.04f:x<65?.36f:x<98?.82f:1.36f);
+    auto paper=base;
+    require(dd::auto_light_color(im,paper) && paper.exposure>-.05f && paper.highlights>=-1);
+    std::array<uint16_t,300> row{};
+    dd::render_row(im,paper,0,row.data());
+    require(row[150]<row[240] && row[240]<row[297] && row[297]<65535);
+    for(int x=65;x<98;++x) im.rgb[3*x+2]=0;
+    auto lamps=base;
+    require(dd::auto_light_color(im,lamps) && lamps.exposure<-.15f && lamps.highlights<0);
+    for(int x=65;x<100;++x) set(x,x<98?.82f:2.5f);
+    auto windows=base;
+    require(dd::auto_light_color(im,windows) && windows.exposure<-.15f && windows.highlights<0);
+
+    // Mix veiling light into the same neutral ramp. Stronger haze merits
+    // more separation, but a narrow noise band has no detail to enhance.
+    auto hazy=[&](float t) {
+        for(int x=0;x<100;++x) set(x,std::lerp(.33f,.012f+.005f*x,t));
+        return dd::natural_target(im,base);
+    };
+    require(hazy(1).dehaze==0);
+    auto thin=hazy(.78f), fog=hazy(.58f);
+    require(thin.dehaze>0 && fog.dehaze>thin.dehaze && fog.dehaze<=36);
+    require(dd::natural_target(im,fog)==fog);
+    require(dd::natural_amount(base,fog,50).dehaze==.5f*fog.dehaze);
+    auto span=[&](const dd::Edits& e) {
+        dd::render_row(im,e,0,row.data());
+        return row[285]-row[15];
+    };
+    require(span(fog)>span(base)+10*257);
+    for(float amount:{-10.f,5.f}) {
+        auto manual=base; manual.dehaze=amount;
+        require(dd::natural_target(im,manual).dehaze==amount);
+    }
+    auto neutral=base; neutral.raw_standard=false;
+    require(dd::natural_target(im,neutral).dehaze==0);
+    for(float level:{.12f,.56f}) {
+        for(int x=0;x<100;++x) set(x,level+.001f*(x%2));
+        require(dd::natural_target(im,base)==base);
+    }
+}
+
 static void check_auto_meter() {
     // A bright window must not lock a flat, dark subject at zero compensation.
     dd::Image scene{100,1,std::vector<float>(300)};
@@ -804,6 +854,7 @@ int main() {
     check_raw_rendering();
     check_standard_rendering();
     check_raw_highlights();
+    check_raw_scene_contrast();
     check_camera();
     check_tone();
     check_curves();

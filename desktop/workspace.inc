@@ -156,14 +156,17 @@ void clear_hold() {
         view.temporary.reset(); redraw(); notify("");
     }
 }
+static void remove_film(dd::Edits& e) {
+    e.look=dd::Look::neutral; e.look_amount=100; e.film_print=false;
+}
 void temporary(int group) {
     if(!photo.original.width || busy || view.cropping || picker>=0 || held) return;
     auto t=photo.edits;
     auto& b=photo.baseline;
-    if(group<0) {
-        if(tab==12) {
-            t.look=dd::Look::neutral; t.look_amount=100; t.film_print=false;
-        } else if(!audition_edits) t=b;
+    const bool compare_film=group==12 || (group<0 && tab==12);
+    if(compare_film) remove_film(t);
+    else if(group<0) {
+        if(!audition_edits) t=b;
         t.geometry=photo.edits.geometry;
     }
     else if(group==0 || group==1) {
@@ -180,7 +183,7 @@ void temporary(int group) {
         std::erase_if(t.locals,[&](const auto& m){return LocalPanel::patch(m.kind)==(group==11);});
     } else return;
     held=true; view.temporary=std::move(t); redraw();
-    notify(group<0?(tab==12?"中性描述檔":"調整前"):"暫停這組調整");
+    notify(compare_film?"套用底片前":group<0?"調整前":"暫停這組調整");
 }
 void defer_hold(int group) {
     clear_hold();

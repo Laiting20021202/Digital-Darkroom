@@ -2,6 +2,29 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.24.0 · 2027-01-02 · 基礎調色到膠片仿色
+
+[Lightroom 行動版描述檔](https://helpx.adobe.com/lightroom/mobile/adjust-light-and-color/apply-profiles.html)可在基本調整後套用，保留其他滑桿。依[手勢說明](https://helpx.adobe.com/lightroom/mobile/get-started/gesture-controls-in-lightroom-for-mobile.html)區分整體前後比較與暫停一組調整。[效果工具](https://helpx.adobe.com/lightroom/mobile/adjust-light-and-color/adjust-effects-in-lightroom-for-mobile.html)分開處理紋理、邊緣反差與霧感。[darktable 的局部對比](https://docs.darktable.org/usermanual/development/en/module-reference/processing-modules/local-contrast/)提供抑制光暈的另一路徑。這次沿用暗房的細節處理，針對測光及調整目標修正，未使用 Adobe 私有演算法。
+
+**獨立操作測試**　離線 Chromium 147 與 Linux WebKit 27.2，在 390 × 844、635 × 842、1280 × 860 以觸控操作。從光線到顏色、效果、底片，舊版要點一個捷徑再兩次打開選單選項，共 5 次。新版直接點三個頁籤，共 3 次。635 像素寬首屏完整光線滑桿 4 → 6，底片頁可直接看到的完整膠卷 0 → 4。這是指定任務的點按數，未量測真實使用者的學習時間。
+
+手動曝光、色溫、清晰度後選 400H 和沖印。點比較基礎調色、移除兩者均與套用前預覽逐像素相同。復原可恢復兩個效果。另驗過從總量零換片、非零強度保留、切換新照片、長清單焦點、手動去朦朧正負值及七個進階工具。Ubuntu 以 850 × 520 和 1360 × 860 觀察畫面，複驗長按釋放不跳頁、錯誤檔案不重設位置。
+
+**反差測試**　測試者製作 1200 × 800 Bayer DNG，對八塊帶有細紋的線性色塊混入中性光，訊號為 t × 原始訊號 + (1−t) × 0.33，再加固定種子的微量噪聲。下表取網頁版 WebKit 的 8 位元灰階 Y′ 第 95 與第 5 百分位差，使用光線面板 100% 自然增強。Ubuntu 自然增強先提供可調總量的預覽。
+
+| 場景與操作 | 0.23.9 | 0.24.0 |
+| --- | ---: | ---: |
+| 無霧，按自然增強 | 206.35 | 206.35 |
+| 薄霧 t = 0.78，按自然增強 | 116.63 | 125.16 |
+| 中霧 t = 0.58，按自然增強 | 55.93 | 76.86 |
+| 中霧，先自動再自然增強 | 68.86 | 95.26 |
+
+近均勻灰面自然增強後的區塊噪聲標準差由 0.78 降至 0.57，等同初始值。中霧場景則由 0.31 增至 0.43。無霧、黃底紅條、亮窗與邊緣圖跟舊版一致，邊界外溢最多 1 階。重按自然增強沒有繼續疊加。
+
+**實拍限制**　五張實拍 RAW 在初開或只按自然時與上一版相同。Sony α7R II 黑貓按自動再自然後，亮度中位數及第 95 百分位由 202／235 升為 209／242。至少一個通道達 255 的比例從 4.77% 到 7.25%，未見兩通道或全白同時飽和。另四張實拍的自動結果未變。沒有同檔 Lightroom 參考匯出、實機 iPad 或外部受試者，不能推論其他場景、色準或使用偏好。
+
+**後續驗收優先項目**　先以同一批逆光招牌、霧景、膚色和白色織物對齊構圖與輸出色域，對照 Lightroom 的重設和自動兩組結果，記錄單通道截斷、輪廓外溢和明暗分離，再做匿名偏好比較。介面下一步優先試驗以目前照片預覽各底片，量測首次無提示完成率、選片時間及記憶體峰值。
+
 ## 0.23.9 · 2027-01-02 · 黃底紅字的明暗分離與柔邊
 
 [Adobe 的描述檔說明](https://blog.adobe.com/en/publish/2018/04/03/april-lightroom-adobe-camera-raw-releases-new-profiles)區分 Adobe Color 的顏色、對比與 Adobe Neutral 的低反差起點。[RAW 預設](https://blog.adobe.com/en/publish/2020/06/16/streamline-edits-with-the-improved-raw-defaults)也包含銳化及降噪。[Texture 說明](https://blog.adobe.com/en/publish/2019/05/14/from-the-acr-team-introducing-the-texture-control)說明不同尺寸的結構需要分開處理。0.23.8 預設中性，舊自然增強會重新讀取調過的畫面、抬陰影並壓亮部，沒有調整紋理和清晰度。在 Sony α7R II 連按四次，顯示亮度中位數從 199 逐次降到 187、176、171、167。

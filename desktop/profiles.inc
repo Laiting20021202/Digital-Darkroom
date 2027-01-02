@@ -1,5 +1,6 @@
 static constexpr int current_process=11;
 GtkWidget *profile_choice{}, *profile_page{}, *camera_status{}, *recover{}, *raw_base{}, *raw_modes{}, *save_default{}, *profile_fav{};
+int profile_return=0;
 static constexpr const char* rendering_names[]={"標準顯色","中性校正","機內顯色"};
 std::array<GtkWidget*,3> renderings{};
 ColorSlider look_amount;
@@ -86,11 +87,17 @@ void profiles(GtkWidget* parent) {
     gtk_widget_set_margin_start(head,12);gtk_widget_set_margin_end(head,12);
     gtk_widget_set_margin_top(head,8);
     auto* title=box(head,5);
-    label(title,"描述檔","film-title",true);
-    profile_reset=button(title,nullptr,"中性","恢復中性描述檔",G_CALLBACK(+[](GtkButton*,Editor* e){
-        e->choose_profile(0);
+    label(title,"底片描述檔","film-title",true);
+    profile_reset=button(title,nullptr,"移除底片","移除底片與沖印，保留基本調整",G_CALLBACK(+[](GtkButton*,Editor* e){
+        auto base=e->photo.edits;
+        remove_film(base);
+        e->edit(base);
     }),this,"compact");
-    profile_done=button(title,nullptr,"完成","返回光線",G_CALLBACK(+[](GtkButton*,Editor* e){e->go(0);}),this,"primary");
+    profile_done=button(title,nullptr,"完成","返回基本調整",G_CALLBACK(+[](GtkButton*,Editor* e){
+        e->go(e->profile_return);
+        gtk_widget_grab_focus(e->nav[e->profile_return]);
+    }),this,"primary");
+    for(auto* b:{profile_reset,profile_done}) gtk_widget_set_size_request(b,-1,44);
     auto* row=box(head,5);
     auto* names=gtk_string_list_new(nullptr);
     for(int id=0;id<=22;++id) gtk_string_list_append(names,profile_name(id));
@@ -127,12 +134,14 @@ void profiles(GtkWidget* parent) {
     gtk_widget_set_margin_start(page,12);gtk_widget_set_margin_end(page,12);
     gtk_widget_set_margin_bottom(page,12);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(profile_scroll),page);
-    raw_base=add(page,gtk_check_button_new_with_label("RAW 自然顯色"));
+    build_print_controls(page);
+    build_film_grid(page);
+    raw_base=add(parent,gtk_check_button_new_with_label("RAW 自然顯色"));
     g_signal_connect(raw_base,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Editor* e){
         if(e->updating) return;
         auto edits=e->photo.edits; edits.raw_base=gtk_check_button_get_active(b); e->edit(edits);
     }),this);
-    raw_modes=segments(page);
+    raw_modes=segments(parent);
     auto set_rendering=G_CALLBACK(+[](GtkToggleButton* b,Editor* e){
         if(e->updating || !gtk_toggle_button_get_active(b)) return;
         auto edits=e->photo.edits;
@@ -144,28 +153,27 @@ void profiles(GtkWidget* parent) {
         renderings[i]=selector(raw_modes,rendering_names[i],renderings[0],int(i),set_rendering,this);
         gtk_widget_set_size_request(renderings[i],-1,44);
     }
-    build_print_controls(page);
-    build_film_grid(page);
-    recover=add(page,gtk_check_button_new_with_label("重建 RAW 亮部"));
+    recover=add(parent,gtk_check_button_new_with_label("重建 RAW 亮部"));
+    for(auto* b:{raw_base,recover}) gtk_widget_set_size_request(b,-1,44);
+    gtk_widget_set_tooltip_text(recover,"亮部重建只估算仍留有可用訊號的區域");
     g_signal_connect(recover,"toggled",G_CALLBACK(+[](GtkCheckButton* b,Editor* e){
         if(e->updating) return;
         auto edits=e->photo.edits; edits.recover=gtk_check_button_get_active(b); e->edit(edits);
     }),this);
-    camera_status=label(page,"","muted");
+    camera_status=label(parent,"","muted");
     gtk_label_set_wrap(GTK_LABEL(camera_status),TRUE);
     gtk_label_set_wrap_mode(GTK_LABEL(camera_status),PANGO_WRAP_WORD_CHAR);
     gtk_label_set_max_width_chars(GTK_LABEL(camera_status),24);
-    save_default=button(page,nullptr,"設為此相機的 RAW 預設設定","只對未儲存配方的新相片套用此描述檔",
+    save_default=button(parent,nullptr,"設為此相機的 RAW 預設設定","儲存顯色、描述檔與沖印，僅套用至新相片",
         G_CALLBACK(+[](GtkButton*,Editor* e) {
             if(save_camera_default(e->photo)) e->notify("已儲存此機型的描述檔、總量與底片沖印");
             else e->notify("無法儲存此機型的預設設定",true);
         }),this);
-    Presets::note(page,"本機顯影外觀。亮部重建只估算仍留有可用訊號的區域。色溫以相對值顯示。");
     profile_entry=add(parent,gtk_button_new(),"film-entry");
     auto* line=box(nullptr,7);
     gtk_button_set_child(GTK_BUTTON(profile_entry),line);
     add(line,gtk_image_new_from_icon_name("view-grid-symbolic"));
-    label(line,"描述檔",nullptr,true);
+    label(line,"底片",nullptr,true);
     profile_caption=label(line,"中性","accent");
     gtk_label_set_ellipsize(GTK_LABEL(profile_caption),PANGO_ELLIPSIZE_MIDDLE);
     add(line,gtk_image_new_from_icon_name("go-next-symbolic"));
@@ -177,7 +185,11 @@ void refresh_profiles() {
     auto& e=photo.edits;
     auto& cam=photo.original.camera;
     gtk_widget_set_sensitive(profile_choice,e.process>=10);
-    gtk_widget_set_sensitive(profile_reset,e.process>=10);
+    bool styled=e.look!=dd::Look::neutral || e.film_print;
+    gtk_widget_set_sensitive(profile_reset,e.process>=10 && styled);
+    gtk_widget_set_visible(profile_entry,styled);
+    if(styled) gtk_widget_add_css_class(nav[12],"adjusted");
+    else gtk_widget_remove_css_class(nav[12],"adjusted");
     gtk_widget_set_sensitive(profile_fav,e.process>=10);
     gtk_widget_set_visible(film_upgrade,e.process<11);
     gtk_widget_set_sensitive(print_section,e.process>=11);
@@ -216,6 +228,7 @@ void refresh_profiles() {
     gtk_widget_set_sensitive(look_amount.row,e.process>=10 && (e.look==dd::Look::color || int(e.look)>=3));
     const char* source=cam.dng_profile==2?"DNG 雙光源矩陣":cam.dng_profile==1?"DNG 單光源矩陣":"相機矩陣";
     std::string base=!e.raw_base?"":e.hdr?"HDR · ":std::string(rendering_names[mode])+" · ";
-    text(camera_status,!photo.original.raw?"已顯影影像 · 相對色溫":cam.model+"  ·  "+base+source+" · "+
+    gtk_widget_set_visible(camera_status,bool(photo.original.raw));
+    text(camera_status,cam.model+"  ·  "+base+source+" · "+
         (cam.wb_applied?"已套用白平衡":cam.valid && cam.as_shot?"拍攝白平衡":"估算白平衡"));
 }

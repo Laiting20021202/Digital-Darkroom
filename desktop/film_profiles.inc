@@ -78,8 +78,8 @@ void choose_profile(int id) {
         refresh();
         return;
     }
+    if(!id || (id>=3 && id!=int(e.look) && !e.look_amount)) e.look_amount=100;
     e.look=dd::Look(id);
-    if(!id) e.look_amount=100;
     edit(e);
 }
 void build_film_grid(GtkWidget* parent) {

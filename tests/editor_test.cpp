@@ -147,17 +147,33 @@ int main() {
     require(ui.photo.edits.look==dd::Look::color,"profile choice");
     ui.step(-1); ui.go(0);
     auto stable=ui.photo.edits;
-    auto graded=stable; graded.temperature=15; graded.contrast=-12; graded.exposure=-.5f;
+    auto graded=stable; graded.temperature=15; graded.contrast=-12; graded.exposure=-.5f; graded.clarity=11;
     graded.hsl[3].saturation=21; graded.geometry.flip_x=true;
     ui.edit(graded);
-    g_signal_emit_by_name(ui.profile_entry,"clicked");
+    require(!gtk_widget_get_visible(ui.profile_entry),"unused film summary in light controls");
+    for(int tab:{9,6,0}) {
+        g_signal_emit_by_name(ui.nav[tab],"clicked");
+        require(ui.tab==tab && gtk_widget_get_mapped(ui.nav[12]),"film tab hidden in basic tools");
+        g_signal_emit_by_name(ui.nav[12],"clicked");
+        require(ui.tab==12 && !gtk_widget_get_sensitive(ui.profile_reset),"film page without style");
+        g_signal_emit_by_name(ui.profile_done,"clicked");
+        require(ui.tab==tab && gtk_widget_has_focus(ui.nav[tab]) && ui.photo.edits==graded,
+                "film done did not return to the previous basic tool");
+    }
+    g_signal_emit_by_name(ui.nav[12],"clicked");
     require(ui.tab==12 && gtk_widget_get_mapped(ui.profile_page),"open profile gallery");
     for(int i=0;i<20;++i) {
         g_signal_emit_by_name(ui.film_cards[i],"clicked");
         auto expected=graded; expected.look=dd::Look(i+3);
         require(ui.photo.edits==expected,"profile overwrote manual edits");
     }
+    gtk_range_set_value(GTK_RANGE(ui.look_amount.scale),0);
+    ui.choose_profile(22);
+    require(ui.photo.edits.look_amount==0,"reselecting the same film changed zero amount");
+    g_signal_emit_by_name(ui.film_cards[18],"clicked");
+    require(ui.photo.edits.look_amount==100,"new stock inherited an invisible zero amount");
     gtk_range_set_value(GTK_RANGE(ui.look_amount.scale),155);
+    g_signal_emit_by_name(ui.film_cards[19],"clicked");
     require(ui.photo.edits.look_amount==155 && ui.photo.edits.look==dd::Look(22),"film amount");
     ui.temporary(-1);
     require(ui.view.temporary==graded,"hold compares profile alone");
@@ -235,6 +251,19 @@ int main() {
     require(ui.photo.edits==printed,"film print settings lost when selecting stock");
     require(std::string(gtk_label_get_text(GTK_LABEL(ui.profile_caption)))=="暖調人像 400 · 沖印",
             "print missing from profile summary");
+    g_signal_emit_by_name(ui.profile_done,"clicked");
+    require(gtk_widget_get_visible(ui.profile_entry) && gtk_widget_has_css_class(ui.nav[12],"adjusted"),
+            "active film not indicated");
+    ui.temporary(12);
+    auto base=printed; base.look=dd::Look::neutral; base.film_print=false;
+    require(ui.view.temporary==base && ui.photo.edits==printed,"film tab compare touched recipe");
+    ui.clear_hold();
+    g_signal_emit_by_name(ui.profile_entry,"clicked");
+    g_signal_emit_by_name(ui.profile_reset,"clicked");
+    require(ui.photo.edits==base && !gtk_widget_get_visible(ui.profile_entry) &&
+            !gtk_widget_has_css_class(ui.nav[12],"adjusted"),"remove film and print in one step");
+    ui.step(-1);
+    require(ui.photo.edits==printed,"undo did not restore film and print");
     ui.temporary(-1);
     require(ui.view.temporary && !ui.view.temporary->film_print && ui.view.temporary->look==dd::Look::neutral,
             "hold must bypass print and profile");
@@ -513,6 +542,20 @@ int main() {
         std::abs(tagged.metadata.latitude-24.25)<.0001,"include only chosen metadata");
     ui.write_original(dir/"original.jpg"); finish();
     require(file_identity(dir/"original.jpg")==file_identity(b),"original copy identical");
+    ui.go(9); ui.go(12); settle_layout();
+    auto* gallery=gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(ui.profile_scroll));
+    auto* sidebar=gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(ui.scroll));
+    gtk_adjustment_set_value(gallery,1500);
+    auto offset=gtk_adjustment_get_value(gallery);
+    ui.import({dir/"unreadable.jpg"}); finish(); settle_layout();
+    require(offset>0 && ui.tab==12 && ui.photo.source==b && gtk_adjustment_get_value(gallery)==offset,
+            "failed import moved the film browser");
+    ui.select(1); finish();
+    require(ui.tab==12 && ui.photo.source==a,"switching thumbnails reset the active tool");
+    ui.import({dir/"edited.jpg"}); finish(); settle_layout();
+    require(ui.photo.source==dir/"edited.jpg" && ui.tab==0 && ui.profile_return==0 &&
+            gtk_adjustment_get_value(sidebar)==0 && gtk_adjustment_get_value(gallery)==0 &&
+            gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui.nav[0])),"new import retained film browser state");
     gtk_window_destroy(GTK_WINDOW(ui.window));
     g_object_unref(app);
     fs::remove_all(dir);

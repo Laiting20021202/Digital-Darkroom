@@ -23,20 +23,24 @@
 .dc-host :focus-visible, .dc-heading:focus-within {outline:2px solid var(--accent); outline-offset:-2px}
 .dc-host button:disabled {opacity:.36;cursor:default}
 .dc-host button:not(:disabled):active {background-color:var(--dc-raised)}
-.dc-nav,.dc-heading,.dc-heading strong,.dc-link,.dc-flag,.dc-label,.dc-adjust,.dc-row,.dc-subtitle {
+.dc-link,.dc-flag,.dc-label,.dc-adjust,.dc-row,.dc-subtitle {
   display:flex; align-items:center; gap:8px;
 }
-.dc-nav {flex-shrink:0; padding:7px 14px; justify-content:space-between; border-bottom:1px solid var(--line)}
-.dc-heading {
-  position:relative; min-height:44px; background:var(--soft); padding:0 15px;
-  border-radius:23px; box-shadow:var(--dc-hairline);
+.dc-nav {
+  display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:3px; padding:6px 9px;
+  border-bottom:1px solid var(--line); flex:none;
 }
-.dc-heading strong {font-size:16px; font-weight:620; gap:10px}
-.dc-heading>span {font:20px/1 system-ui; transform:translateY(-3px); color:var(--muted)}
+.dc-nav .dc-tab,.dc-heading {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  position:relative; gap:3px; min-height:49px; font-size:12px; font-weight:550;
+  border-radius:13px; color:var(--muted); line-height:1.2;
+}
+.dc-nav .dc-tab[aria-pressed=true],.dc-heading.dc-selected {
+  color:var(--accent); background:var(--soft); box-shadow:var(--dc-hairline);
+}
+.dc-applied::after {content:''; position:absolute; width:5px; height:5px; top:7px;
+  left:calc(50% + 13px); border-radius:50%; background:var(--accent)}
 .dc-nav .dc-heading select {position:absolute; inset:0; opacity:0; width:100%; height:100%; margin:0}
-.dc-nav .dc-auto {margin-left:auto; min-width:62px; padding-inline:12px; border-radius:22px;
-  background:var(--soft); box-shadow:var(--dc-hairline); font-weight:560}
-.dc-nav .dc-done {color:var(--accent); min-width:55px; font-weight:600}
 .dc-host svg {display:block; width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round}
 .dc-pane {
   min-height:0; overflow:auto; flex:1 1 auto; padding:4px 16px max(18px,env(safe-area-inset-bottom));
@@ -69,9 +73,15 @@
   background:linear-gradient(45deg,transparent 50%,var(--muted) 51%) right 16px center / 5px 5px no-repeat,
     linear-gradient(-45deg,transparent 50%,var(--muted) 51%) right 11px center / 5px 5px no-repeat,var(--soft);
 }
-.dc-profile-head {display:flex; gap:3px; align-items:center; margin:10px 0}
+.dc-profile-head {display:flex; gap:3px; align-items:center; margin:5px 0 10px}
+.dc-profile-head .dc-flag {width:auto; min-height:44px; border:none; padding-inline:5px; font-size:13px; flex:none; gap:5px}
+.dc-profile-head .dc-flag i {width:34px; height:21px}
+.dc-profile-head .dc-flag i::before {width:15px; height:15px}
+.dc-profile-head .dc-flag[aria-checked=true] i::before {transform:translateX(13px)}
+.dc-film-actions {position:sticky; top:0; z-index:2; background:var(--surface); padding-block:3px; margin:0}
+.dc-pane[data-page=profile] {scroll-padding-top:54px}
 .dc-profile-head .dc-menu {margin-left:auto; font-size:13px; width:auto}
-.dc-profile-head strong {font-size:13.5px; font-weight:600}
+.dc-profile-head strong {font-size:13px; font-weight:600; min-width:0; overflow-wrap:anywhere}
 .dc-host .dc-menu option {background:var(--surface);color:var(--ink)}
 .dc-pane .dc-delete {color:var(--dc-red)}
 .dc-segments {display:flex; padding:3px; gap:2px; border-radius:15px; background:var(--soft)}
@@ -153,10 +163,12 @@
   .dc-adjust .dc-step,.dc-tile .dc-star {min-width:44px}
   .dc-pane .dc-segment,.dc-label .dc-value {min-height:44px}
 }
-.dc-shortcuts {display:flex;gap:1px}
-.dc-nav .dc-shortcut {width:44px;display:grid;place-items:center;color:var(--muted);border-radius:50%}
-.dc-nav .dc-shortcut:focus-visible {color:var(--ink)}
-@media(max-width:300px) {.dc-nav .dc-shortcut:last-child {display:none}}
+@container (min-width:475px) {
+  .dc-nav .dc-tab,.dc-heading {flex-direction:row; min-height:44px; font-size:14px; gap:7px}
+  .dc-applied::after {left:calc(50% + 30px); top:10px}
+  .dc-profile-head strong {font-size:14px}
+  .dc-profile-head .dc-flag {margin-left:14px}
+}
 /* Portrait iPad uses a full-width bottom inspector. Pair neighboring sliders,
    and leave a scrolling lane beside diagrams that capture touch gestures. */
 @container (min-width:590px) {

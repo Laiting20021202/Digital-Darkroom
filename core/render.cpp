@@ -209,6 +209,7 @@ bool auto_light_color(const Image& im,Edits& e) {
     // Measure scene light before the SDR response curve or any film look.
     const tone::Basic basic(wb,balance.active,false);
     std::vector<float> light,chroma;
+    float diffuseWhite=0;
     auto [width,height]=output_size(im,e.geometry);
     int stride=std::max(1,std::max(width,height)/160);
     for(int y=0;y<height;y+=stride) for(int x=0;x<width;x+=stride) {
@@ -218,6 +219,9 @@ bool auto_light_color(const Image& im,Edits& e) {
         auto c=basic.apply(p.data());
         if(!std::isfinite(c.luma()) || c.high()<=0) continue;
         light.push_back(std::max(.00001f,c.luma()));
+        if(c.luma()>.30f && c.luma()<1.15f)
+            diffuseWhite+=tone::smooth((c.luma()-.30f)/.20f)*tone::smooth((1.15f-c.luma())/.30f)*
+                          tone::smooth((.45f-(c.high()-c.low())/c.high())/.30f);
         if(c.luma()>.015f && c.luma()<.92f)
             chroma.push_back(tone::unit((c.high()-c.low())/c.high()));
     }
@@ -253,6 +257,12 @@ bool auto_light_color(const Image& im,Edits& e) {
     float night=tone::smooth((.12f-upper)/.09f)*tone::smooth((.04f-mid)/.03f);
     float target=e.raw_base?.125f:.20f;
     float ev=(mid>target?(e.raw_base?.15f:.34f):.82f)*std::log2(target/mid);
+    // Retain the key of bright, neutral surfaces with tonal separation.
+    // Small windows, colored lamps and blown skies still need protection.
+    const float highKey=sdr_raw && e.raw_standard && !e.camera_match ?
+        tone::smooth((mid-.18f)/.17f)*tone::smooth((diffuseWhite/light.size()-.06f)/.18f)*
+        tone::smooth((upper-mid-.10f)/.20f)*tone::smooth((1.9f-white)/.50f) : 0.f;
+    if(ev<0) ev*=1-highKey;
     const bool matched=sdr_raw && e.camera_match && im.camera.reference.valid;
     float adapt=matched?.24f+.76f*tone::smooth((white-.38f)/.60f):1.f;
     float allowance=.35f, guarded=0;
@@ -294,7 +304,8 @@ bool auto_light_color(const Image& im,Edits& e) {
     e.blacks=bounded(-.72f*std::max(0.f,floor-.001f)/.0002f,80);
     e.contrast=bounded((5+34*tone::smooth((5-spread)/3))*(1-.65f*night),39);
     e.shadows=std::round(std::clamp((.045f-dark)*410+36*backlit,-26.f,50.f));
-    e.whites=std::round(std::clamp((.92f-bright)*45,-16.f,32.f));
+    float whites=std::clamp((.92f-bright)*45,-16.f,32.f);
+    e.whites=std::round(whites<0 ? whites*(1-highKey) : whites);
     if(e.raw_base) {
         // The camera curve already supplies a toe and midtone contrast.
         e.blacks=std::round(e.blacks*.48f);
@@ -306,8 +317,10 @@ bool auto_light_color(const Image& im,Edits& e) {
     wb.contrast=e.contrast; wb.whites=e.whites;
     float head=tone::Basic(wb,balance.active).tone(bright,1);
     // The new positive SDR control reaches paper white much sooner.
-    if(e.raw_base) e.highlights=std::round(std::clamp((.88f-head)*250,-40.f,e.hdr?24.f:6.f));
-    else {
+    if(e.raw_base) {
+        float correction=std::clamp((.88f-head)*250,-40.f,e.hdr?24.f:6.f);
+        e.highlights=std::round(correction<0 ? correction*(1-highKey) : correction);
+    } else {
         head=std::max(head,std::min(1.f,percentile(light,.999f)*gain));
         e.highlights=std::round(std::clamp((.86f-head)*60,-60.f,24.f));
     }
@@ -671,6 +684,7 @@ Edits natural_target(const Image& small,const Edits& base) {
     while(edge>16 && parts*edge*edge>262144) edge/=2;
     auto meter=preview(small,edge);
     const bool raw=small.camera.valid && base.raw_base && base.process>=11 && !base.hdr;
+    const bool standard=raw && base.raw_standard && !base.camera_match;
     Edits probe=base;
     if(raw) {
         // Read the calibrated rendition before film or our own adjustments.
@@ -679,6 +693,7 @@ Edits natural_target(const Image& small,const Edits& base) {
         probe.film_print=false;
         probe.exposure=probe.contrast=probe.shadows=probe.highlights=0;
         probe.whites=probe.blacks=probe.vibrance=probe.texture=probe.clarity=0;
+        if(standard) probe.dehaze=0;
     }
     auto [width,height]=output_size(meter,base.geometry);
     using Histogram=std::array<unsigned,256>;
@@ -731,15 +746,28 @@ Edits natural_target(const Image& small,const Edits& base) {
         auto raise=[](float& value,float goal) {
             if(value>=0) value=std::max(value,std::round(goal));
         };
-        const float body=tone::smooth((upper-.18f)/.36f);
+        const float floor=quantile(light,n,.02f);
+        const float span=quantile(light,n,.98f)-floor;
+        // A nearly uniform patch has no reliable contrast to recover.
+        const float signal=standard ? tone::smooth((span-.025f)/.10f) : 1.f;
+        if(!signal) return base;
+        const float body=tone::smooth((upper-.18f)/.36f)*signal;
         const float strength=body*(1-.55f*intense);
         const float room=tone::smooth((.94f-upper)/.26f);
-        if(!base.exposure) result.exposure=.01f*std::round(12*room*daylight*shadows);
-        raise(result.contrast,(7+10*flat)*strength);
+        if(!base.exposure) result.exposure=.01f*std::round(12*room*daylight*shadows*signal);
+        // Veiling light lifts the floor and compresses both color and tone.
+        // Taper off for bright paper and warm subjects. Keep manual dehaze.
+        float veil=0;
+        if(standard && visible) {
+            veil=body*tone::smooth((floor-.22f)/.34f)*tone::smooth((.87f-floor)/.16f)*
+                 tone::smooth((.60f-span)/.32f)*tone::smooth((.68f-vivid)/.32f)*(1-.8f*warm/visible);
+            if(!base.dehaze) result.dehaze=std::round(36*veil);
+        }
+        raise(result.contrast,(7+10*flat)*strength+12*veil);
         raise(result.shadows,(4*shadows+5*backlit)*body);
         raise(result.whites,10*headroom*body);
         if(result.blacks<=0)
-            result.blacks=std::min(result.blacks,-std::round(8*strength*tone::smooth(quantile(light,n,.02f)/.16f)));
+            result.blacks=std::min(result.blacks,-std::round(8*strength*tone::smooth(floor/.16f)));
         raise(result.texture,12*body);
         raise(result.clarity,(10+10*flat)*body);
         if(visible && !base.monochrome && base.look!=Look::mono &&
@@ -777,7 +805,7 @@ Edits natural_amount(const Edits& base,const Edits& target,float percent) {
     float t=std::clamp(percent,0.f,100.f)*.01f;
     for(auto field:{&Edits::exposure,&Edits::contrast,&Edits::highlights,
                     &Edits::shadows,&Edits::whites,&Edits::blacks,&Edits::vibrance,
-                    &Edits::texture,&Edits::clarity})
+                    &Edits::texture,&Edits::clarity,&Edits::dehaze})
         result.*field=std::lerp(base.*field,target.*field,t);
     return result;
 }

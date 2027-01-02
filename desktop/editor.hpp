@@ -150,7 +150,7 @@ struct Editor {
     };
     std::deque<Recent> recent;
     std::optional<dd::Edits> copied;
-    bool busy=false, updating=false, unsaved=false;
+    bool busy=false, updating=false, unsaved=false, new_import=false;
     int changing=-1;
     guint save_timer=0, message_timer=0, preview_timer=0;
     double dragx=0,dragy=0;
@@ -608,14 +608,15 @@ struct Editor {
         if(!album && library.filtered()) library.clear_filters();
         if(gtk_widget_get_visible(grid)) grid_mode(false);
         library.remember(files);
+        const auto previous_count=film.paths.size();
         auto index=film.append(files);
         update_filter();
         gtk_widget_set_visible(film.widget,film.paths.size()>1);
-        select(index);
+        select(index,!album && index>=previous_count);
         sync_buttons();
     }
 
-    void select(size_t index) {
+    void select(size_t index,bool importing=false) {
         if(busy || view.cropping || index>=film.paths.size() || !persist()) return;
         cancel_draft();
         // Navigation continues from a rejected file, while the actual selection
@@ -625,6 +626,7 @@ struct Editor {
         if(index==current) { notify(""); sync_buttons(); return; }
         cancel_mask();
         auto path=film.paths[index];
+        new_import=importing;
         loading=std::async(std::launch::async,[this,path]{ return open_photo(path,&photo); });
         start(true);
     }
@@ -650,6 +652,11 @@ struct Editor {
         try {
             if(reading) {
                 switch_photo(loading.get());
+                if(new_import) {
+                    profile_return=0;
+                    go(0);
+                    gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(profile_scroll)),0);
+                }
                 gtk_widget_grab_focus(canvas);
                 auto* name=g_filename_display_basename(photo.source.c_str());
                 text(file,name);
@@ -1030,21 +1037,25 @@ struct Editor {
         auto entry=[&](int i,const char* title) {
             auto* w=nav[i]=selector(line,title,first,i,G_CALLBACK(+[](GtkToggleButton* w,Editor* e){
                 if(gtk_toggle_button_get_active(w)) {
+                    if(choice(w)==12) e->profile_return=e->tab==9 || e->tab==6?e->tab:0;
                     e->rate_mode(false); e->tab=choice(w); e->show_page();
+                    if(e->tab==12) gtk_widget_grab_focus(e->profile_choice);
                 }
             }),this);
             if(!first) first=w;
+            gtk_widget_set_size_request(w,-1,44);
             auto* hold=gtk_gesture_long_press_new();
             gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(hold),GTK_PHASE_CAPTURE);
             g_signal_connect(hold,"pressed",G_CALLBACK(+[](GtkGestureLongPress* g,double,double,Editor* e){
                 auto* w=gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
                 e->temporary(choice(GTK_TOGGLE_BUTTON(w)));
+                if(e->held) gtk_gesture_set_state(GTK_GESTURE(g),GTK_EVENT_SEQUENCE_CLAIMED);
             }),this);
             gtk_widget_add_controller(w,GTK_EVENT_CONTROLLER(hold));
         };
-        entry(0,"光線"); entry(9,"顏色"); entry(6,"效果"); entry(4,"細節"); entry(10,"光學");
+        entry(0,"光線"); entry(9,"顏色"); entry(6,"效果"); entry(12,"底片");
         line=segments(tabs);
-        entry(7,"預設集"); entry(5,"遮色片"); entry(11,"移除");
+        entry(4,"細節"); entry(10,"光學"); entry(7,"預設集"); entry(5,"遮色片"); entry(11,"移除");
         subtools=box(panel,2);
         button(subtools,"go-previous-symbolic","完成","返回上層",G_CALLBACK(+[](GtkButton*,Editor* e){
             e->go(e->tab==1?0:9);
@@ -1143,12 +1154,12 @@ struct Editor {
             e->auto_adjust();
         }),this,"number");
         build_natural(head,light);
-        profiles(light);
+        for(auto* b:{automatic,natural_button}) gtk_widget_set_size_request(b,-1,44);
         for(int i:{0,1,2,3,8,9}) control(light,i);
         child(light,"曲線",1);
+        profiles(light);
         auto* colors=box(nullptr,0,true);
         gtk_stack_add_named(GTK_STACK(pages),colors,"color");
-        output_space_controls(group(colors));
         auto* col=group(colors);
         auto* choices=box(col,6);
         gtk_box_set_homogeneous(GTK_BOX(choices),TRUE);
@@ -1179,6 +1190,7 @@ struct Editor {
             e->finish_wb(true);
         }),this,"primary");
         for(int i:{4,5,6,7}) control(col,i);
+        output_space_controls(group(colors));
         for(auto& slider:sliders) slider.clipping=[this](bool active){set_clip(active);};
         auto* dynamic=group(basic);
         hdr=add(dynamic,gtk_check_button_new_with_label("在 HDR 模式中編輯"));

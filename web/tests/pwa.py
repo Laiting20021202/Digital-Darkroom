@@ -301,7 +301,7 @@ def check_raw_calibration(page, folder):
     write_bayer(path, bayer, [4746155, 3661522, 1234323, 2061120, 7711642, 227238,
                               -120583, 215300, 8154283])
     choose_files(page, path)
-    page.select_option('.dc-heading select', 'profile')
+    assert page.locator('.dc-pane').get_attribute('data-page') == 'light'
     assert 'DNG 單光源矩陣' in page.locator('.dc-pane').inner_text()
     assert '中性校正' in page.locator('.dc-pane').inner_text()
     assert not page.get_by_role('button', name='機內顯色').count()
@@ -309,8 +309,8 @@ def check_raw_calibration(page, folder):
     data = tifffile.imread(export(page, folder, 'tiff32', 0))
     np.testing.assert_allclose(data[896, 768], [.1875]*3, atol=.0002)
     np.testing.assert_allclose(data[896, 256], [.263125, .18625, .11375], atol=.0002)
-    page.select_option('.dc-heading select', 'color')
-    page.get_by_role('button', name='顏色', exact=True).tap()
+    page.tap('.dc-tab[data-page=color]')
+    page.get_by_role('button', name='基本', exact=True).tap()
     page.get_by_role('button', name='白平衡選擇器').tap()
     box = page.locator('#image').bounding_box()
     page.touchscreen.tap(box['x'] + box['width'] * .25, box['y'] + box['height'] * .5)
@@ -333,15 +333,15 @@ def check_raw_highlights(page, folder):
     bayer[1::2, 1::2] = bayer[1::2, 1::2] * 3 // 4
     write_bayer(path, bayer)
     choose_files(page, path)
-    page.select_option('.dc-heading select', 'profile')
+    page.tap('.dc-tab[data-page=profile]')
     before = wait_image(page)
     page.get_by_role('button', name='濃彩風景 50', exact=True).tap()
     film = wait_image(page, old=before)
     page.get_by_role('switch', name='Film Print · 底片沖印', exact=True).tap()
     paper = wait_image(page, old=film)
+    page.tap('.dc-tab[data-page=light]')
     page.get_by_role('button', name='自動', exact=True).tap()
     adjusted = wait_image(page, old=paper)
-    page.select_option('.dc-heading select', 'light')
     assert 0 < float(page.locator('input[data-key=exposure]').input_value()) < .65
     slider = page.locator('input[data-key=highlights]')
     slider.scroll_into_view_if_needed()
@@ -375,7 +375,6 @@ def check_raw_detail(page, folder):
     write_bayer(path, bayer)
     choose_files(page, path)
     assert page.locator('#sourceType').text_content() == 'RAW'
-    page.select_option('.dc-heading select', 'profile')
     start = wait_image(page)
     standard = page.get_by_role('button', name='標準顯色', exact=True)
     assert standard.get_attribute('aria-pressed') == 'true'
@@ -391,7 +390,7 @@ def check_raw_detail(page, folder):
     box = amount.bounding_box()
     page.touchscreen.tap(box['x']+1, box['y']+box['height']/2)
     assert amount.input_value() == '0'
-    page.select_option('.dc-heading select', 'light')
+    page.tap('.dc-tab[data-page=light]')
     natural = page.get_by_role('button', name='自然增強', exact=True)
     natural.tap()
     enhanced = wait_image(page, old=start)
@@ -400,15 +399,16 @@ def check_raw_detail(page, folder):
     assert wait_image(page) == enhanced
     page.tap('#undo')
     wait_image(page, want=start)
-    page.select_option('.dc-heading select', 'profile')
     base = page.get_by_role('switch', name='RAW 自然顯色')
     assert base.get_attribute('aria-checked') == 'true'
     base.tap()
     wait_image(page, old=start)
     page.tap('#undo')
     wait_image(page, want=start)
+    page.tap('.dc-tab[data-page=profile]')
     page.get_by_role('button', name='清透人像 400H', exact=True).tap()
     film = wait_image(page, old=start)
+    page.tap('.dc-tab[data-page=light]')
     page.get_by_role('button', name='自動', exact=True).tap()
     adjusted = wait_image(page, old=film)
     page.tap('#undo')
@@ -421,6 +421,7 @@ def check_raw_detail(page, folder):
     wait_image(page, want=start)
     page.get_by_role('button', name='自動', exact=True).tap()
     corrected = wait_image(page, old=start)
+    page.tap('.dc-tab[data-page=profile]')
     page.get_by_role('button', name='清透人像 400H', exact=True).tap()
     wait_image(page, want=adjusted)
     page.get_by_role('button', name='中性', exact=True).tap()
@@ -430,7 +431,7 @@ def check_raw_detail(page, folder):
     page.tap('#actualSize')
     settled = '#viewport:not([aria-busy=true]) #detailImage:not([hidden])'
     page.wait_for_selector(settled)
-    page.select_option('.dc-heading select', 'light')
+    page.tap('.dc-tab[data-page=light]')
     page.get_by_role('switch', name='RAW 亮部復原').tap()
     page.wait_for_selector(settled)
     page.tap('#undo')
@@ -464,7 +465,7 @@ def check_target(page, folder):
     chart.paste((110, 110, 110), (480, 0, 960, 640))
     chart.save(path)
     choose_files(page, path)
-    page.select_option('.dc-heading select', 'color')
+    page.tap('.dc-tab[data-page=color]')
     page.get_by_role('button', name='混合', exact=True).tap()
     page.get_by_role('button', name='飽和度', exact=True).tap()
     start = wait_image(page)
@@ -512,7 +513,21 @@ def exercise(ctx, url, folder):
     box = slider.bounding_box()
     page.touchscreen.tap(box['x'] + box['width'] * .65, box['y'] + box['height'] / 2)
     manual = wait_image(page, old=start)
-    page.locator('.dc-link', has_text='描述檔').tap()
+    # Basic edits remain independently adjustable after entering Film.
+    for key in ('color', 'effects', 'profile'):
+        tab = page.locator(f'.dc-tab[data-page={key}]')
+        tab.tap()
+        assert tab.get_attribute('aria-pressed') == 'true'
+        assert tab.bounding_box()['height'] >= 44
+        assert page.locator('.dc-pane').get_attribute('data-page') == key
+        if key != 'profile':
+            field = 'temperature' if key == 'color' else 'clarity'
+            page.locator(f'input[data-key={field}]').evaluate('''el=>{
+              el.value=15
+              el.dispatchEvent(new Event('change'))
+            }''')
+            manual = wait_image(page, old=manual)
+    assert page.locator('.dc-stock').first.bounding_box()['y'] < page.viewport_size['height']
     assert page.locator('.dc-stock').count() == 20
     page.get_by_role('button', name='暖調人像 400', exact=True).tap()
     toned = wait_image(page, old=manual)
@@ -524,8 +539,20 @@ def exercise(ctx, url, folder):
     wait_image(page, want=printed)
     assert before == page.locator('#image').bounding_box(), 'image shifted while editing'
 
-    # Profile-only comparison preserves manual edits. Leaving it restores the print.
+    # Original and base-only previews must have different, stable meanings.
     page.tap('#compare')
+    wait_image(page, want=start)
+    page.tap('#compare')
+    wait_image(page, want=printed)
+    page.get_by_role('button', name='比較基礎調色').tap()
+    wait_image(page, want=manual)
+    page.get_by_role('button', name='恢復底片效果').tap()
+    wait_image(page, want=printed)
+    page.get_by_role('button', name='移除底片與沖印').tap()
+    wait_image(page, want=manual)
+    page.tap('#undo')
+    wait_image(page, want=printed)
+    page.get_by_role('button', name='比較基礎調色').tap()
     wait_image(page, want=manual)
     page.select_option('.dc-heading select', 'mask')
     wait_image(page, want=printed)
