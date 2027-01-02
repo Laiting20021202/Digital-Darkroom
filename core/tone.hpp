@@ -51,6 +51,11 @@ inline RGB destination(RGB c,Space space,float ceiling) {
     if(!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b))
         throw std::invalid_argument("非有限的輸出色彩");
     if(c.low()>=0 && c.high()<=ceiling) return c;
+    // A float matrix round trip can land a few ULPs outside the gamut.
+    // Do not engage the chroma shoulder for that numerical residue alone.
+    constexpr float epsilon=5e-7f;
+    if(ceiling==1 && c.low()>=-epsilon && c.high()<=1+epsilon)
+        return {unit(c.r),unit(c.g),unit(c.b)};
     if(ceiling>1) {
         float k=c.high()>ceiling ? ceiling/c.high():1;
         return {std::clamp(c.r*k,0.f,ceiling),std::clamp(c.g*k,0.f,ceiling),std::clamp(c.b*k,0.f,ceiling)};

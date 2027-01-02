@@ -27,6 +27,7 @@ int main() {
 #include "profiles.inc"
 
 struct DDPhoto { dd::Image image; }; // Shared with ipad/Engine/Bridge.cpp.
+#include "wide_jpeg.hpp"
 
 EM_JS(void, rawInfo, (int w, int h, int fw, int fh, const char* make,
                      const char* model, const char* lens, float iso, float shutter,

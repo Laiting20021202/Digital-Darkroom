@@ -1,39 +1,9 @@
 #include "Darkroom.h"
-#include "source.hpp"
+#include "bitmap.hpp"
 #include <emscripten.h>
-#include <array>
-#include <cmath>
 #include <vector>
 
 struct DDPhoto { dd::Image image; }; // Shared with ipad/Engine/Bridge.cpp.
-
-namespace {
-float linearize(unsigned char value) {
-    static const auto lut=[] {
-        std::array<float,256> linear{};
-        for (int i=0;i<256;i++) {
-            float x=i/255.f;
-            linear[i]=x<=.04045f ? x/12.92f : std::pow((x+.055f)/1.055f,2.4f);
-        }
-        return linear;
-    }();
-    return lut[value];
-}
-
-// Browser decoding already gives us 8-bit sRGB. Keep these exact bytes and
-// expand only the tiles used by the current export or zoomed view.
-struct BitmapSource final : dd::TileSource {
-    int stride;
-    std::unique_ptr<unsigned char[]> bytes;
-    BitmapSource(int w,int h) : stride(w*3), bytes(new unsigned char[size_t(stride)*h]) {}
-    void read(int x,int y,int w,int h,float* rgb) const override {
-        for(int j=0;j<h;j++) {
-            const auto* row=bytes.get()+size_t(y+j)*stride+x*3;
-            for(int i=0;i<w*3;i++) *rgb++=linearize(row[i]);
-        }
-    }
-};
-}
 
 // These callbacks use the worker's current dictionary, never user-provided JS.
 EM_JS(double, readNumber, (void* ctx,const char *key,double fallback), {

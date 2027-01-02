@@ -11,6 +11,12 @@
 | 選底片描述檔再沖印 | [顯影核心](../core/tone.hpp)和「Film Print」分開處理描述檔與沖印。底片及相紙曝光可獨立調整，保留其他手動設定。 | 可在同一曝光下換紙、比較、撤銷。這些是設計的色調模型，未用實物底片光譜校正。 |
 | 匯出至不同色域 | 線性運算可保留負值與高於白點的分量。新版部分光色調整使用 BT.2020 原色，輸出時依目的色域的亮度權重向中性軸收斂，並嵌入 ICC。 | 對超出 SDR 色域的顏色，避免逐通道硬切造成色偏。這條 RGB 路徑未保證感知色相絕對不變。預覽為 SDR sRGB。 |
 
+## 可重現的廣色域測試
+
+執行[離線網頁版的建置與測試步驟](PWA.md)。[網頁測試](../web/tests/pwa.py)以輸出的 ICC 建立帶方向資料的 JPEG，讀回同色域成品，再以 64 × 64 的三組色階檢查色域邊界。測試直接取樣解碼後的像素，排除顯示器和截圖的差異。獨立測試者另用 30 色樣本及 LittleCMS 交叉檢查三種輸入和三種輸出。
+
+舊版在讀取 JPEG 時依賴瀏覽器提供 sRGB 像素，原本超過 sRGB 的色彩即使選擇廣色域輸出也無法恢復。現在對符合條件的 Display P3 與 Adobe RGB (1998) JPEG 保留來源色彩。相片資訊顯示的是輸入色域。底片描述檔則會主動改變影像外觀，兩者作用不同。數值驗收與已知限制見 [0.23.4 測試紀錄](LIGHTROOM-QA.md)。
+
 ## 從其他軟體學到什麼
 
 - [Adobe 的行動手勢](https://www.adobe.com/learn/lightroom-cc/web/gesture-shortcuts-lightroom-mobile)與[效果說明](https://helpx.adobe.com/lightroom/mobile/adjust-light-and-color/adjust-effects-in-lightroom-for-mobile.html)把放大檢查、紋理、清晰度與去朦朧分開。暗房以原圖像素驗收放大，另外量亮邊寬度。相同滑桿數字不代表兩個引擎採用相同強度。

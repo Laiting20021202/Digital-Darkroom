@@ -363,7 +363,7 @@ function display(p,f,result){
   const type=raw?'RAW':p.info.format||'影像'
   $('sourceType').textContent=type
   $('sourceType').classList.toggle('raw',!!raw)
-  $('dimensions').textContent=[type,w+' × '+h,iso?'ISO '+iso:''].filter(Boolean).join('　·　')
+  $('dimensions').textContent=[type,p.info.inputSpace,w+' × '+h,iso?'ISO '+iso:''].filter(Boolean).join('　·　')
   canvas.paint(result);canvas.reset()
   controls.resetTool();controls.update(p.recipe)
   if(!transient.has(p.id))setting('recent',p.id)
@@ -526,6 +526,7 @@ function details(){
   const {make,model,lens,iso,shutter,focal,aperture,fullWidth,fullHeight}=p.info
   elem('strong',p.name)
   elem('span',p.info.raw?'RAW 原檔 · 感光資料顯影':(p.info.format||'一般相片')+' · 一般影像')
+  if(p.info.inputSpace)elem('p','輸入色域為 '+p.info.inputSpace+'。預覽使用 sRGB，匯出時選擇相同色域可保留原本的廣色域。')
   elem('p',[fullWidth+' × '+fullHeight,(file.size/1048576).toFixed(2)+' MiB',
     make,model,lens,iso&&'ISO '+iso,shutter&&(shutter<1?'1/'+Math.round(1/shutter):shutter)+' s',
     focal&&focal+' mm',aperture&&'ƒ/'+aperture].filter(Boolean).join(' · '))
@@ -601,7 +602,7 @@ function showOptions(){
     theme(v);options.theme=v;setting('options',options);requestPreview()
   })
   button('安裝與離線使用',showHelp)
-  elem('small','Digital Darkroom　0.23.3　·　'+(offline?'離線就緒':'尚未確認離線快取'))
+  elem('small','Digital Darkroom　0.23.4　·　'+(offline?'離線就緒':'尚未確認離線快取'))
 }
 function showHelp(){
   modal('安裝與離線使用')

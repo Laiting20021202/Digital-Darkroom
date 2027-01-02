@@ -175,6 +175,16 @@ int main() {
     check(dd_encode(red,1,2,1,16,adobe) &&
           std::abs(adobe[0]-65535*std::pow(.715125607,256./563.))<1 &&
           adobe[1]==0 && adobe[2]==0,"Adobe RGB red");
+    // The blue component falls just outside the target gamut after the
+    // inverse matrix. Numerical noise must not turn pure yellow into pastel.
+    for(int space : {1,2}) {
+        float yellow[]={1,1,1.f-1.00000024f/(space==1?.910519929f:.958838052f),1};
+        check(dd_encode(yellow,1,space,1,32,rgb) && rgb[0]==1 && rgb[1]==1 && rgb[2]==0,
+              "matrix roundoff must not engage gamut compression");
+        yellow[2]-=.03f;
+        check(dd_encode(yellow,1,space,1,32,rgb) && rgb[0]<1 && rgb[2]>0,
+              "real out-of-gamut yellow still needs compression");
+    }
     float hdr[]={4,4,4,1};
     check(dd_encode(hdr,1,2,4,32,rgb) && rgb[0]==4 && rgb[1]==4 && rgb[2]==4,"floating HDR");
     check(!dd_encode(hdr,1,3,1,8,rgb) && !dd_encode(hdr,1,0,1,12,rgb),"reject unknown encoding");

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import numpy as np
 import tifffile
-from PIL import Image, ImageCms
+from PIL import Image, ImageCms, ImageOps
 from playwright.sync_api import sync_playwright
 
 
@@ -202,6 +202,47 @@ def check_large_jpeg(page, folder):
         out.draft('L', size)  # Decode only luminance, retaining every pixel.
         for x, y in patches:
             assert out.getpixel((x + 9, y + 8)) - out.getpixel((x + 8, y + 8)) > 130, (x, y)
+        return out.info['icc_profile']
+
+
+def check_wide_jpeg(page, folder, space, profile):
+    # Embed the output profile in a fresh, saturated source. A browser sRGB
+    # detour turns the Display P3 green patch into roughly (117, 251, 76).
+    name = 'Display P3' if space == 1 else 'Adobe RGB'
+    source = folder / f'wide-{space}.jpg'
+    chart = Image.new('RGB', (384, 256))
+    for i, rgb in enumerate([(255, 0, 0), (0, 255, 0), (0, 0, 255),
+                             (212, 248, 0), (35, 204, 170), (120, 120, 120)]):
+        x, y = i % 3 * 128, i // 3 * 128
+        chart.paste(rgb, (x, y, x + 128, y + 128))
+    exif = Image.Exif()
+    exif[274] = 6 if space == 1 else 7
+    exif[270] = 'x' * 9200  # ICC starts after the 8 KiB format probe.
+    chart.save(source, quality=100, subsampling=0, progressive=True, exif=exif, icc_profile=profile)
+    with Image.open(source) as im:
+        expected = np.array(ImageOps.exif_transpose(im), dtype=int)[64::128, 64::128]
+    choose_files(page, source)
+    assert name in page.locator('#dimensions').text_content()
+    actual = check_jpeg(export(page, folder, 'jpeg', space, quality=100), (256, 384), name)
+    np.testing.assert_allclose(actual[64::128, 64::128], expected, atol=2)
+
+    # Sample 3 faces of the RGB cube. A few ULPs outside the gamut after a
+    # matrix round trip once turned some zero-blue samples into 6.6/255.
+    values = np.arange(0, 256, 4, dtype=np.uint8)
+    values[-1] = 255
+    a, b = np.meshgrid(values, values)
+    zero = np.zeros_like(a)
+    grid = np.vstack([np.dstack(channels) for channels in
+                      [(a, b, zero), (a, b, 255 - zero), (zero, b, a)]])
+    source = folder / f'boundary-{space}.jpg'
+    Image.fromarray(grid.repeat(8, axis=0).repeat(8, axis=1)).save(
+        source, quality=100, subsampling=0, icc_profile=profile, progressive=space == 2)
+    with Image.open(source) as im:
+        expected = np.asarray(im)[4::8, 4::8]
+    choose_files(page, source)
+    assert name in page.locator('#dimensions').text_content()
+    output = tifffile.imread(export(page, folder, 'tiff16', space))
+    np.testing.assert_allclose(output[4::8, 4::8] / 257, expected, atol=.5)
 
 
 def check_zoom(page):
@@ -347,6 +388,8 @@ def exercise(ctx, url, folder):
     wait_image(page, want=result)
     jpg = export(page, folder, 'jpeg', 2)
     rgb = check_jpeg(jpg, (2017, 1231), 'Adobe')
+    with Image.open(jpg) as im:
+        adobe_profile = im.info['icc_profile']
     assert rgb[615, 1008, 1] > rgb[615, 700, 1] + 5, 'brush disappeared from full-res export'
     # Filling the JPEG destination repeatedly must not drop bytes at 64 KiB boundaries.
     # A truncated entropy segment can still decode with plausible size and ICC.
@@ -388,7 +431,9 @@ def exercise(ctx, url, folder):
     wait_image(page, want=result)
     check_raw_import(page, folder, dng)
     check_target(page, folder)
-    check_large_jpeg(page, folder)
+    p3_profile = check_large_jpeg(page, folder)
+    check_wide_jpeg(page, folder, 1, p3_profile)
+    check_wide_jpeg(page, folder, 2, adobe_profile)
 
 
 def main():

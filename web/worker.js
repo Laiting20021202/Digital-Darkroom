@@ -1,7 +1,7 @@
 // The dedicated worker owns all linear pixels. Only display pixels and finished
 // files cross to the UI. A separate, short-lived worker frees the export heap.
 import init from './engine.js'
-import {decodeRawFile, readBytes, readFailure, createEncoder} from './codec.js'
+import {decodeRawFile, decodeWideJpeg, readBytes, readFailure, createEncoder} from './codec.js'
 
 const ready = init()
 let M, source
@@ -69,6 +69,10 @@ async function decode(file,name,edge,recover) {
     return {...photo,format,raw:true,recover}
   }
   const warning=rawHint?'收到的是 '+format+'，已按一般相片匯入。如要顯影 RAW，請從「檔案」選取未修改的原始檔。':''
+  if(format==='JPEG') {
+    const wide=await decodeWideJpeg(M,file,header,edge)
+    if(wide)return {...wide,format,raw:false,warning}
+  }
   let image
   try {
     const type=mime[format]

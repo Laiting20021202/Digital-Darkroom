@@ -2,6 +2,14 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.23.4 · 2027-01-02 · 廣色域 JPEG、輸出與記憶體
+
+- 測試者在 Ubuntu 的 Chrome 147、WebKit 27.2 離線匯入 sRGB、Display P3 和 Adobe RGB (1998) 各 30 色 JPEG，不調整，分別輸出三種 JPEG 色域、品質 100。以解碼後的輸入作基準。相同色域往返的色塊中心 RGB 最大通道差均為 0。換色域時，在目的色域內的樣本與 LittleCMS 相對色度結果最大差 1 階。這些是暗房自身的往返測試。
+- 超出目的色域時，壓縮與裁切的結果不同。Adobe RGB 綠色樣本轉 sRGB，暗房為 (0, 238, 127)，LittleCMS 相對色度為 (0, 255, 0)。日後應量測感知色相差與明度差，並用植被、服飾等照片盲評。
+- 在兩款瀏覽器分別測試 JPEG → 同色域 16 位元 TIFF。12,288 格 P3 邊界色中，誤差超過 3/255 的從修正前 83 格降到 0 格，最大差從 6.59/255 降為 0。Adobe RGB 另 12,288 格最大差 0.133/255 以內。EXIF 八種方向、分段 ICC、漸進式輸入、損壞檔後重選皆通過。
+- 9504 × 6336 的 P3 和 Adobe RGB 合成 JPEG 各自離線匯出對應色域、品質 100。兩端同一組輸出位元相同，細紋相關係數至少 0.9995。瀏覽器程序樹的 PSS 取樣峰值分別約為 Chrome 750／744 MiB、WebKit 719／654 MiB。這包含瀏覽器本身，並非實體 iPad 或照片引擎單獨用量。
+- 預覽仍為 sRGB。未涵蓋任意 ICC、廣色域 HEIF 或裝置的螢幕校色。未取得 Lightroom 相同原檔的可下載成品。
+
 ## 0.23.3 · 2027-01-02 · 實際操作對照、原圖倍率與相鄰色帶
 
 - 實際開啟 [Lightroom 網頁版](https://lightroom.adobe.com/) 和 0.23.2 網頁版，使用同一張合成島嶼格紋 JPEG，紋理 +12、清晰度 0、去朦朧 +75、暈映 0。兩者島嶼都變深，暗房的天空也明顯變暗，灰階格紋觀感仍有差異。Lightroom 要登入才能下載，僅做預覽觀察。未取得同圖成品，不報品牌間色差或勝負。私人照片沒有送往 Adobe。
