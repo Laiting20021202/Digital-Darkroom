@@ -1,20 +1,61 @@
+export const rawLimit=256*1024*1024
+const lowMemory='解碼 RAW 的記憶體不足，請關閉其他分頁或改用桌面版'
+export function readFailure() {
+  return Object.assign(new Error('無法讀取完整檔案。請在「檔案」中先從 iCloud 下載原檔至「我的 iPad」，再重新選取。'),{code:'READ_FAILED'})
+}
+export async function readBytes(file,start,end) {
+  try {
+    const buf=await file.slice(start,end).arrayBuffer()
+    if(buf.byteLength===end-start)return new Uint8Array(buf)
+  }catch(e){
+    if(e instanceof RangeError)throw new Error(lowMemory)
+  }
+  throw readFailure()
+}
+function rawBuffer(M,size,maxEdge) {
+  if (!size) throw new Error('RAW 檔案為空，請重新下載原檔')
+  if (size>rawLimit) throw new Error('RAW 超過網頁版 256 MiB 上限，請改用桌面版')
+  if (!Number.isInteger(maxEdge) || maxEdge<0 || maxEdge>4096) throw new Error('預覽尺寸無效')
+  const ptr=M._malloc(size)
+  if (!ptr) throw new Error(lowMemory)
+  return ptr
+}
+function unpack(M,ptr,size,maxEdge,recover) {
+  const photo=M._dd_web_raw(ptr,size,maxEdge,+recover)
+  const {rawInfo,rawError}=M
+  M.rawInfo=M.rawError=null
+  if (photo) return {photo,...rawInfo}
+  if (/memory|mempool|too big|bad_alloc/i.test(rawError)) throw new Error(lowMemory)
+  if (/unexpected EOF|input\/output error|不完整/i.test(rawError))
+    throw new Error('無法讀取 RAW 資料，請確認原檔已完整下載且沒有損壞。')
+  if (/unsupported|not implemented|不支援|Bayer/i.test(rawError))
+    throw new Error('目前無法解碼此 RAW 的相機或壓縮格式。請確認是原檔，或改用標準 Bayer RAW、三色整數 Linear DNG。')
+  throw new Error(rawError || '無法開啟這張 RAW')
+}
+
 // The caller owns photo and releases it with _dd_release_photo. Max edge 0
 // keeps the sensor mosaic for tiled export instead of allocating full RGB.
-export function decodeRaw(M, bytes, maxEdge = 0, recover = true) {
-  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  if (!data.length || data.length > 256 * 1024 * 1024) throw new Error('RAW 檔案為空或超過 256 MiB')
-  if (!Number.isInteger(maxEdge) || maxEdge < 0 || maxEdge > 4096) throw new Error('預覽尺寸無效')
-  const ptr = M._malloc(data.length)
-  if (!ptr) throw new Error('解碼 RAW 所需記憶體不足')
+export function decodeRaw(M,bytes,maxEdge=0,recover=true) {
+  const data=bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  const ptr=rawBuffer(M,data.length,maxEdge)
   try {
     M.HEAPU8.set(data,ptr)
-    const photo = M._dd_web_raw(ptr,data.length,maxEdge,+recover)
-    if (!photo) throw new Error(M.rawError || '無法開啟這張 RAW')
-    return {photo,...M.rawInfo}
-  } finally {
-    M._free(ptr)
-    M.rawInfo = M.rawError = null
-  }
+    return unpack(M,ptr,data.length,maxEdge,recover)
+  } finally { M._free(ptr) }
+}
+
+// Do not retain a second whole-file ArrayBuffer alongside LibRaw's Wasm input.
+export async function decodeRawFile(M,file,header,maxEdge=0,recover=true) {
+  const ptr=rawBuffer(M,file.size,maxEdge)
+  try {
+    M.HEAPU8.set(header,ptr)
+    const step=4*1024*1024
+    for(let pos=header.length;pos<file.size;pos+=step) {
+      const chunk=await readBytes(file,pos,Math.min(file.size,pos+step))
+      M.HEAPU8.set(chunk,ptr+pos)
+    }
+    return unpack(M,ptr,file.size,maxEdge,recover)
+  } finally { M._free(ptr) }
 }
 
 // One uncompressed, interleaved TIFF strip. The RGB rows can be appended

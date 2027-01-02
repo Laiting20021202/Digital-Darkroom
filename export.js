@@ -130,7 +130,7 @@ export function setupExport({original,notify,runExport}) {
         if (!file) throw new Error('找不到本機原始檔')
         const copy=options.format==='original'
         const out=copy ? {blob:file} :
-          await runExport({file,key:id,recipe,...options},progress,signal)
+          await runExport({file,key:id,name,recipe,...options},progress,signal)
         if (signal.aborted) return
         present(out.blob,names[next],out.width,out.height)
         total+=out.blob.size
