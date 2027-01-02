@@ -149,6 +149,9 @@ struct View {
         cairo_save(cr);
         cairo_translate(cr,left,top);
         cairo_scale(cr,width/after.width,height/after.height);
+        // Rasterize the photo bounds and split clip on whole device pixels.
+        // The image filter still samples the original fractional transform.
+        cairo_set_antialias(cr,CAIRO_ANTIALIAS_NONE);
         after.paint(cr,zoom);
         if (compare) {
             cairo_rectangle(cr,0,0,split*after.width,after.height);

@@ -55,7 +55,6 @@ void refresh_favorites() {
         bool saved=is_favorite(int(i)+3);
         auto* star=GTK_TOGGLE_BUTTON(film_stars[i]);
         gtk_toggle_button_set_active(star,saved);
-        gtk_button_set_label(GTK_BUTTON(star),saved?"★":"☆");
     }
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(profile_fav),is_favorite(int(photo.edits.look)));
     syncing_films=false;
@@ -97,8 +96,11 @@ void build_film_grid(GtkWidget* parent) {
     }
     for(int k=0;k<5;++k) {
         auto* section=film_sections[k]=box(parent,4,true);
-        auto* title=label(section,film_groups[k],"film-series");
-        gtk_label_set_xalign(GTK_LABEL(title),.5);
+        auto* series=box(section,10);
+        gtk_widget_add_css_class(series,"film-series");
+        label(series,film_groups[k],nullptr);
+        auto* line=add(series,gtk_separator_new(GTK_ORIENTATION_HORIZONTAL),nullptr,true);
+        gtk_widget_set_valign(line,GTK_ALIGN_CENTER);
         auto* grid=GTK_GRID(add(section,gtk_grid_new()));
         gtk_grid_set_column_homogeneous(grid,TRUE);
         // Preserve the two-column size when only one favorite remains.
@@ -113,11 +115,11 @@ void build_film_grid(GtkWidget* parent) {
             if(i) gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(card),GTK_TOGGLE_BUTTON(film_cards[0]));
             gtk_widget_add_css_class(card,"film-tile");
             gtk_overlay_set_child(GTK_OVERLAY(tile),card);
-            auto* group=box(nullptr,5,true);
+            auto* group=box(nullptr,4,true);
             gtk_button_set_child(GTK_BUTTON(card),group);
             auto* frame=add(group,gtk_overlay_new());
             auto* art=gtk_drawing_area_new();
-            gtk_widget_set_size_request(art,100,168);
+            gtk_widget_set_size_request(art,100,146);
             gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(art),FilmArt::draw,GINT_TO_POINTER(i),nullptr);
             gtk_overlay_set_child(GTK_OVERLAY(frame),art);
             auto* check=gtk_image_new_from_icon_name("object-select-symbolic");
@@ -131,7 +133,8 @@ void build_film_grid(GtkWidget* parent) {
             g_signal_connect(card,"toggled",G_CALLBACK(+[](GtkToggleButton* b,Editor* e) {
                 if(gtk_toggle_button_get_active(b)) e->choose_profile(choice(b));
             }),this);
-            auto* star=film_stars[i]=gtk_toggle_button_new_with_label("☆");
+            auto* star=film_stars[i]=gtk_toggle_button_new();
+            gtk_button_set_icon_name(GTK_BUTTON(star),"non-starred-symbolic");
             gtk_widget_add_css_class(star,"film-star");
             gtk_widget_set_halign(star,GTK_ALIGN_END);gtk_widget_set_valign(star,GTK_ALIGN_START);
             gtk_overlay_add_overlay(GTK_OVERLAY(tile),star);
@@ -139,7 +142,9 @@ void build_film_grid(GtkWidget* parent) {
             gtk_accessible_update_property(GTK_ACCESSIBLE(star),GTK_ACCESSIBLE_PROPERTY_LABEL,tip.c_str(),-1);
             g_object_set_data(G_OBJECT(star),"choice",GINT_TO_POINTER(3+i));
             g_signal_connect(star,"toggled",G_CALLBACK(+[](GtkToggleButton* b,Editor* e) {
-                e->set_favorite(choice(b),gtk_toggle_button_get_active(b));
+                bool active=gtk_toggle_button_get_active(b);
+                gtk_button_set_icon_name(GTK_BUTTON(b),active?"starred-symbolic":"non-starred-symbolic");
+                e->set_favorite(choice(b),active);
             }),this);
         }
     }

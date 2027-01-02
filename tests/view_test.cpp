@@ -41,6 +41,47 @@ int main() {
         cairo_destroy(cr);
         cairo_surface_destroy(surface);
     }
+    // Fractional FIT edges must cover complete device pixels, including
+    // both sides of the comparison clip, without sampling the canvas color.
+    for(int density:{1,2}) for(int turns:{0,1}) for(bool compare:{false,true}) {
+        constexpr int w=133,h=119;
+        Session s;
+        s.original={127,83,std::vector<float>(127*83*3,.23f)};
+        s.edits.geometry.turns=turns;
+        s.edits.exposure=1;
+        View v;
+        v.compare=compare;
+        v.split=.41;
+        auto paint=[&](double background) {
+            std::vector<uint32_t> pixels(w*h*density*density);
+            auto* surface=cairo_image_surface_create_for_data(reinterpret_cast<unsigned char*>(pixels.data()),
+                CAIRO_FORMAT_RGB24,w*density,h*density,4*w*density);
+            cairo_surface_set_device_scale(surface,density,density);
+            auto* cr=cairo_create(surface);
+            cairo_set_source_rgb(cr,background,background,background);
+            cairo_paint(cr);
+            v.draw(cr,w,h,s,nullptr,density);
+            cairo_surface_flush(surface);
+            cairo_destroy(cr);
+            cairo_surface_destroy(surface);
+            return pixels;
+        };
+        auto dark=paint(0),light=paint(1);
+        double divider=v.left+v.width*v.split;
+        for(int y=0;y<h*density;++y) for(int x=0;x<w*density;++x) {
+            double u=(x+.5)/density,z=(y+.5)/density;
+            bool inside=u>=v.left && u<v.left+v.width && z>=v.top && z<v.top+v.height;
+            int i=y*w*density+x;
+            if(inside && dark[i]!=light[i]) return 10;
+            if(compare && std::abs(u-divider)<14) continue; // split handle and line
+            if(!inside) {
+                if((dark[i]&0xffffffu)!=0 || (light[i]&0xffffffu)!=0xffffffu) return 11;
+            } else {
+                const auto& frame=compare && u<divider?v.before:v.after;
+                if((dark[i]&0xffffffu)!=frame.pixels.front()) return 12;
+            }
+        }
+    }
     // A stale request must never be consumed after a newer edit or ROI.
     {
         dd::Image src{320,240,std::vector<float>(320*240*3,.24f)};

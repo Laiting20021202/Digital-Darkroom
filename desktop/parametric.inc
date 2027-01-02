@@ -27,7 +27,7 @@ GtkWidget* curves_page() {
         cairo_set_source_rgba(c,1,1,1,.18);
         for(float x:e.splits) {cairo_move_to(c,x*.01*w,0);cairo_line_to(c,x*.01*w,h);}
         cairo_move_to(c,0,h); cairo_line_to(c,w,0); cairo_stroke(c);
-        cairo_set_source_rgb(c,.65,.94,.85);
+        cairo_set_source_rgb(c,.88,.90,.94);
         for(int i=0;i<=w;++i) cairo_line_to(c,i,h*(1-dd::sample_parametric(e,float(i)/w)));
         cairo_stroke(c);
     },this,nullptr);

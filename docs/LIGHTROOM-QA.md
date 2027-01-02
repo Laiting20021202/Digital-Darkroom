@@ -2,6 +2,16 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.21.0 · 2027-01-02 · Ubuntu 預覽版
+
+Ubuntu 兩個 Release 建置目錄分別通過 15/15，執行檔一致。使用者目錄與 DEB 內執行檔的 SHA-256 相符。Xvfb/Cairo 關閉 GLX，在 1360×860 以同張 Sony RAW、暖調人像 400 及 Adobe RGB，切換深淺主題與頁面後，958×640 主圖連同邊緣逐像素相同。Openbox 以滑鼠切入 1480×980 全螢幕再返回。另以 1×／2×、橫直兩向與分隔比較開關覆蓋八種邊界條件。
+
+測試者在 850×520 發現 Adobe RGB 被截字，並在 Openbox 重現色域下拉選單收合後無法點外側關閉匯出面板。縮短底欄留白，改為直接選色域及固定關閉按鈕。早期候選 ec531d6e 測得觸控間距下確認及取消均為 44×44，輸入曝光 2.17 再取消回 1.44 後，448×300 主圖無差異。側欄首列兩張名稱完整。未驗實體多點觸控或螢幕鍵盤。
+
+獨立測試者經 GTK 儲存對話框輸出兩份 Sony 全尺寸 JPEG，外部讀檔確認 sRGB 與 Adobe RGB (1998) compatible。另以引擎測試同一張 6024×4024 RAW，顯影 11、Velvia 50、總量 100、曝光 +1.44，分別輸出 JPEG 品質 100 和 TIFF 16。在 12,642 點中取 12,561 個共同色域樣本，比較讀回的 ΔE00 平均值，sRGB 和 Adobe RGB 的 JPEG 為 0.616、0.805，TIFF 為 0.00121、0.00134。此為同一引擎的色彩編碼與回讀檢查，未與商業軟體或實體底片比色。
+
+最終候選 1164006e 在 850×520、Openbox 由測試者純滑鼠複驗通過。色域重選、換色域、點外側關閉、尺寸下拉後點「關閉」、返回編輯再匯出均成功。Pillow／Little CMS 確認兩份 JPEG 分別為 6024×4024 Adobe RGB（1998）相容及長邊限制後的 2048×1368 sRGB，綠原色不同。1360×860 下三 RAW、三 JPEG、三 PNG 共 320 次切換，峰值 324.12 MiB，最後十輪回同一張的 RSS 為 238.38–238.43 MiB，九個來源雜湊相符。未驗 Wayland、校色螢幕及 iPad。
+
 ## 0.20.0 · 2027-01-02 · Ubuntu 預覽版
 
 Ubuntu Release 雙建置目錄測試各 15/15 通過，執行檔一致。DEB 與使用者目錄內安裝的程式 SHA-256 相同，執行版本 0.20.0。測試者用 850×520 和 1360×860 純指標驗收 5e1cf2f8。深淺色切換、重開後保留外觀與底片總量 160、白平衡取消、數值取消、相簿 1 和 2 自動命名通過。前一候選驗證拖到底欄取消新筆畫與繼續畫下一筆。切換主題前後主圖取樣區無像素差。另在隔離 Xvfb/Openbox 點按全螢幕，1360×860 → 1480×980 → 1360×860。

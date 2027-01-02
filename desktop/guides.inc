@@ -44,7 +44,7 @@ void draw_guides(cairo_t* cr) {
         if(!std::isfinite(x+y+u+v)) return;
         cairo_move_to(cr,x,y); cairo_line_to(cr,u,v);
         cairo_set_line_width(cr,3); cairo_set_source_rgba(cr,0,0,0,.7); cairo_stroke_preserve(cr);
-        cairo_set_line_width(cr,1.5); cairo_set_source_rgb(cr,.36,1,.9); cairo_stroke(cr);
+        cairo_set_line_width(cr,1.5); cairo_set_source_rgb(cr,.72,.82,1); cairo_stroke(cr);
         cairo_arc(cr,x,y,3,0,2*G_PI); cairo_fill(cr);
         cairo_arc(cr,u,v,3,0,2*G_PI); cairo_fill(cr);
     };

@@ -2,12 +2,15 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string>
 
+#include <jpeglib.h>
 #include <lcms2.h>
 #include <tiffio.h>
 
@@ -33,10 +36,7 @@ static std::string read(const fs::path& path) {
 }
 
 
-static void check_profile(TIFF* tiff, dd::Space space, bool hdr) {
-    std::uint32_t length = 0;
-    void* bytes = nullptr;
-    check(TIFFGetField(tiff, TIFFTAG_ICCPROFILE, &length, &bytes) && length && bytes, "missing ICC");
+static void check_profile(const void* bytes, unsigned length, dd::Space space, bool hdr) {
     std::unique_ptr<void, decltype(&cmsCloseProfile)> profile(cmsOpenProfileFromMem(bytes, length), cmsCloseProfile);
     check(profile && cmsGetColorSpace(profile.get()) == cmsSigRgbData, "RGB ICC");
     auto* red = static_cast<cmsCIEXYZ*>(cmsReadTag(profile.get(), cmsSigRedColorantTag));
@@ -46,6 +46,80 @@ static void check_profile(TIFF* tiff, dd::Space space, bool hdr) {
     check(red && std::abs(red->X - red_x) < .001, "incorrect ICC primaries");
     const double mid = hdr ? .5 : space == dd::Space::adobe ? std::pow(.5, 563./256) : .214041;
     check(trc && std::abs(cmsEvalToneCurveFloat(trc, .5f) - mid) < .0001, "incorrect ICC transfer");
+}
+
+static void check_profile(TIFF* tiff, dd::Space space, bool hdr) {
+    std::uint32_t length = 0;
+    void* bytes = nullptr;
+    check(TIFFGetField(tiff, TIFFTAG_ICCPROFILE, &length, &bytes) && length && bytes, "missing ICC");
+    check_profile(bytes,length,space,hdr);
+}
+
+// Read the stored samples without color management, then reopen through the
+// app. A mislabeled file or two mutually cancelling conversion bugs must fail.
+static void check_film_exports(const fs::path& dir) {
+    using namespace dd;
+    using RGB=std::array<float,3>;
+    const RGB patches[]{{.18f,.42f,.20f},{.46f,.23f,.14f},{.18f,.18f,.18f},{-.03f,.45f,.20f}};
+    Image input{64,16,{}};
+    for(int y=0;y<input.height;++y)
+        for(auto& patch:patches) for(int x=0;x<16;++x)
+            input.rgb.insert(input.rgb.end(),patch.begin(),patch.end());
+    Edits e;
+    e.process=11; e.look=Look::velvia50;
+    std::array<float,64*3> source{};
+    render_float_row(input,e,0,source.data(),false);
+    check(source[3*56]<0,"test requires an Adobe RGB green outside sRGB");
+    for(auto space:{Space::srgb,Space::adobe}) for(auto format:{Format::jpeg,Format::tiff16}) {
+        bool jpeg=format==Format::jpeg,adobe=space==Space::adobe;
+        auto path=dir/("film-"+std::to_string(int(space))+(jpeg?".jpg":".tif"));
+        export_image(input,e,path,{.format=format,.space=space,.quality=100});
+        std::array<std::uint16_t,64*3> samples{};
+        if(jpeg) {
+            std::unique_ptr<FILE,decltype(&std::fclose)> file(std::fopen(path.c_str(),"rb"),std::fclose);
+            check(bool(file),"open film JPEG");
+            jpeg_decompress_struct c{};
+            jpeg_error_mgr error{};
+            c.err=jpeg_std_error(&error);
+            jpeg_create_decompress(&c);
+            jpeg_stdio_src(&c,file.get());
+            jpeg_save_markers(&c,JPEG_APP0+2,65535);
+            jpeg_read_header(&c,TRUE);
+            JOCTET* icc=nullptr;
+            unsigned length=0;
+            check(jpeg_read_icc_profile(&c,&icc,&length),"JPEG ICC APP2");
+            check_profile(icc,length,space,false);
+            std::free(icc);
+            c.out_color_space=JCS_RGB;
+            jpeg_start_decompress(&c);
+            check(c.output_width==64 && c.output_height==16 && c.data_precision==8,"film JPEG dimensions");
+            std::array<JSAMPLE,64*3> row{};
+            JSAMPROW data=row.data();
+            check(jpeg_read_scanlines(&c,&data,1)==1,"film JPEG scanline");
+            jpeg_destroy_decompress(&c);
+            for(size_t i=0;i<row.size();++i) samples[i]=257*row[i];
+        } else {
+            std::unique_ptr<TIFF,decltype(&TIFFClose)> tif(TIFFOpen(path.c_str(),"r"),TIFFClose);
+            check(tif && TIFFScanlineSize(tif.get())==sizeof(samples),"film TIFF16 scanline");
+            check_profile(tif.get(),space,false);
+            check(TIFFReadScanline(tif.get(),samples.data(),0)==1,"film TIFF16 readback");
+        }
+        auto reopened=load_image(path);
+        check(reopened.width==64 && reopened.height==16,"reopened film dimensions");
+        for(int x:{8,24,40,56}) {
+            if(x==56 && !adobe) continue; // outside the smaller destination
+            int i=3*x;
+            auto r=source[i],g=source[i+1],b=source[i+2];
+            // D65 linear sRGB -> Adobe RGB (1998), independent of LittleCMS.
+            RGB linear=adobe?RGB{.7151256f*r+.2848744f*g,g,.04116195f*g+.95883805f*b}:RGB{r,g,b};
+            for(int k=0;k<3;++k) {
+                double v=linear[k];
+                double code=adobe?std::pow(v,256./563):v<.0031308?12.92*v:1.055*std::pow(v,1./2.4)-.055;
+                check(std::abs(code-samples[i+k]/65535.)<(jpeg?.012:.0002),"film pixel encoding");
+                check(std::abs(reopened.rgb[i+k]-source[i+k])<(jpeg?.022:.0002),"film ICC round trip");
+            }
+        }
+    }
 }
 
 static void check_exports(const fs::path& dir, const dd::Image& input) {
@@ -208,6 +282,7 @@ int main() {
             input.rgb.insert(input.rgb.end(), {x < 16 ? 0.08f : 0.73f, 0.21f, 0.14f});
 
     check_exports(dir, input);
+    check_film_exports(dir);
     check_wide(dir);
     dd::export_image(input, {}, jpeg, dd::Format::jpeg);
     const auto data = read(jpeg);

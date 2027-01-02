@@ -5,7 +5,36 @@
 
 struct ExportPanel {
     DisplayProfile monitor;
-    GtkWidget *menu{}, *space{}, *quality{}, *limit{}, *compress{}, *icc_name{};
+    using SpaceButtons=std::array<GtkWidget*,3>;
+    static constexpr const char* spaces[]={"sRGB","Display P3","Adobe RGB (1998)"};
+    SpaceButtons output_buttons{},color_buttons{};
+    guint space=0;
+    std::function<void()> space_changed;
+    const char* space_name(bool compact=false) const {
+        return compact && space==guint(dd::Space::adobe)?"Adobe RGB":spaces[space];
+    }
+    void select_space(guint n) {
+        if(n==space || n>=std::size(spaces)) return;
+        space=n;
+        for(auto* b:{output_buttons[n],color_buttons[n]})
+            if(b) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(b),TRUE);
+        if(space_changed) space_changed();
+    }
+    void space_controls(GtkWidget* parent,SpaceButtons& buttons) {
+        auto* options=segments(parent);
+        auto changed=G_CALLBACK(+[](GtkToggleButton* b,ExportPanel* p) {
+            if(gtk_toggle_button_get_active(b)) p->select_space(choice(b));
+        });
+        for(guint i=0;i<buttons.size();++i) {
+            auto* title=i==guint(dd::Space::adobe)?"Adobe RGB":spaces[i];
+            auto* b=buttons[i]=selector(options,title,buttons[0],i,changed,this);
+            gtk_widget_set_size_request(b,-1,36);
+            gtk_widget_set_tooltip_text(b,spaces[i]);
+            gtk_accessible_update_property(GTK_ACCESSIBLE(b),GTK_ACCESSIBLE_PROPERTY_LABEL,spaces[i],-1);
+        }
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(buttons[space]),TRUE);
+    }
+    GtkWidget *menu{}, *close_sheet{}, *quality{}, *limit{}, *compress{}, *icc_name{};
     std::function<void(dd::Format)> choose;
     std::function<void()> load_display, reset_display;
 
@@ -53,7 +82,7 @@ struct ExportPanel {
         for(auto* w:{quality,limit,scale,offset_x,offset_y,opacity}) gtk_spin_button_update(GTK_SPIN_BUTTON(w));
         dd::ExportOptions options;
         options.format=f;
-        options.space=dd::Space(selected(space));
+        options.space=dd::Space(space);
         options.quality=value(quality);
         options.max_edge=value(limit);
         options.compress=checked(compress);
@@ -176,9 +205,16 @@ struct ExportPanel {
         menu=parent;
         auto* pop=gtk_popover_new();
         auto* sheet=box(nullptr,5,true);
+        auto* top=box(sheet,6);
+        gtk_widget_set_margin_start(top,6);
+        label(top,"匯出為","heading",true);
+        close_sheet=button(top,"window-close-symbolic","關閉","關閉匯出選單",G_CALLBACK(+[](GtkButton*,ExportPanel* p){
+            gtk_menu_button_popdown(GTK_MENU_BUTTON(p->menu));
+        }),this,"flat");
+        gtk_widget_set_size_request(close_sheet,-1,38);
         auto* scroll=add(sheet,gtk_scrolled_window_new());
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
-        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll),300);
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll),255);
         gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll),TRUE);
         auto* content=box(nullptr,6,true);
         gtk_widget_set_margin_start(content,6);gtk_widget_set_margin_end(content,6);
@@ -210,14 +246,11 @@ struct ExportPanel {
         gtk_widget_add_controller(scroll,wheel);
         gtk_popover_set_child(GTK_POPOVER(pop),sheet);
         gtk_menu_button_set_popover(GTK_MENU_BUTTON(menu),pop);
-        label(content,"匯出為","heading");
         summary=label(content,"","muted");
         gtk_label_set_wrap(GTK_LABEL(summary),TRUE);
         gtk_label_set_max_width_chars(GTK_LABEL(summary),28);
-        auto* row=box(content,10);
-        label(row,"色彩空間","caption",true);
-        const char* colors[]={"sRGB","Display P3","Adobe RGB 相容",nullptr};
-        space=add(row,gtk_drop_down_new_from_strings(colors),"color-control");
+        label(content,"輸出色彩空間","caption");
+        space_controls(content,output_buttons);
         auto spin=[](GtkWidget* fields,const char* name,int min,int max,int value){
             auto* line=box(fields,10);
             label(line,name,"caption",true);

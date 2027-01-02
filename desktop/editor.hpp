@@ -27,12 +27,40 @@ namespace fs = std::filesystem;
 using namespace std::chrono_literals;
 
 namespace {
+void brand_ink(GtkDrawingArea* area,cairo_t* cr) {
+    auto* root=gtk_widget_get_root(GTK_WIDGET(area));
+    if(root && gtk_widget_has_css_class(GTK_WIDGET(root),"light")) cairo_set_source_rgb(cr,.09,.09,.10);
+    else cairo_set_source_rgb(cr,.96,.96,.95);
+}
+
+void wordmark(GtkDrawingArea* area,cairo_t* cr,int w,int h,gpointer) {
+    // A fixed vector logo keeps the signature intact on machines without the font.
+    static constexpr int16_t path[]={
+        #include "lettering.inc"
+    };
+    const double scale=std::min((w-4)/9000.,(h-4)/1558.);
+    if(scale<=0) return;
+    cairo_translate(cr,(w-9000*scale)/2,(h-1558*scale)/2);
+    cairo_scale(cr,scale,scale);
+    for(auto* p=path;p<std::end(path);) {
+        switch(*p++) {
+            case CAIRO_PATH_MOVE_TO: cairo_move_to(cr,p[0],p[1]); p+=2; break;
+            case CAIRO_PATH_LINE_TO: cairo_line_to(cr,p[0],p[1]); p+=2; break;
+            case CAIRO_PATH_CURVE_TO: cairo_curve_to(cr,p[0],p[1],p[2],p[3],p[4],p[5]); p+=6; break;
+            case CAIRO_PATH_CLOSE_PATH: cairo_close_path(cr); break;
+        }
+    }
+    brand_ink(area,cr);
+    cairo_set_line_join(cr,CAIRO_LINE_JOIN_ROUND);
+    cairo_set_line_width(cr,34);
+    cairo_stroke_preserve(cr);
+    cairo_fill(cr);
+}
+
 void logo(GtkDrawingArea* icon, cairo_t* cr, int w, int h, gpointer) {
     cairo_translate(cr,w*.5,h*.5);
     cairo_scale(cr, std::min(w,h)/32.,std::min(w,h)/32.);
-    auto* root=gtk_widget_get_root(GTK_WIDGET(icon));
-    if(root && gtk_widget_has_css_class(GTK_WIDGET(root),"light")) cairo_set_source_rgb(cr,.05,.44,.36);
-    else cairo_set_source_rgb(cr,.65,.93,.83);
+    brand_ink(icon,cr);
     for(int i=0;i<6;++i) {
         cairo_move_to(cr,-6.7,-13.4);
         cairo_line_to(cr,6.8,-13.4);
@@ -226,8 +254,9 @@ struct Editor {
         static constexpr const char* kinds[]={"RAW","JPEG","PNG","TIFF"};
         auto pixels=std::to_string(size.width)+" × "+std::to_string(size.height);
         full_info=std::string(kinds[int(photo.original.input)])+"    "+pixels+
-                  (photo.edits.hdr?"    ·    HDR → SDR":"    ·    sRGB");
-        text(info,compact_width?pixels:full_info);
+                  (photo.edits.hdr?"   ·   HDR → SDR":"")+"   ·   輸出 "+output.space_name();
+        auto compact=std::to_string(size.width)+"×"+std::to_string(size.height)+" · "+output.space_name(true);
+        text(info,compact_width?compact:full_info);
         gtk_widget_set_tooltip_text(info,full_info.c_str());
     }
 
@@ -733,16 +762,13 @@ struct Editor {
         gtk_widget_add_css_class(bar,"bar");
         gtk_window_handle_set_child(GTK_WINDOW_HANDLE(handle),header_glass(bar));
         gtk_window_set_titlebar(GTK_WINDOW(window),handle);
-        auto* mark=add(bar,gtk_drawing_area_new());
-        gtk_widget_set_size_request(mark,31,31);
-        gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(mark),logo,nullptr,nullptr);
-        auto* brand=label(bar,"數位暗房","brand");
+        brand=add(bar,gtk_drawing_area_new());
+        gtk_widget_set_size_request(brand,184,36);
+        gtk_widget_set_margin_start(brand,6);
+        gtk_widget_set_margin_end(brand,12);
+        gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(brand),wordmark,nullptr,nullptr);
         gtk_widget_set_tooltip_text(brand,"Digital Darkroom " DD_VERSION);
-        gtk_widget_set_margin_end(brand,4);
-        g_signal_connect(window,"notify::default-width",G_CALLBACK(+[](GtkWindow* w,GParamSpec*,GtkWidget* b){
-            int width; int height; gtk_window_get_default_size(w,&width,&height);
-            gtk_widget_set_visible(b,width>950);
-        }),brand);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(brand),GTK_ACCESSIBLE_PROPERTY_LABEL,"Digital Darkroom",-1);
         open=button(bar,"document-open-symbolic","開啟相片","開啟相片  Ctrl+O",
                     G_CALLBACK(+[](GtkButton*,Editor* e){e->choose();}),this);
         catalog=add(bar,gtk_menu_button_new());
@@ -767,7 +793,7 @@ struct Editor {
         export_btn=add(bar,gtk_menu_button_new(),"export");
         auto* line=box(nullptr,8);
         add(line,gtk_image_new_from_icon_name("document-save-symbolic"));
-        label(line,"匯出為",nullptr);
+        export_title=label(line,"匯出為",nullptr);
         add(line,gtk_image_new_from_icon_name("pan-down-symbolic"));
         gtk_menu_button_set_child(GTK_MENU_BUTTON(export_btn),line);
         gtk_widget_set_tooltip_text(export_btn,"匯出為  Shift+E");
@@ -1118,9 +1144,13 @@ struct Editor {
         child(light,"曲線",1);
         auto* colors=box(nullptr,0,true);
         gtk_stack_add_named(GTK_STACK(pages),colors,"color");
+        output_space_controls(group(colors));
         auto* col=group(colors);
         auto* choices=box(col,6);
-        child(choices,"混合",2); child(choices,"分級",3);
+        gtk_box_set_homogeneous(GTK_BOX(choices),TRUE);
+        gtk_widget_add_css_class(choices,"color-actions");
+        gtk_widget_set_margin_bottom(choices,5);
+        child(choices,"顏色混合",2); child(choices,"顏色分級",3);
         button(choices,nullptr,"黑白","轉換為黑白或恢復彩色",G_CALLBACK(+[](GtkButton*,Editor* e){
             auto t=e->photo.edits; t.monochrome=!t.monochrome; e->edit(t);
         }),this,"compact");

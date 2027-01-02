@@ -1,6 +1,6 @@
 # 開發紀錄與跨機交接
 
-更新於 2027-01-02。基準版本為 0.20.0，主分支為 `main`。先在 Ubuntu 實用驗收，得到使用者確認之後，才以 Mac 建立 iPad 版本。優先讓兩個平台共用演算法與驗收樣本。
+更新於 2027-01-02。基準版本為 0.21.0，主分支為 `main`。先在 Ubuntu 實用驗收，得到使用者確認之後，才以 Mac 建立 iPad 版本。優先讓兩個平台共用演算法與驗收樣本。
 
 ## 接手時先做的事
 
@@ -41,6 +41,12 @@ ctest --test-dir build-core --output-on-failure
 | [tests](../tests) | RAW、色彩與預覽、編解碼、編輯儲存及原像素顯示測試 |
 
 0.2.0 的相片在記憶體中佔用約 12 bytes/像素，另有解碼器、快取與畫布開銷。逐列輸出只控制輸出暫存，沒有解決整張 RAW 解碼與完整浮點影像所需的記憶體。大檔及不同 RAM 壓力的量測仍是下一個技術關卡。
+
+## 0.21.0 · 2027-01-02 · Ubuntu 預覽版
+
+接續 3cd2946。原有輸出器會轉換色彩和嵌入 ICC，編輯區卻固定顯示 sRGB。現在「顏色」和「匯出為」的三段切換共用 ExportPanel::select_space，底欄標示輸出設定。偏好寫入使用者資料目錄的 output-space。缺檔或不認得的值退回 sRGB，無須升級舊配方。單張、批次共用 ExportOptions。原始檔複本和顯示器 ICC 仍各自獨立。測試直接讀 JPEG APP2、TIFF ICC、原色及曲線，另用獨立矩陣驗證實際像素，包括超過 sRGB 的綠色。
+
+外觀保留 light-theme，另以 touch-gap 記住觸控間距。標題列反光以明度為主。草寫字標只保存「Digital Darkroom」的向量輪廓，字形源自 Brian J. Bonislawsky（Astigmatic）的 [Parisienne](https://github.com/google/fonts/tree/main/ofl/parisienne)，原字型採 SIL OFL 1.1。內文優先使用 Lato 和 Noto Sans CJK TC，可回退到系統字體。相片外框及分隔比較遮罩對齊裝置像素，保留原有的浮點取景與影像採樣。未改動顯影流程或 iPad 專案。
 
 ## 0.20.0 · 2027-01-02 · Ubuntu 預覽版
 

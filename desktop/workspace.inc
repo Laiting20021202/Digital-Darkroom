@@ -253,7 +253,9 @@ void shortcut_menu(GtkWidget* bar) {
         gtk_menu_button_popdown(GTK_MENU_BUTTON(e->workspace_options));
         e->apply_previous(true);
     }),this);
-    auto* left=add(col,gtk_check_button_new_with_label("左手編輯"));
+    auto* controls=row(col);
+    auto* left=add(controls,gtk_check_button_new_with_label("左手編輯"));
+    touch_options(controls);
     g_signal_connect(left,"toggled",G_CALLBACK(+[](GtkCheckButton* w,Editor* e){
         gtk_box_reorder_child_after(GTK_BOX(e->workspace),e->scroll,
             gtk_check_button_get_active(w)?nullptr:e->photo_column);

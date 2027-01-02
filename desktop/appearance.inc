@@ -2,21 +2,60 @@
 // Only the UI surface receives it, never the image or its color transform.
 GtkWidget *reflection{}, *day_mode{}, *night_mode{}, *cancel_stroke{};
 bool daylight=false;
-static fs::path appearance_path() {
-    return fs::path(g_get_user_data_dir())/"digital-darkroom"/"light-theme";
+static fs::path preference(const char* name) {
+    return fs::path(g_get_user_data_dir())/"digital-darkroom"/name;
+}
+static fs::path appearance_path() {return preference("light-theme");}
+void remember(const fs::path& path,const char* value) {
+    std::error_code ec;
+    if(value) {
+        if(!g_mkdir_with_parents(path.parent_path().c_str(),0700) && g_file_set_contents(path.c_str(),value,-1,nullptr)) return;
+    } else if(fs::remove(path,ec) || !ec) return;
+    notify("無法儲存偏好設定",true);
 }
 void apply_theme(bool light,bool save=true) {
     daylight=light;
     if(light) gtk_widget_add_css_class(window,"light");
     else gtk_widget_remove_css_class(window,"light");
+    if(brand) gtk_widget_queue_draw(brand);
     g_object_set(gtk_settings_get_default(),"gtk-application-prefer-dark-theme",!light,nullptr);
-    if(!save) return;
-    auto path=appearance_path();
+    if(save) remember(appearance_path(),light?"1":nullptr);
+}
+
+GtkWidget* touch_gap{};
+void touch_options(GtkWidget* row) {
+    touch_gap=add(row,gtk_check_button_new_with_label("觸控間距"));
     std::error_code ec;
-    if(light) {
-        if(g_mkdir_with_parents(path.parent_path().c_str(),0700) || !g_file_set_contents(path.c_str(),"1",1,nullptr))
-            notify("無法記住外觀偏好",true);
-    } else if(!fs::remove(path,ec) && ec) notify("無法記住外觀偏好",true);
+    if(fs::is_regular_file(preference("touch-gap"),ec)) {
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(touch_gap),TRUE);
+        gtk_widget_add_css_class(window,"touch-gap");
+    }
+    g_signal_connect(touch_gap,"toggled",G_CALLBACK(+[](GtkCheckButton* w,Editor* e){
+        bool on=gtk_check_button_get_active(w);
+        if(on) gtk_widget_add_css_class(e->window,"touch-gap");
+        else gtk_widget_remove_css_class(e->window,"touch-gap");
+        e->remember(preference("touch-gap"),on?"1":nullptr);
+    }),this);
+}
+
+// One export preference, independent of the photo recipe and display profile.
+static guint saved_space() {
+    std::ifstream file(preference("output-space"));
+    std::string name;
+    if(std::getline(file,name)) for(guint i=1;i<std::size(ExportPanel::spaces);++i)
+        if(name==ExportPanel::spaces[i]) return i;
+    return 0;
+}
+void output_space_controls(GtkWidget* col) {
+    auto* heading=box(col,6);
+    label(heading,"輸出色彩空間","heading",true);
+    label(heading,"JPEG  ·  TIFF","muted");
+    output.space_controls(col,output.color_buttons);
+    output.select_space(saved_space());
+    output.space_changed=[this] {
+        if(photo.original.width) dimensions();
+        remember(preference("output-space"),output.space?output.space_name():nullptr);
+    };
 }
 void appearance_options(GtkWidget* col) {
     auto* line=box(col,8);
@@ -55,7 +94,8 @@ GtkWidget* header_glass(GtkWidget* bar) {
                     r+=(c>>16)&255; g+=(c>>8)&255; b+=c&255;
                 }
                 constexpr double unit=1./(104*255);
-                cairo_pattern_add_color_stop_rgb(grad,i/8.,r*unit,g*unit,b*unit);
+                double gray=(r+2.*g+b)*unit/4;
+                cairo_pattern_add_color_stop_rgb(grad,i/8.,.8*gray+.2*r*unit,.8*gray+.2*g*unit,.8*gray+.2*b*unit);
             }
             cairo_set_source(cr,grad);
             cairo_paint(cr);

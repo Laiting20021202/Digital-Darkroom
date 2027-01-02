@@ -30,6 +30,25 @@ int main() {
     finish();
     require(ui.photo.source==a && ui.film.paths.size()==4,"filmstrip import");
     while(ui.view.dirty) g_main_context_iteration(nullptr,TRUE);
+    const auto original_edits=ui.photo.edits;
+    const auto preview_pixels=ui.view.after.pixels;
+    require(ui.output.settings(dd::Format::jpeg).space==dd::Space::srgb,"sRGB default");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.output.color_buttons[2]),TRUE);
+    require(ui.output.settings(dd::Format::tiff16).space==dd::Space::adobe &&
+            Editor::saved_space()==2 && ui.full_info.find("輸出 Adobe RGB (1998)")!=std::string::npos,
+            "select and persist Adobe RGB");
+    require(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui.output.output_buttons[2])),"color to export");
+    gtk_menu_button_popup(GTK_MENU_BUTTON(ui.export_btn));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.output.output_buttons[1]),TRUE);
+    g_signal_emit_by_name(ui.output.close_sheet,"clicked");
+    require(!gtk_widget_get_visible(GTK_WIDGET(gtk_menu_button_get_popover(GTK_MENU_BUTTON(ui.export_btn)))),
+            "close export from fixed header");
+    require(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui.output.color_buttons[1])) && Editor::saved_space()==1,
+            "sync export choice to color page");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.output.output_buttons[0]),TRUE);
+    require(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui.output.color_buttons[0])) && Editor::saved_space()==0 &&
+            ui.photo.edits==original_edits && ui.view.after.pixels==preview_pixels,
+            "changing output space altered edits or preview");
     ui.picker=1; ui.picked=4;
     ui.sample(-1,-1);
     require(ui.picked==-1,"stale HSL sample outside image");
@@ -63,8 +82,17 @@ int main() {
         }
     };
     require(gtk_widget_is_ancestor(ui.tools,ui.footer),"crop controls cover image");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.output.color_buttons[2]),TRUE);
     resize(850,520);
+    require(std::string(gtk_label_get_text(GTK_LABEL(ui.info))).find("Adobe RGB")!=std::string::npos &&
+            !pango_layout_is_ellipsized(gtk_label_get_layout(GTK_LABEL(ui.info))),"compact color label");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.output.color_buttons[0]),TRUE);
     require(ui.compact_width && ui.compact_height && !gtk_widget_get_visible(ui.chart),"narrow layout");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.touch_gap),TRUE);
+    require(gtk_widget_has_css_class(ui.window,"touch-gap") && fs::exists(Editor::preference("touch-gap")),
+            "larger touch spacing");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.touch_gap),FALSE);
+    require(!fs::exists(Editor::preference("touch-gap")),"restore normal touch spacing");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.histogram_expand),TRUE);
     require(gtk_widget_get_visible(ui.chart),"expand small histogram");
     g_signal_emit_by_name(ui.show_graph,"clicked");

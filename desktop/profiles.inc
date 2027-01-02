@@ -16,12 +16,12 @@ bool transition(const dd::Edits& to) {
 
 void profiles(GtkWidget* parent) {
     profile_page=box(nullptr,0,true);
-    auto* head=box(profile_page,6,true);
+    auto* head=box(profile_page,5,true);
     gtk_widget_add_css_class(head,"film-head");
     gtk_widget_set_margin_start(head,12);gtk_widget_set_margin_end(head,12);
-    gtk_widget_set_margin_top(head,7);gtk_widget_set_margin_bottom(head,4);
+    gtk_widget_set_margin_top(head,8);
     auto* title=box(head,5);
-    label(title,"描述檔","heading",true);
+    label(title,"描述檔","film-title",true);
     profile_reset=button(title,nullptr,"中性","恢復中性描述檔",G_CALLBACK(+[](GtkButton*,Editor* e){
         e->choose_profile(0);
     }),this,"compact");
@@ -34,15 +34,19 @@ void profiles(GtkWidget* parent) {
     g_signal_connect(profile_choice,"notify::selected",G_CALLBACK(+[](GtkDropDown* list,GParamSpec*,Editor* e){
         e->choose_profile(int(gtk_drop_down_get_selected(list)));
     }),this);
-    profile_fav=button(row,nullptr,"★ 最愛","選取或移除最愛描述檔",G_CALLBACK(+[](GtkButton* b,Editor* e){
+    profile_fav=button(row,"non-starred-symbolic","最愛","選取或移除最愛描述檔",G_CALLBACK(+[](GtkButton* b,Editor* e){
         e->set_favorite(int(e->photo.edits.look),gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b)));
     }),this,"compact",true);
+    g_signal_connect(profile_fav,"toggled",G_CALLBACK(+[](GtkToggleButton* b,gpointer) {
+        auto* icon=gtk_widget_get_first_child(gtk_button_get_child(GTK_BUTTON(b)));
+        gtk_image_set_from_icon_name(GTK_IMAGE(icon),gtk_toggle_button_get_active(b)?"starred-symbolic":"non-starred-symbolic");
+    }),nullptr);
     look_amount.build(head,"總量",0,200,1,nullptr,[this](float v){
         auto edits=photo.edits; edits.look_amount=v; edit(edits,901);
     });
     auto* filters=box(head,6);
-    label(filters,"底片","heading",true);
-    const char* groups[]={"全部底片","人像","日常","風景","電影","黑白","★ 最愛",nullptr};
+    label(filters,"底片","film-subtitle",true);
+    const char* groups[]={"全部底片","人像","日常","風景","電影","黑白","最愛",nullptr};
     film_filter=add(filters,gtk_drop_down_new_from_strings(groups),"color-control");
     gtk_accessible_update_property(GTK_ACCESSIBLE(film_filter),GTK_ACCESSIBLE_PROPERTY_LABEL,"底片分類",-1);
     g_signal_connect(film_filter,"notify::selected",G_CALLBACK(+[](GtkDropDown*,GParamSpec*,Editor* e){
@@ -55,7 +59,7 @@ void profiles(GtkWidget* parent) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(profile_scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
     auto* page=box(nullptr,8,true);
     gtk_widget_add_css_class(page,"film-collection");
-    gtk_widget_set_margin_start(page,10);gtk_widget_set_margin_end(page,10);
+    gtk_widget_set_margin_start(page,12);gtk_widget_set_margin_end(page,12);
     gtk_widget_set_margin_bottom(page,12);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(profile_scroll),page);
     build_film_grid(page);
