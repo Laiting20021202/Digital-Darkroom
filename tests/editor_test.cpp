@@ -74,12 +74,15 @@ int main() {
         g_signal_emit_by_name(ui.keys,"key-pressed",k,0,mods,&done);
         return bool(done);
     };
-    auto resize=[&](int w,int h) {
-        gtk_window_set_default_size(GTK_WINDOW(ui.window),w,h);
+    auto settle_layout=[] {
         for(int i=0;i<95;++i) {
             while(g_main_context_iteration(nullptr,FALSE)) {}
             g_usleep(1500);
         }
+    };
+    auto resize=[&](int w,int h) {
+        gtk_window_set_default_size(GTK_WINDOW(ui.window),w,h);
+        settle_layout();
     };
     require(gtk_widget_is_ancestor(ui.tools,ui.footer),"crop controls cover image");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.output.color_buttons[2]),TRUE);
@@ -192,15 +195,31 @@ int main() {
     require(ui.photo.edits==stable,"parametric undo");
     auto settle=[&]{while(ui.view.dirty) g_main_context_iteration(nullptr,TRUE);};
     ui.go(12);
+    // Enter the compact toolbar layout before requesting the test size.
+    // GTK 4.14 otherwise clamps the first resize to the wide toolbar minimum.
+    resize(1000,520);
     resize(850,520); settle();
-    int print_width=gtk_widget_get_width(ui.canvas);
+    GtkAllocation before{},after{};
+    gtk_widget_get_allocation(ui.canvas,&before);
+    int before_w=gtk_widget_get_width(ui.window), before_h=gtk_widget_get_height(ui.window);
     auto unprinted=ui.view.after.pixels;
     require(!gtk_widget_get_visible(ui.print_controls) && !ui.photo.edits.film_print,"print off by default");
     gtk_check_button_set_active(GTK_CHECK_BUTTON(ui.print_toggle),TRUE);
-    resize(850,520); settle();
-    require(gtk_widget_get_mapped(ui.print_controls) && gtk_widget_get_width(ui.canvas)==print_width &&
-            gtk_widget_get_width(ui.print_controls)<=gtk_widget_get_width(ui.profile_scroll) &&
-            gtk_widget_get_height(ui.profile_scroll)>=44,"compact print panel clipped or shifted image");
+    settle_layout(); settle();
+    gtk_widget_get_allocation(ui.canvas,&after);
+    const bool print_fits=gtk_widget_get_mapped(ui.print_controls) &&
+        gtk_widget_get_width(ui.window)==before_w && gtk_widget_get_height(ui.window)==before_h &&
+        gdk_rectangle_equal(&before,&after) &&
+        gtk_widget_get_width(ui.print_controls)<=gtk_widget_get_width(ui.profile_scroll) &&
+        gtk_widget_get_height(ui.profile_scroll)>=44;
+    if(!print_fits) g_printerr("GTK %u.%u.%u print layout: window %dx%d -> %dx%d, mapped %d, "
+                              "canvas (%d,%d %dx%d) -> (%d,%d %dx%d), controls %dx%d, viewport %dx%d\n",
+        gtk_get_major_version(),gtk_get_minor_version(),gtk_get_micro_version(),
+        before_w,before_h,gtk_widget_get_width(ui.window),gtk_widget_get_height(ui.window),gtk_widget_get_mapped(ui.print_controls),
+        before.x,before.y,before.width,before.height,after.x,after.y,after.width,after.height,
+        gtk_widget_get_width(ui.print_controls),gtk_widget_get_height(ui.print_controls),
+        gtk_widget_get_width(ui.profile_scroll),gtk_widget_get_height(ui.profile_scroll));
+    require(print_fits,"compact print panel clipped or shifted image");
     require(ui.view.after.pixels!=unprinted,"print did not change the image");
     gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.print_stock),1);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.print_paper),0);
