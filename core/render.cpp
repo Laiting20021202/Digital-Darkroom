@@ -185,41 +185,65 @@ bool auto_light_color(const Image& im,Edits& e) {
     const camera::Balance balance(im.camera,e);
     Edits wb;
     wb.temperature=e.temperature; wb.tint=e.tint;
+    wb.process=e.process; wb.look=e.look; wb.look_amount=e.look_amount;
     const tone::Basic basic(wb,balance.active);
-    std::vector<float> light,peaks,chroma;
-    int stride=std::max(1,std::max(im.width,im.height)/160);
-    for(int y=0;y<im.height;y+=stride) for(int x=0;x<im.width;x+=stride) {
-        const auto* pixel=im.rgb.data()+3*(y*im.width+x);
+    std::vector<float> light,chroma;
+    auto [width,height]=output_size(im,e.geometry);
+    int stride=std::max(1,std::max(width,height)/160);
+    for(int y=0;y<height;y+=stride) for(int x=0;x<width;x+=stride) {
+        auto [sx,sy]=source_xy(im,e.geometry,x,y);
+        const auto* pixel=im.rgb.data()+3*(std::lround(sy)*im.width+std::lround(sx));
         auto p=balance.apply({pixel[0],pixel[1],pixel[2]});
         auto c=basic.apply(p.data());
         if(!std::isfinite(c.luma()) || c.high()<=0) continue;
         light.push_back(std::max(.00001f,c.luma()));
-        peaks.push_back(c.high());
-        chroma.push_back(tone::unit((c.high()-c.low())/std::max(.02f,c.high())));
+        if(c.luma()>.015f && c.luma()<.92f)
+            chroma.push_back(tone::unit((c.high()-c.low())/c.high()));
     }
     if(light.empty()) return false;
-    auto percentile=[](auto& samples,float fraction) {
-        auto at=samples.begin()+std::lround((samples.size()-1)*fraction);
-        std::nth_element(samples.begin(),at,samples.end());
-        return *at;
+    std::sort(light.begin(),light.end());
+    auto percentile=[](const auto& samples,float fraction) {
+        return samples[std::lround((samples.size()-1)*fraction)];
     };
     auto bounded=[](float v,float limit){return std::round(std::clamp(v,-limit,limit));};
-    float mid=percentile(light,.5f), peak=percentile(peaks,.995f);
-    float ev=.70f*std::log2(.18f/mid);
-    ev=std::min(ev,std::max(0.f,std::log2(1.15f/peak)));
-    e.exposure=std::round(100*std::clamp(ev,-2.f,2.f))*.01f;
+    // A bright channel or a small window should not cap the whole frame at
+    // zero exposure compensation. Use luminance and reserve a highlight rolloff.
+    // Average the middle 30% in stops. A small change of crop in a backlit
+    // frame can otherwise move the median abruptly from subject to sky.
+    const size_t trim=light.size()*35/100;
+    double sum=0;
+    for(size_t i=trim;i<light.size()-trim;++i) sum+=std::log2(light[i]);
+    float mid=std::exp2(sum/(light.size()-2*trim));
+    float upper=percentile(light,.90f), white=percentile(light,.995f);
+    float night=tone::smooth((.12f-upper)/.09f)*tone::smooth((.04f-mid)/.03f);
+    float ev=(mid>.20f?.34f:.82f)*std::log2(.20f/mid);
+    ev=std::min(ev,std::max(.35f,std::log2(1.45f/white)));
+    e.exposure=std::round(100*std::clamp(ev,-1.5f,2.f-night))*.01f;
     float gain=std::exp2(e.exposure);
-    float low=percentile(light,.02f)*gain, dark=percentile(light,.15f)*gain;
-    float high=percentile(light,.90f)*gain, bright=peak*gain;
+    float floor=percentile(light,.005f)*gain, dark=percentile(light,.15f)*gain;
+    float high=upper*gain, bright=white*gain;
     float spread=std::log2(std::max(1.f,high/std::max(.0001f,dark)));
-    e.contrast=bounded((4.5f-spread)*5,24);
-    e.shadows=bounded((.048f-dark)*650,36);
-    e.blacks=bounded((.006f-low)*1150,20);
-    e.highlights=bounded((.72f-high)*48-18*std::max(0.f,bright-1),65);
-    e.whites=bounded((.94f-bright)*35,32);
-    float color=percentile(chroma,.5f), vivid=percentile(chroma,.90f);
-    e.vibrance=bounded((.50f-color)*45,20);
-    e.saturation=bounded((.68f-vivid)*12,7);
+    float backlit=tone::smooth((high-.4f)/.35f)*tone::smooth((.12f-dark)/.10f);
+    // Set the toe from the darkest half percent. The black slider shifts the
+    // linear floor by at most .0002 per unit, so retain headroom there.
+    e.blacks=bounded(-.72f*std::max(0.f,floor-.001f)/.0002f,80);
+    e.contrast=bounded((5+34*tone::smooth((5-spread)/3))*(1-.65f*night),39);
+    e.shadows=std::round(std::clamp((.045f-dark)*410+36*backlit,-26.f,50.f));
+    e.whites=std::round(std::clamp((.92f-bright)*45,-16.f,32.f));
+    // Account for the contrast and white point before deciding whether to
+    // lift the upper midtones or compress highlights above display white.
+    wb.contrast=e.contrast; wb.whites=e.whites;
+    float head=tone::Basic(wb,balance.active).tone(bright,1);
+    head=std::max(head,std::min(1.f,percentile(light,.999f)*gain));
+    e.highlights=std::round(std::clamp((.86f-head)*60,-60.f,24.f));
+    if(!chroma.empty() && !e.monochrome && e.look!=Look::mono &&
+       !(is_film_mono(e.look) && e.look_amount>=100)) {
+        std::sort(chroma.begin(),chroma.end());
+        float color=percentile(chroma,.5f), vivid=percentile(chroma,.90f);
+        float boost=tone::smooth(vivid/.10f);
+        e.vibrance=bounded((.62f-color)*45*(1-.65f*night)*boost,24);
+        e.saturation=bounded((.75f-vivid)*12*boost,6);
+    }
     return true;
 }
 

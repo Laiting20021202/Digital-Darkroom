@@ -86,6 +86,21 @@ EMSCRIPTEN_KEEPALIVE DDPhoto* dd_web_raw(void* bytes, size_t size, int edge, int
     return nullptr;
 }
 
+// Keep the decoded mosaic available for 1:1 tiles. The caller owns both
+// handles and can replace the small preview when highlight recovery changes.
+EMSCRIPTEN_KEEPALIVE DDPhoto* dd_web_raw_preview(const DDPhoto* source,int edge,int recover,int* dimensions) {
+    if (!source || !source->image.raw || !dimensions || edge<1 || edge>4096) return nullptr;
+    try {
+        auto preview=std::make_unique<DDPhoto>();
+        preview->image=dd::raw_preview(source->image,edge,true,recover);
+        dimensions[0]=preview->image.width;
+        dimensions[1]=preview->image.height;
+        return preview.release();
+    } catch (const std::exception& e) { rawError(e.what()); }
+      catch (...) { rawError("RAW 預覽失敗"); }
+    return nullptr;
+}
+
 EMSCRIPTEN_KEEPALIVE const unsigned char* dd_web_icc(int space, int linear) {
     static const unsigned char* profiles[]{profile0,profile1,profile2,profile3,profile4,profile5};
     return space>=0 && space<=2 ? profiles[space+(linear?3:0)] : nullptr;

@@ -34,6 +34,8 @@
 .dc-heading strong {font-size:16px; font-weight:620; gap:10px}
 .dc-heading>span {font:20px/1 system-ui; transform:translateY(-3px); color:var(--muted)}
 .dc-nav .dc-heading select {position:absolute; inset:0; opacity:0; width:100%; height:100%; margin:0}
+.dc-nav .dc-auto {margin-left:auto; min-width:62px; padding-inline:12px; border-radius:22px;
+  background:var(--soft); box-shadow:var(--dc-hairline); font-weight:560}
 .dc-nav .dc-done {color:var(--accent); min-width:55px; font-weight:600}
 .dc-host svg {display:block; width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round}
 .dc-pane {

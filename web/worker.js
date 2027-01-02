@@ -65,7 +65,7 @@ async function decode(file,name,edge,recover) {
   const header=await readBytes(file,0,Math.min(8192,file.size))
   const format=await identify(file,header,rawHint)
   if(format&&!mime[format]) {
-    const photo=await decodeRawFile(M,file,header,edge,recover)
+    const photo=await decodeRawFile(M,file,header,0,recover)
     return {...photo,format,raw:true,recover}
   }
   const warning=rawHint?'收到的是 '+format+'，已按一般相片匯入。如要顯影 RAW，請從「檔案」選取未修改的原始檔。':''
@@ -153,19 +153,23 @@ function size(photo,r,native=false) {
     return [M.HEAP32[ptr/4],M.HEAP32[ptr/4+1]]
   } finally { M._free(ptr) }
 }
-function preview(photo,r,region) {
+function preview(photo,r,region,box) {
   const [columns,rows]=size(photo,r)
   const [nativeWidth,nativeHeight]=size(photo,r,true)
-  const x=region?Math.floor(columns*region.left):0
-  const y=region?Math.floor(rows*region.top):0
-  const width=region?Math.ceil(columns*region.right)-x:columns
-  const height=region?Math.ceil(rows*region.bottom)-y:rows
+  const x=box?box.x:region?Math.floor(columns*region.left):0
+  const y=box?box.y:region?Math.floor(rows*region.top):0
+  const width=box?box.width:region?Math.ceil(columns*region.right)-x:columns
+  const height=box?box.height:region?Math.ceil(rows*region.bottom)-y:rows
   check(width>0&&height>0&&width*height<=12e6,'放大範圍過大')
   const buffer=alloc(width*height*4)
   try {
     check(M._dd_preview_region(photo,r,x,y,width,height,buffer),'無法顯影，請復原上一項調整')
     const pixels=new Uint8ClampedArray(M.HEAPU8.buffer,buffer,width*height*4).slice()
-    const {photo:_,...info}=source
+    const {photo:_,small,medium,...info}=source
+    if(small && photo===small.photo) {
+      info.width=small.width
+      info.height=small.height
+    }
     return {info,width,height,nativeWidth,nativeHeight,x,y,columns,rows,pixels}
   } finally { M._free(buffer) }
 }
@@ -211,16 +215,40 @@ function renderFile(photo,r,{recipe,format,space,quality,id}) {
     return {blob:writer.finish(),width,height}
   } finally { writer?.dispose(); M._free(encoded); M._free(rgba) }
 }
+// Keep the unpacked sensor data in the photo worker. Native crops then
+// reuse exactly the same mosaic, even after several preview scale changes.
+function dropSource(){
+  if(!source)return
+  for(const p of [source.small,source.medium,source])if(p)M._dd_release_photo(p.photo)
+  source=null
+}
+function rawView(edge,recover) {
+  if(!edge) {
+    if(source.medium){M._dd_release_photo(source.medium.photo);source.medium=null}
+    return source.photo
+  }
+  const key=edge===1440?'small':'medium'
+  const cached=source[key]
+  if(cached?.recover===recover && cached.edge===edge)return cached.photo
+  if(cached){M._dd_release_photo(cached.photo);source[key]=null}
+  const dims=alloc(8)
+  try {
+    const photo=check(M._dd_web_raw_preview(source.photo,edge,+recover,dims),'無法顯影 RAW 預覽，請確認可用記憶體')
+    const [width,height]=M.HEAP32.subarray(dims/4,dims/4+2)
+    source[key]={photo,width,height,recover,edge}
+    return photo
+  } finally {M._free(dims)}
+}
 async function handle(job) {
   const {file,recipe={},type,key}=job
   M=await ready
   const recover=!!(recipe.recover??1)
   const edge=type==='export'?0:type==='detail'?job.edge:1440
-  if(!source || key==null || key!==source.key || edge!==source.edge || (edge && source.raw && recover!==source.recover)) {
-    if(source) { M._dd_release_photo(source.photo); source=null }
+  if(!source || key==null || key!==source.key || (!source.raw && edge!==source.edge)) {
+    dropSource()
     source={...await decode(file,job.name||file?.name||'',edge,recover),key,edge}
   }
-  const {photo}=source
+  const photo=source.raw?rawView(edge,recover):source.photo
   let r=0
   try {
     r=recipeFor(photo,recipe)
@@ -235,13 +263,10 @@ async function handle(job) {
         return Array.from(M.HEAPF32.subarray(ptr/4,ptr/4+8))
       } finally { M._free(ptr) }
     }
-    return preview(photo,r,job.region)
+    return preview(photo,r,job.region,job.box)
   } finally {
     M._dd_release_recipe(r)
-    if(type==='export') {
-      M._dd_release_photo(photo)
-      source=null
-    }
+    if(type==='export')dropSource()
   }
 }
 // Awaiting a file read must never allow a later job to replace its photo.

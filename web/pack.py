@@ -6,7 +6,7 @@ import shutil
 
 root = Path(__file__).resolve().parent
 out = root.parent / "build/web"
-files = ["index.html", "manifest.webmanifest", "app.css", "controls.css",
+files = ["index.html", "update.html", "update.js", "manifest.webmanifest", "app.css", "controls.css",
          "worker.js", "codec.js", "app.js", "controls.js", "library.js",
          "canvas.js", "export.js", "licenses.txt", "icon-180.png", "icon-192.png", "icon-512.png"]
 files += [str(f.relative_to(root)) for f in sorted((root / 'assets').glob('*')) if f.is_file()]

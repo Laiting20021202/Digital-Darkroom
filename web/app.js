@@ -151,13 +151,13 @@ function previewRecipe(){
   return inProfiles()?{...r,look:0,film_print:0}:keep(r,[...framing,...optical])
 }
 
-// The small whole-photo worker remains responsive during gestures. A second
-// worker serves only the visible rectangle and is released at fit or export.
+// RAW uses the preview worker's unpacked mosaic. Other formats have a
+// short-lived worker so the full bitmap can be freed at fit or export.
 let detailWorker, detailTimer, detailRevision=0, detailRunning=false, detailPending=false
-let detailView, detailEdit
+let detailFrame, detailView, detailEdit, coverage
 function clearDetail(release=false) {
   ++detailRevision
-  detailView=detailEdit=undefined
+  detailFrame=detailView=detailEdit=coverage=undefined
   clearTimeout(detailTimer)
   detailPending=false
   const detail=$('detailImage')
@@ -173,34 +173,77 @@ function scheduleDetail(edit=false){
   const region=canvas.visibleRegion()
   const {fullWidth:w,fullHeight:h}=current.info
   if(!region||Math.max(w,h)<=1440)return clearDetail(true)
-  // Keep the last sharp frame while the user adjusts tone. Moving, cropping
-  // or comparing must invalidate it before the next frame can be displayed.
-  const view=JSON.stringify([current.id,region,comparing,keep(current.recipe,[...framing,...optical])])
-  if(view!==detailView) {
+  // The old pixels move with the photo during a pan. Only a change in
+  // content or geometry invalidates their position in the frame.
+  const frame=JSON.stringify([current.id,comparing,keep(current.recipe,[...framing,...optical])])
+  if(frame!==detailFrame) {
     clearDetail()
     if(edit===true)return // wait for the new preview geometry
+    detailFrame=frame
+  }
+  const view=JSON.stringify(region)
+  if(view===detailView && detailEdit===generation)return
+  if(view!==detailView) {
+    ++detailRevision
+    detailPending=false
+    clearTimeout(detailTimer)
     detailView=view
   }
-  if(detailEdit===generation)return
   detailEdit=generation
+  if(coverage?.edit===generation && region.left>=coverage.left && region.top>=coverage.top &&
+     region.right<=coverage.right && region.bottom<=coverage.bottom) {
+    $('viewport').removeAttribute('aria-busy')
+    return
+  }
   $('viewport').setAttribute('aria-busy','true')
   clearTimeout(detailTimer)
   if(edit===true)renderDetail()
-  else detailTimer=setTimeout(renderDetail,160)
+  else detailTimer=setTimeout(renderDetail,region.atNative?45:130)
+}
+
+// Work from the centre out. Returning between strips lets a gesture
+// interrupt an expensive crop before it can stall the next touch.
+async function sensorDetail(region,revision,recipe) {
+  const {nativeWidth:columns,nativeHeight:rows}=region
+  const x=Math.floor(columns*region.left), y=Math.floor(rows*region.top)
+  const width=Math.ceil(columns*region.right)-x, height=Math.ceil(rows*region.bottom)-y
+  const step=Math.max(1,Math.floor(320000/width))
+  const slices=[]
+  for(let i=0;i<height;i+=step)slices.push({x,y:y+i,width,height:Math.min(step,height-i)})
+  const distance=b=>Math.abs(b.y+b.height/2-y-height/2)
+  slices.sort((a,b)=>distance(a)-distance(b))
+  const pixels=slices.length>1?new Uint8ClampedArray(width*height*4):null
+  for(const box of slices) {
+    const strip=await run({type:'detail',edge:0,recipe,box})
+    if(revision!==detailRevision)return
+    if(!pixels)return strip
+    if($('detailImage').hidden)canvas.paintDetail(strip)
+    pixels.set(strip.pixels,(strip.y-y)*width*4)
+  }
+  return {pixels,x,y,width,height,columns,rows}
 }
 async function renderDetail() {
   if(detailRunning){detailPending=true;return}
-  const revision=detailRevision, region=canvas.visibleRegion()
+  const revision=detailRevision, edit=generation, region=canvas.visibleRegion()
   if(!region||!current||busy||$('exportDialog').open)return clearDetail()
   detailRunning=true
   try {
-    // Use a middle resolution for broad views. Narrow views render actual
-    // source pixels at the same coordinates used by the full-size exporter.
-    const visible=region.nativeWidth*region.nativeHeight*(region.right-region.left)*(region.bottom-region.top)
-    const edge=!region.atNative && visible>5e6?3072:0
-    const result=await (detailWorker??=engine()).run({type:'detail',key:current.id,
-      file,name:current.name,recipe:previewRecipe(),region,edge})
-    if(revision===detailRevision)canvas.paintDetail(result)
+    const dx=region.right-region.left,dy=region.bottom-region.top
+    const visible=region.nativeWidth*region.nativeHeight*dx*dy
+    const edge=!region.atNative && visible>8e6?3072:0
+    // Reserve a narrow border for panning without allocating an entire image.
+    const pad=edge?0:Math.max(0,Math.min(.13,(Math.sqrt(10e6/visible)-1)/2))
+    const area={...region,left:Math.max(0,region.left-pad*dx),right:Math.min(1,region.right+pad*dx),
+                top:Math.max(0,region.top-pad*dy),bottom:Math.min(1,region.bottom+pad*dy)}
+    const recipe=previewRecipe()
+    const job={type:'detail',key:current.id,file,name:current.name,recipe,region:area,edge}
+    const result=current.info.raw
+      ? edge?await run(job):await sensorDetail(area,revision,recipe)
+      : await (detailWorker??=engine()).run(job)
+    if(revision===detailRevision) {
+      canvas.paintDetail(result)
+      coverage=edge?null:{...area,edit}
+    }
   } catch(e) {
     if(revision===detailRevision) {
       clearDetail(true)
@@ -253,6 +296,7 @@ function change(patch,commit=true,replace=false) {
 }
 function undo(from,to) {
   if(!from.length||busy)return
+  if($('status').textContent.includes('自動'))notify('')
   pendingEdit=null
   drawingEpoch++
   to.push(current.recipe)
@@ -268,7 +312,13 @@ async function action(name,params={}) {
   const base=current.recipe
   try {
     const patch=await run({type:'adjust',action:name,...params})
-    if(current.recipe===base)change(patch)
+    if(current.recipe!==base||busy)return
+    if(name==='auto'&&!Object.keys(patch).length)return notify('目前已是這組自動設定',1400)
+    change(patch)
+    if(name==='auto') {
+      const ev=current.recipe.exposure||0
+      notify('自動調整完成　曝光度 '+(ev>0?'+':'')+ev.toFixed(2)+' EV',1400)
+    }
   } catch(e){error(e)}
 }
 function stroke(t,path){
@@ -602,7 +652,7 @@ function showOptions(){
     theme(v);options.theme=v;setting('options',options);requestPreview()
   })
   button('安裝與離線使用',showHelp)
-  elem('small','Digital Darkroom　0.23.4　·　'+(offline?'離線就緒':'尚未確認離線快取'))
+  elem('small','Digital Darkroom　0.23.5　·　'+(offline?'離線就緒':'尚未確認離線快取'))
 }
 function showHelp(){
   modal('安裝與離線使用')
@@ -617,7 +667,10 @@ function showHelp(){
       const r=await navigator.serviceWorker.getRegistration()
       if(!r)throw new Error()
       await r.update()
-      elem('p',r.waiting||r.installing?'更新下載完成後，請關閉所有暗房視窗再重新開啟。':'已完成檢查。')
+      if(r.waiting||r.installing) {
+        if(transient.has(current?.id)||!writable)elem('p','請先匯出未儲存的相片，再關閉所有暗房視窗並重新開啟。')
+        else button('更新並重新開啟',()=>location.assign('./update.html'),content,'primary')
+      } else elem('p','已完成檢查。')
     }
     catch{elem('p','目前無法連線。已下載的版本仍可繼續使用。')}
   })

@@ -342,6 +342,47 @@ static void check_wide_process() {
     require(!dd::auto_light_color({1,1,{0,0,0}},again) && again==e);
 }
 
+static void check_auto_meter() {
+    // A bright window must not lock a flat, dark subject at zero compensation.
+    dd::Image scene{100,1,std::vector<float>(300)};
+    auto set=[&](int x,float level){ std::fill_n(scene.rgb.data()+3*x,3,level); };
+    for(int x=0;x<98;++x) set(x,.035f+.0015f*x);
+    set(98,1.2f); set(99,1.8f);
+    dd::Edits e; e.process=11;
+    uint16_t before[300],after[300];
+    dd::render_row(scene,e,0,before);
+    require(dd::auto_light_color(scene,e) && e.exposure>0 && e.highlights<0 && e.blacks<0);
+    dd::render_row(scene,e,0,after);
+    require(after[150]>before[150] && after[270]-after[30]>before[270]-before[30]);
+    require(after[0]>0 && after[294]<after[297] && after[297]<65535);
+    require(e.vibrance==0 && e.saturation==0 && after[150]==after[151] && after[151]==after[152]);
+    set(98,.185f); set(99,.19f);
+    require(dd::auto_light_color(scene,e));
+    auto film=e;
+    film.look=dd::Look::pro400h;
+    film.texture=18; film.hsl[2].hue=12;
+    require(dd::auto_light_color(scene,film) && film.look==dd::Look::pro400h &&
+            film.texture==18 && film.hsl[2].hue==12 && film.exposure<e.exposure);
+    auto second=film;
+    require(dd::auto_light_color(scene,second) && second==film);
+
+    // Reframing a split subject and sky by two pixels must not jump a stop.
+    for(int x=0;x<100;++x) set(x,x<49?.05f:.68f);
+    require(dd::auto_light_color(scene,e));
+    auto first=e;
+    set(49,.05f); set(50,.05f);
+    require(dd::auto_light_color(scene,e) && std::abs(e.exposure-first.exposure)<.3f);
+    e.geometry.right=.45;
+    require(dd::auto_light_color(scene,e) && e.exposure>1 && e.geometry.right==.45);
+    e.geometry={}; e.geometry.left=.55;
+    require(dd::auto_light_color(scene,e) && e.exposure<0 && e.exposure>-1);
+    e.geometry={};
+    for(int x=0;x<100;++x) set(x,.001f+.00015f*x);
+    require(dd::auto_light_color(scene,e) && e.exposure<=1.1f && e.blacks<=0);
+    dd::render_row(scene,e,0,after);
+    require(after[0]>0 && after[0]<after[3]);
+}
+
 static void check_looks() {
     dd::Edits base;
     require(dd::styled(base,0,100)==base);
@@ -567,6 +608,7 @@ int main() {
     try { dd::preview({3,3,{}},3); return 1; } catch (const std::invalid_argument&) {}
     try { dd::develop_span(nullptr,1,{},b); return 1; } catch (const std::invalid_argument&) {}
     check_wide_process();
+    check_auto_meter();
     check_camera();
     check_tone();
     check_curves();

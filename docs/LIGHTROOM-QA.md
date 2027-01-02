@@ -2,6 +2,14 @@
 
 每版由獨立測試者核對 Lightroom 桌面版和 iPad 版的本機操作。記錄實際操作、影響、證據、修正與複驗。雲端功能不在範圍內。0.7.0 以前依 Adobe 的 [桌面快捷鍵](https://helpx.adobe.com/lightroom/desktop/using/keyboard-shortcuts.html)、[裁切與旋轉](https://helpx.adobe.com/lightroom/desktop/edit-photos/crop-rotate-geometry.html) 和 [調整照片](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) 比對功能，在 Ubuntu 實測數位暗房。未做 Adobe 同圖色彩盲測。
 
+## 0.23.5 · 2027-01-02 · RAW 自動校正與分割畫面放大
+
+- 需求對照 [Lightroom 行動版自動設定](https://helpx.adobe.com/lightroom/mobile/adjust-light-and-color/apply-auto-settings.html)與[行動手勢](https://www.adobe.com/learn/lightroom-cc/web/gesture-shortcuts-lightroom-mobile)。本次對照同張 RAW 在暗房新舊版本的結果。使用者截圖左側沒有 1:1 按鈕，與 0.23.1 相符。無法只從截圖斷定確切版號及原始 ARW 內容。
+- Ubuntu 上以 Chrome 147、WebKit 27.2 離線測試 Sony α6000、α7 III、α7R II、Canon CR2 和 Nikon NEF。先選「清透人像 400H」，再按「自動」，保留描述檔，可單次復原與重做。α7 III 樹林預覽的亮度第 10／50／90 百分位由 64／99／148 變為 70／116／171，α7R II 逆光照片由 40／135／193 變為 44／152／217。夜景也有變暗的案例，仍需按偏好微調。
+- 模擬 635 × 842 分割視窗、裝置像素比 2，α7 III 在舊版 0.23.1 的 800% 約等於原圖 145%。螢幕與同配方全尺寸 JPEG 對齊後的細節相關係數為 0.155。固定舊版參數在新版 WebKit 以 150% 重測為 0.982，兩版 6024 × 4024 JPEG 逐位元一致。改用新版自動校正，150% 為 0.986，1:1 為 0.999。1:1 螢幕與細節畫布在五種視窗配置的取樣偏移為 0，包含 1602 × 981 的奇數高度區域。此數值只用來比較放大檢視和本程式的輸出。
+- 0.23.4 短距平移會隱藏整個細節圖層約 366 毫秒。新版短移、長移及連續調曝光沒有整層消失。測試用 60 MP 合成 Bayer DNG 顯示 1260 × 900 裁區，兩份 WASM 堆容量合計約 700 MiB，改為共用後約 350 MiB。這項引擎測試不代表整個瀏覽器的記憶體峰值。
+- 兩個瀏覽器各從 0.23.1、0.23.4 經更新頁進入新版，先前的 α7 III 配方和原檔仍可離線開啟。未測實體 iPad，沒有取得截圖中的 DSC02085.ARW 或 Lightroom 同圖匯出結果。
+
 ## 0.23.4 · 2027-01-02 · 廣色域 JPEG、輸出與記憶體
 
 - 測試者在 Ubuntu 的 Chrome 147、WebKit 27.2 離線匯入 sRGB、Display P3 和 Adobe RGB (1998) 各 30 色 JPEG，不調整，分別輸出三種 JPEG 色域、品質 100。以解碼後的輸入作基準。相同色域往返的色塊中心 RGB 最大通道差均為 0。換色域時，在目的色域內的樣本與 LittleCMS 相對色度結果最大差 1 階。這些是暗房自身的往返測試。

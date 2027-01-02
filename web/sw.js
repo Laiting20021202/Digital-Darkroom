@@ -8,6 +8,12 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(cacheName)
   await cache.addAll(assets.map(path=>new Request(new URL(path,self.registration.scope),{cache:'reload'})))
 })()))
+// Activate early only when the user explicitly opens the update page.
+self.addEventListener('message',event=>{
+  if(event.data==='apply-update' && event.source?.url &&
+     new URL(event.source.url).pathname===new URL('./update.html',self.registration.scope).pathname)
+    event.waitUntil(self.skipWaiting())
+})
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
   for(const k of await caches.keys()) if(k.startsWith(prefix)&&k!==cacheName) await caches.delete(k)
   await self.clients.claim()

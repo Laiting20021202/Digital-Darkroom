@@ -27,7 +27,7 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) var(--
 #viewport.dragging{outline:2px dashed var(--accent);outline-offset:-10px}
 #frame{position:absolute;top:0;left:0;box-shadow:0 5px 32px var(--shadow);flex:none}
 #image,#overlay{display:block;width:100%;height:100%}
-#detailImage{position:absolute;pointer-events:none}
+#detailImage{position:absolute;top:0;left:0;transform-origin:0 0;pointer-events:none}
 #viewport[aria-busy=true]::after{content:'載入細節…';position:absolute;right:12px;bottom:12px;pointer-events:none;background:var(--glass);color:var(--ink);padding:6px 12px;border-radius:18px;font-size:12px;animation:detailWait .6s}
 @keyframes detailWait{0%,85%{opacity:0}100%{opacity:1}}
 #overlay{position:absolute;inset:0;pointer-events:none}

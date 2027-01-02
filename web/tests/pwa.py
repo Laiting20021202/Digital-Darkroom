@@ -31,6 +31,11 @@ def fixtures(folder):
     bayer[64:] = 2050
     bayer[::2, ::2] //= 2
     bayer[1::2, 1::2] = bayer[1::2, 1::2] * 3 // 4
+    write_bayer(dng, bayer)
+    return png, dng
+
+
+def write_bayer(dng, bayer):
     matrix = [324045, -153710, -49853, -96927, 187600, 4156, 5564, -20403, 105720]
     tags = [(274, 'H', 1, 6, False), (271, 's', 0, 'Darkroom', False),
             (272, 's', 0, 'Test', False), (50708, 's', 0, 'Darkroom Test', False),
@@ -39,7 +44,6 @@ def fixtures(folder):
             (50721, '2i', 9, [v for m in matrix for v in (m, 100000)], False),
             (50728, '2I', 3, (1, 2, 1, 1, 3, 4), False), (50778, 'H', 1, 21, False)]
     tifffile.imwrite(dng, bayer, photometric=32803, extratags=tags, metadata=None)
-    return png, dng
 
 
 # Read the actual displayed pixels rather than internal state or a fixture snapshot.
@@ -282,6 +286,58 @@ def check_zoom(page):
     page.wait_for_selector('#detailImage[hidden]', state='attached')
 
 
+def check_raw_detail(page, folder):
+    # A rotating Bayer chart with fine bars and a small, bright window.
+    path = folder / 'detail.dng'
+    y, x = np.ogrid[:1536, :2304]
+    bayer = (150 + 10 * (y // 32) + 170 * ((x // 4) % 2)).astype(np.uint16)
+    bayer[:100, :640] = 3800
+    bayer[::2, ::2] //= 2
+    bayer[1::2, 1::2] = bayer[1::2, 1::2] * 3 // 4
+    write_bayer(path, bayer)
+    choose_files(page, path)
+    assert page.locator('#sourceType').text_content() == 'RAW'
+    page.select_option('.dc-heading select', 'profile')
+    start = wait_image(page)
+    page.get_by_role('button', name='清透人像 400H', exact=True).tap()
+    film = wait_image(page, old=start)
+    page.get_by_role('button', name='自動', exact=True).tap()
+    adjusted = wait_image(page, old=film)
+    page.tap('#undo')
+    wait_image(page, want=film)
+    page.tap('#redo')
+    wait_image(page, want=adjusted)
+    page.tap('#actualSize')
+    settled = '#viewport:not([aria-busy=true]) #detailImage:not([hidden])'
+    page.wait_for_selector(settled)
+    page.select_option('.dc-heading select', 'light')
+    page.get_by_role('switch', name='RAW 亮部復原').tap()
+    page.wait_for_selector(settled)
+    page.tap('#undo')
+    page.wait_for_selector(settled)
+    page.mouse.move(385, 345)
+    page.mouse.down()
+    page.mouse.move(275, 290, steps=5)
+    assert page.is_visible('#detailImage'), 'pan fell back to a blurry preview'
+    page.mouse.up()
+    page.wait_for_selector(settled)
+    # Check the settled 1:1 canvas against native-resolution sRGB output.
+    region = page.locator('#detailImage').evaluate('''c => {
+      const x = Math.floor(c.width / 2), y = Math.floor(c.height / 2)
+      const data = c.getContext('2d').getImageData(x, y, 64, 64).data
+      const f = c.parentElement.getBoundingClientRect(), d = c.getBoundingClientRect()
+      return [Math.round((d.x-f.x) * 1536 / f.width) + x,
+              Math.round((d.y-f.y) * 2304 / f.height) + y, Array.from(data)]
+    }''')
+    x, y, pixels = region
+    preview = np.array(pixels).reshape(64, 64, 4)[:, :, :3]
+    assert np.ptp(preview[:, :, 1]) > 16
+    result = tifffile.imread(export(page, folder, 'tiff16', 0))
+    assert result.shape == (2304, 1536, 3)
+    np.testing.assert_allclose(result[y:y+64, x:x+64] / 257, preview, atol=1)
+    page.tap('#fit')
+
+
 def check_target(page, folder):
     path = folder / 'cyan-gray.png'
     chart = Image.new('RGB', (960, 640), (20, 140, 215))
@@ -431,6 +487,7 @@ def exercise(ctx, url, folder):
     wait_image(page, want=result)
     check_raw_import(page, folder, dng)
     check_target(page, folder)
+    check_raw_detail(page, folder)
     p3_profile = check_large_jpeg(page, folder)
     check_wide_jpeg(page, folder, 1, p3_profile)
     check_wide_jpeg(page, folder, 2, adobe_profile)
